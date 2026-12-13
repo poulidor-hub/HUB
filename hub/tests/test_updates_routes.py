@@ -789,6 +789,67 @@ async def test_last_deployment_from_update_jobs(client, admin_token,
     assert "appe" not in last      # sans job → « jamais déployée » (None)
 
 
+# ── Acquittement du badge « Échec déploiement » (admin only) ────────────────
+
+
+async def test_dismiss_deploy_alert_roundtrip(client, admin_token, async_session):
+    """Endpoint admin : pose deploy_alert_dismissed_job_id = id du DERNIER
+    job failed du miroir ; le payload dashboard expose le champ et
+    last_deployment.job_id (le front compare les deux ids pour rendre le
+    badge, et le fait revenir sur un NOUVEL échec)."""
+    async_session.add(Application(name="App D", slug="appd-x",
+                                  api_url="http://appd-x:8000", is_active=True))
+    async_session.add(UpdateJob(
+        id="20261209-080000-app-appd-x-aa01", kind="app", subject="appd-x",
+        state="failed", created_at=datetime(2026, 12, 9, 8, 0, 0),
+        updated_at=datetime(2026, 12, 9, 8, 0, 0),
+        finished_at=datetime(2026, 12, 9, 8, 0, 0)))
+    async_session.add(UpdateJob(
+        id="20261209-090000-app-appd-x-aa02", kind="app", subject="appd-x",
+        state="failed", created_at=datetime(2026, 12, 9, 9, 0, 0),
+        updated_at=datetime(2026, 12, 9, 9, 0, 0),
+        finished_at=datetime(2026, 12, 9, 9, 0, 0)))
+    await async_session.commit()
+
+    r = await client.post("/api/apps/appd-x/dismiss-deploy-alert",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 200
+    assert r.json()["deploy_alert_dismissed_job_id"] == \
+        "20261209-090000-app-appd-x-aa02"
+
+    r2 = await client.get("/api/apps/", headers=get_auth_header(admin_token))
+    assert r2.status_code == 200
+    payload = next(a for a in r2.json() if a["slug"] == "appd-x")
+    assert payload["deploy_alert_dismissed_job_id"] == \
+        "20261209-090000-app-appd-x-aa02"
+    assert payload["last_deployment"]["job_id"] == \
+        "20261209-090000-app-appd-x-aa02"
+
+
+async def test_dismiss_deploy_alert_no_failure_404(client, admin_token,
+                                                   async_session):
+    """404 verbalisée quand l'app n'a aucun job failed à acquitter
+    (double-clic, acquittement déjà posé, job purgé)."""
+    async_session.add(Application(name="App E", slug="appe-x",
+                                  api_url="http://appe-x:8000", is_active=True))
+    await async_session.commit()
+    r = await client.post("/api/apps/appe-x/dismiss-deploy-alert",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 404
+    assert "Aucun échec" in r.json()["detail"]
+
+
+async def test_dismiss_deploy_alert_requires_admin(client, user_token,
+                                                   async_session):
+    """User non-admin → 403 (le badge ne concerne que les admins)."""
+    async_session.add(Application(name="App F", slug="appf-x",
+                                  api_url="http://appf-x:8000", is_active=True))
+    await async_session.commit()
+    r = await client.post("/api/apps/appf-x/dismiss-deploy-alert",
+                          headers=get_auth_header(user_token))
+    assert r.status_code == 403
+
+
 # ── Installation d'une app du catalogue ─────────────────────────────────────
 
 

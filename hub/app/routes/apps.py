@@ -2728,6 +2728,65 @@ async def toggle_app_active(
     }
 
 
+@router.post("/{slug}/dismiss-deploy-alert")
+async def dismiss_deploy_alert(
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """
+    Acquitte le badge « Échec déploiement » d'une application.
+
+    ⚠️ Admin uniquement. Pose deploy_alert_dismissed_job_id = id du DERNIER
+    job kind="app" terminal en échec du miroir : le badge disparaît puis
+    réapparaît uniquement si un NOUVEL échec survient (id de job différent)
+    ou après un déploiement réussi. Rien n'est jamais effacé (miroir
+    update_jobs, journal hôte).
+    """
+    result = await db.execute(select(Application).where(Application.slug == slug))
+    app = result.scalar_one_or_none()
+
+    if not app:
+        raise HTTPException(status_code=404, detail="Application non trouvée")
+
+    job_result = await db.execute(
+        select(UpdateJob)
+        .where(UpdateJob.kind == "app")
+        .where(UpdateJob.subject == slug)
+        .where(UpdateJob.state.in_(("failed", "rolled_back", "rollback_failed")))
+        .order_by(UpdateJob.created_at.desc().nulls_last(), UpdateJob.id.desc())
+        .limit(1)
+    )
+    job = job_result.scalar_one_or_none()
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun échec de déploiement à acquitter pour cette application"
+        )
+
+    app.deploy_alert_dismissed_job_id = job.id
+    await db.commit()
+    await db.refresh(app)
+
+    logger.info(f"🔕 Alerte échec déploiement acquittée pour '{slug}' "
+                f"(job {job.id}) par {current_user.username}")
+
+    # Log audit
+    await log_action(
+        db=db,
+        action="deploy_alert_dismissed",
+        user_id=current_user.id,
+        details=f"Alerte échec déploiement acquittée (job {job.id})",
+        target=slug
+    )
+
+    return {
+        "message": f"Alerte échec déploiement acquittée pour '{app.name}'",
+        "slug": app.slug,
+        "deploy_alert_dismissed_job_id": job.id
+    }
+
+
 @router.get("/me/credentials", response_model=AppCredentialsResponse)
 async def get_app_credentials(
     request: Request,
