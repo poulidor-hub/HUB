@@ -515,7 +515,7 @@ class Application(Base):
     host_path = Column(String(512), nullable=True)  # dossier réel de l'app sur l'hôte (APPS/<dossier>, dossier != slug possible)
     compose_project = Column(String(100), nullable=True)  # projet Docker Compose réel (label com.docker.compose.project)
     remote_scheme = Column(String(16), nullable=True)  # schéma de l'origine git : https | ssh | none (sans dépôt)
-    deploy_alert_dismissed_job_id = Column(String(64), nullable=True,
+    deploy_alert_dismissed_job_id = Column(String(80), nullable=True,
         comment="Id du dernier job failed acquitté par un admin (badge « Échec déploiement ») — le badge revient si un NOUVEL échec survient")
     
     # Système d'approbation pour l'auto-enregistrement

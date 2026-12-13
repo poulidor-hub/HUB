@@ -850,6 +850,38 @@ async def test_dismiss_deploy_alert_requires_admin(client, user_token,
     assert r.status_code == 403
 
 
+def test_deploy_alert_dismiss_column_aligns_update_job_id():
+    """La colonne d'acquittement copie UpdateJob.id : même capacité (80).
+
+    Un id moteur atteint 75 caractères (22 + kind + slug de 50, cf. le
+    commentaire de UpdateJob.id) : 64 était trop court — l'UPDATE échouait
+    sous PostgreSQL pour les slugs longs (revue F1)."""
+    from app.models import Application, UpdateJob
+    assert Application.__table__.c.deploy_alert_dismissed_job_id.type.length \
+        == UpdateJob.id.type.length
+
+
+async def test_dismiss_deploy_alert_max_length_job_id(client, admin_token,
+                                                      async_session):
+    """Roundtrip avec un id moteur MAXIMAL (75 car., slug de 50) : le
+    POST doit réussir et poser l'id entier (preuve Postgres via
+    make test-docker — SQLite n'applique pas le VARCHAR)."""
+    long_slug = 'a' * 50
+    async_session.add(Application(name="App Long", slug=long_slug,
+                                  api_url="http://app-long:8000",
+                                  is_active=True))
+    long_jid = '20261213-100000-app-' + long_slug + '-d0a1'
+    assert len(long_jid) == 75
+    async_session.add(UpdateJob(id=long_jid, kind="app", subject=long_slug,
+                                state="failed"))
+    await async_session.commit()
+
+    r = await client.post(f"/api/apps/{long_slug}/dismiss-deploy-alert",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 200
+    assert r.json()["deploy_alert_dismissed_job_id"] == long_jid
+
+
 # ── Installation d'une app du catalogue ─────────────────────────────────────
 
 
