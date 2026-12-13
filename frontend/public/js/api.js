@@ -587,6 +587,14 @@ class HubAPI {
         });
     }
 
+    async dismissDeployAlert(appSlug) {
+        // Acquitte le badge « Échec déploiement » (admin) — réapparaît si un
+        // nouvel échec survient (clé = id de job côté backend).
+        return this.request(`/apps/${encodeURIComponent(appSlug)}/dismiss-deploy-alert`, {
+            method: 'POST'
+        });
+    }
+
     async deleteApp(id) {
         return this.request(`/apps/${id}`, {
             method: 'DELETE'
