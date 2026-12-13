@@ -1102,6 +1102,12 @@ async function loadUptimeUserOptions() {
                 uptimeSelectedUserId = uptimeUsers[0].id;
             }
         } catch (e) {
+            if (e && e.status === 403) {
+                // 403 : session refusée — poll arrêté.
+                console.warn('Audit uptime : accès refusé (403) — polling arrêté.');
+                if (uptimePollTimer) { clearInterval(uptimePollTimer); uptimePollTimer = null; }
+                return;
+            }
             console.error('Erreur chargement utilisateurs:', e);
             showToast('Erreur', 'Impossible de charger la liste des utilisateurs', 'danger');
             return;
@@ -1245,6 +1251,12 @@ async function loadAuditPageUptime() {
             usageChartsDispose(['uptimeTimelineChart', 'uptimeBreakdownChart']);
         }
     } catch (error) {
+        if (error && error.status === 403) {
+            // 403 : session refusée — poll arrêté.
+            console.warn('Audit uptime : accès refusé (403) — polling arrêté.');
+            if (uptimePollTimer) { clearInterval(uptimePollTimer); uptimePollTimer = null; }
+            return;
+        }
         console.error('Erreur uptime utilisateur:', error);
         showToast('Erreur', 'Impossible de charger les données d\'usage', 'danger');
     }

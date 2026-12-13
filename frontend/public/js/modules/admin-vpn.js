@@ -9,7 +9,7 @@
  * - Toggle ON/OFF
  * - CRUD des peers (créer, supprimer, activer/désactiver)
  * - Téléchargement .conf + QR code
- * - Polling du statut
+ * - Polling du statut (arrêté définitivement sur 403 : session refusée)
  */
 
 const VPN_POLL_INTERVAL = 10000;
@@ -59,6 +59,12 @@ async function loadVpnStatus() {
             confBanner.classList.toggle('d-none', !missing);
         }
     } catch (e) {
+        if (e && e.status === 403) {
+            // 403 : session refusée — poll arrêté.
+            console.warn('VPN : accès refusé (403) — polling arrêté.');
+            stopVpnPolling();
+            return;
+        }
         console.error('loadVpnStatus:', e);
     }
 }
@@ -215,6 +221,12 @@ async function loadVpnPeers() {
         renderVpnKpi(peers);
         renderPeersGrouped(peers);
     } catch (e) {
+        if (e && e.status === 403) {
+            // 403 : session refusée — poll arrêté.
+            console.warn('VPN : accès refusé (403) — polling arrêté.');
+            stopVpnPolling();
+            return;
+        }
         console.error('loadVpnPeers:', e);
     }
 }

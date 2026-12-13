@@ -18,7 +18,9 @@
  *
  * Polling 10 s démarré par showAdminHub() et stoppé par leaveAdminHubView()
  * (donc à l'ouverture de chaque vue outil) ; le tick ne fetch rien quand le
- * hub n'est pas la vue affichée. Alertes sans fetch dupliqué : le statut
+ * hub n'est pas la vue affichée. Arrêt définitif sur 403 (session refusée
+ * côté API, ex. admin rétrogradé en base) : le timer est coupé jusqu'à une
+ * réouverture explicite du hub. Alertes sans fetch dupliqué : le statut
  * « mises à jour » passe par le cache partagé de admin-hub.js, le
  * certificat CA (public, quasi statique) est lu une fois par session de
  * polling. Aucune animation ni transition — redessin SVG sec à chaque tick
@@ -84,6 +86,11 @@ async function loadCockpit() {
             api.getSystemStats(),
             api.getDaemonStatus(),
         ]);
+        // 403 : session refusée — poll arrêté.
+        if ([statsSettled.reason, daemonSettled.reason].some(r => r && r.status === 403)) {
+            console.warn('Cockpit : accès refusé (403) — polling arrêté.');
+            stopCockpitPolling();
+        }
         if (statsSettled.status === 'fulfilled') {
             cockpitLastStats = statsSettled.value;
             cockpitStatsError = null;

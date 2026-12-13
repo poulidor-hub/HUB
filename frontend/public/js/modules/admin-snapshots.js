@@ -498,7 +498,14 @@ function startProgressPolling() {
                 if (bar) bar.style.width = `${data.progress_percent}%`;
                 if (label) label.textContent = `${SNAPSHOT_STEP_LABELS[data.progress_step] || data.progress_step} (${data.progress_percent}%)`;
             }
-        } catch (e) {}
+        } catch (e) {
+            if (e && e.status === 403) {
+                // 403 : session refusée — poll arrêté.
+                clearInterval(_progressPollTimer);
+                _progressPollTimer = null;
+                console.warn('Snapshots : accès refusé (403) — polling arrêté.');
+            }
+        }
     }, 2000);
 }
 
