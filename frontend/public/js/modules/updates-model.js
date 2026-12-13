@@ -411,6 +411,10 @@ function appUpdateRows(apps, jobs, checks, rollback) {
             name: app.name || app.slug,
             currentVersion: currentVersion,
             targetVersion: targetVersion,
+            // Version du build qui tourne (check.running_version, Task 1) :
+            // pass-through avec la même garde de nullité que les voisins —
+            // le front en déduit le chip « rebuild requis » (state ok).
+            runningVersion: (check && check.running_version) || null,
             state: appRowState(app, activeJob, check, mine, currentVersion),
             // Bouton « Mettre à jour » : toute fiche gérable sans job actif
             // (le moteur fait foi — already_up_to_date est un verdict,
