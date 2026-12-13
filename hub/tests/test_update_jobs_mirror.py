@@ -583,10 +583,13 @@ async def test_rollback_does_not_alter_last_deployment(async_session):
     await async_session.commit()
 
     last = await _load_last_deployments(async_session)
-    assert last["appf"] == {"status": "success", "finished_at": base}
-    assert last["apph"] == {"status": "success", "finished_at": base}
+    assert last["appf"] == {"status": "success", "finished_at": base,
+                            "job_id": "20261209-080000-app-appf-af01"}
+    assert last["apph"] == {"status": "success", "finished_at": base,
+                            "job_id": "20261209-080000-app-apph-ah01"}
     assert last["appg"] == {"status": "failed",
-                            "finished_at": base + timedelta(hours=1)}
+                            "finished_at": base + timedelta(hours=1),
+                            "job_id": "20261209-090000-app-appg-ag02"}
 
 
 # ── Notifications de verdict (livraison 4, tâche 2) ─────────────────────────
