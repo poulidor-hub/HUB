@@ -30,6 +30,68 @@
 
 ---
 
+## [3.135.1] - 13 décembre 2026
+
+### 📣 Pour les utilisateurs
+- **Corrigé** : la fiche d'une application ne se recharge plus toute seule
+  pendant une mise à jour — vos saisies dans le formulaire Réglages sont
+  préservées même si un déploiement tourne en parallèle, et l'historique
+  déplié ne se referme plus en pleine lecture.
+- **Amélioré** : la page Mises à jour est plus légère — le suivi d'un job
+  interroge le Hub toutes les 5 s au lieu de 2 s, et le bandeau de suivi
+  cesse son re-rendu permanent (il se met à jour à chaque étape réelle du
+  job).
+- **Corrigé** : les boutons de rafraîchissement des vues d'administration
+  n'inondent plus le journal d'erreurs en cas de refus d'accès (403) : un
+  message clair « Accès refusé » est affiché une seule fois et les
+  rafraîchissements automatiques s'arrêtent net. Si une session contient
+  un token de service account (copié lors d'un test M2M), le Hub renvoie
+  proprement à la connexion au lieu d'enchaîner des refus.
+
+### 🔧 Front — arrêt du refresh auto de la fiche app + diagnostic 403
+
+- **Fiche app** : suppression du poll 2 s des déploiements
+  (`startAppDetailDeployPoll`) qui réécrivait toute la carte « Mises à
+  jour » tant qu'un job était actif (refermant les `<details>` de
+  l'historique). Chargement à l'ouverture + bouton « Actualiser »
+  uniquement ; le poll mini-cockpit 10 s est conservé, stoppé net sur 403.
+- **Dirty-check du formulaire** : `prefillAppFormFromApp` ne fait plus
+  `appForm.reset()` sur une édition en cours — flag `_appFormDirty`
+  (listeners `input`/`change` sur `#appForm` + `selectIcon`), reset après
+  sauvegarde réussie, « Réinitialiser », création, ou ouverture d'une autre
+  app (`openAppDetail`). Vérifié par harnais sur modules cuits : 5/5
+  (préfill initial, édition préservée, refill post-reset, autre app,
+  réinitialisation).
+- **Page Mises à jour** : `JOB_POLL_MS` 2000 → 5000 (suivi de job :
+  modale, toasts d'étape, verdict — plafond 2 h et suspension onglet caché
+  inchangés) ; suppression du tick 2 s du bandeau de suivi
+  (`ucWatchTimer`/`ucTickWatch`) — rendu uniquement aux événements réels
+  du job via `onChange`.
+- **Contrat d'erreur HTTP (`api.js`)** : toute erreur `!response.ok` porte
+  désormais `err.status` / `err.detail` / `err.endpoint` ; flux 401
+  (refresh + retry unique) strictement inchangé, un 403 n'est jamais
+  retenté.
+- **Diagnostic 403** : toast « Accès refusé » une seule fois par
+  (endpoint, détail) — fin des rafales de polls sur routes interdites ;
+  détection du détail exact « Endpoint réservé aux utilisateurs » (token
+  de type service_account dans le navigateur) → `clearToken()` +
+  `hub:sessionExpired`, retour propre à la connexion. Message dédié pour
+  « Accès administrateur requis » (compte non-admin sur l'instance).
+- **Arrêt définitif des polls admin sur 403** (test réel : session admin
+  rétrogradée en base, page ouverte — 5× 403 par endpoint en 60 s avant le
+  fix, 1× puis silence après) : cockpit système, VPN, routage, atelier,
+  scan GitHub, progression snapshots, uptime audit. Polls locaux sans HTTP
+  et sondes publiques sans auth exclus (jamais de 403 possible) ; relance
+  uniquement par réouverture explicite de la vue/outil.
+- **Cockpit** : message d'état dégradé cohérent (« rechargement à la
+  réouverture de la vue » au lieu d'un « prochain tick » qui n'arrive
+  plus).
+- **Tests** : 13/13 suites front `.mjs` vertes ; `node --check` sur tous
+  les modules touchés ; vérifié en navigation réelle (admin + rétrograde +
+  non-admin) avec rebuild de l'image frontend.
+
+---
+
 ## [3.135.0] - 13 décembre 2026
 
 ### ⚡ Badge « Échec déploiement » : visibilité admin + acquittement
