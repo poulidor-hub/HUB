@@ -12,7 +12,8 @@
  * - Onglet Services tiers : liste + ajout/édition/suppression.
  * - Onglet Ports : lecture seule + libération d'orphelins (transition).
  * - Publication AUTOMATIQUE : aucun bouton « propager » — toute modification
- *   est publiée immédiatement dans la zone. Polling léger (5 s, onglet actif).
+ *   est publiée immédiatement dans la zone. Polling léger (5 s, onglet actif),
+ *   arrêté définitivement sur 403 (session refusée).
  *
  * Charte : pas d'animations (perf/stabilité) ; tokens HUBCSS/Bootstrap existants.
  */
@@ -50,6 +51,12 @@ async function loadRoutingState(silent = false) {
         routingState = await api.getRoutingState();
         renderRoutingAdmin();
     } catch (error) {
+        if (error && error.status === 403) {
+            // 403 : session refusée — poll arrêté.
+            console.warn('Routage : accès refusé (403) — polling arrêté.');
+            stopRoutingPolling();
+            return;
+        }
         if (!silent) {
             const container = document.getElementById('routingContent');
             if (container) {

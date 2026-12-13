@@ -439,6 +439,8 @@ function _ghHideScanPill() {
 
 /**
  * Polling du statut de certification (2 s, GET /repos/manifest-scan).
+ * Arrêt définitif sur 403 (session refusée) ; relancé par _ghEnsureScanPolling
+ * à la prochaine action volontaire (sync, ouverture de la vue GitHub).
  * Aucun scan jamais lancé (running:false, total:0) → la pilule reste masquée ;
  * en cours → « Certification des apps… done/total » ; à la fin → « terminée »
  * 4 s puis suppression du nœud et UN SEUL rafraîchissement du catalogue.
@@ -485,7 +487,13 @@ function _ghPollManifestScan() {
             _ghHideScanPill();
             loadGithubApps();
         }, 4000);
-    }).catch(function() {
+    }).catch(function(e) {
+        if (e && e.status === 403) {
+            // 403 : session refusée — poll arrêté.
+            console.warn('GitHub : accès refusé (403) — polling du scan arrêté.');
+            _ghStopScanPolling();
+            return;
+        }
         // Statut momentanément indisponible : le prochain tick réessaiera
     });
 }

@@ -13,12 +13,13 @@
  * affiche le remède + « Recontrôler » ; `interrupted` propose « Reprendre » ;
  * verdict → toast. Journal `<pre>` alimenté par updateJobLog.
  *
- * Un seul suivi à la fois (_jobWatch) : poll 2 s, SUSPENDU quand l'onglet
+ * Un seul suivi à la fois (_jobWatch) : poll 5 s, SUSPENDU quand l'onglet
  * est caché (pollShouldRun), plafond 2 h. Fermer la modale n'interrompt
- * rien — un toast annonce le verdict.
+ * rien — un toast annonce le verdict. Un 403 (session refusée) arrête le
+ * suivi proprement, sans toast ici (celui d'api.js suffit).
  */
 
-const JOB_POLL_MS = 2000;
+const JOB_POLL_MS = 5000;
 
 let _jobWatch = null; // { jobId, slug, startedAt, timer, lastState, lastStep, logStep, planOpened, onChange, onFinish, resolve }
 
@@ -278,7 +279,20 @@ async function _jobTick() {
         const mine = ((data && data.jobs) || []).find(j => j && j.id === w.jobId);
         // Le job a quitté les actifs (verdict entre deux polls) : vue complète.
         job = mapJobView(mine || await api.getUpdateJob(w.jobId));
-    } catch (e) { return; } // erreur transitoire : retentée au tick suivant
+    } catch (e) {
+        // 403 (contrat d'erreur enrichi api.js) : session refusée — arrêt
+        // PROPRE du suivi (_endWatch résout la promesse à null et appelle
+        // onFinish), console.warn explicite, PAS de toast ici (le toast
+        // générique 403 est affiché par api.js). Statut absent ou autre
+        // erreur : transitoire, retentée au tick suivant.
+        if (e && e.status === 403) {
+            console.warn('[admin-app-deploy] suivi du job ' + w.jobId
+                + ' (' + (w.slug || '?') + ') arrêté : 403 — session refusée.');
+            _endWatch(w, null);
+            return;
+        }
+        return; // erreur transitoire : retentée au tick suivant
+    }
     if (!job || !job.id || _jobWatch !== w) return;
 
     // Journal en direct : le <pre> ne rend que /log (incrémental à chaque
@@ -322,10 +336,11 @@ async function _jobTick() {
 }
 
 /**
- * Suit un job soumis (poll du miroir 2 s, pause onglet caché, plafond 2 h).
+ * Suit un job soumis (poll du miroir 5 s, pause onglet caché, plafond 2 h).
  * opts : {onChange(job), onFinish(job)} — callbacks d'affichage (bandeau
  * d'activité, rechargements) : jamais bloquants. Rend une Promise résolue
- * avec la vue finale (ou null si le suivi est abandonné au plafond).
+ * avec la vue finale (ou null si le suivi est abandonné : plafond 2 h
+ * dépassé, 403 session refusée).
  */
 function watchJob(view, opts) {
     opts = opts || {};

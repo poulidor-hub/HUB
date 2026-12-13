@@ -331,6 +331,14 @@ function openWorkshopModal(slug, operation, operationId) {
                 showToast('Atelier', 'Suivi interrompu après 20 min — vérifiez le statut manuellement.', 'warning');
             }
         } catch (e) {
+            if (e && e.status === 403) {
+                // 403 : session refusée — poll arrêté.
+                clearInterval(_workshopPollTimer);
+                _workshopPollTimer = null;
+                if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
+                console.warn('Atelier : accès refusé (403) — suivi arrêté.');
+                return;
+            }
             _workshopPollErrors++;
             if (_workshopPollErrors >= WORKSHOP_POLL_MAX_ERRORS) {
                 clearInterval(_workshopPollTimer);

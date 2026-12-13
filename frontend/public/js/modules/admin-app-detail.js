@@ -27,7 +27,9 @@
  * net_tx_bytes — le débit ↓/↑ est calculé ici par delta entre deux ticks
  * rapporté aux secondes écoulées ; garde division par zéro au 1ᵉʳ tick).
  * Polling 10 s UNIQUEMENT tant que la fiche est visible (start/stop aux
- * ouvertures/retours, même mécanique que le poll « déploiement en cours »).
+ * ouvertures/retours). La carte Mises à jour n'a plus de polling : rendu à
+ * l'ouverture + bouton « Actualiser » (choix produit — le re-rendu 2 s
+ * refermait les <details> ouverts en pleine lecture).
  * Conteneur arrêté/injoignable → chips en état « — » muted (jamais de
  * popup). Latence : runtimeStates (sonde /apps/status + SSE), dernier état
  * connu sinon « — ».
@@ -45,12 +47,11 @@
 let _appDetailSlug = null;
 // Objet app affiché (cache allApps en priorité, sinon fetch /apps/all).
 let _appDetailApp = null;
-// Timer du poll « déploiement en cours » (2 s), null si aucun — piloté
-// par la section Mises à jour ; stop général via stopAppDetailPolling().
-let _appDetailPollTimer = null;
-let _appDetailPollSlug = null;
 // Timer du poll mini-cockpit (10 s), null si aucun — démarré à l'ouverture
-// d'une fiche active, stoppé à chaque fermeture/retour liste.
+// d'une fiche active, stoppé à chaque fermeture/retour liste. (Le poll
+// « déploiement en cours » 2 s a été supprimé : la carte Mises à jour ne
+// se rafraîchit plus qu'à l'ouverture de la fiche et via le bouton
+// « Actualiser ».)
 let _appDetailCockpitTimer = null;
 let _appDetailCockpitSlug = null;
 // Garde : le test de connectivité de secours ne part qu'une fois par fiche.
@@ -346,6 +347,17 @@ async function openAppDetail(slugArg) {
     pane.classList.remove('d-none');
     try { window.location.hash = 'admin/apps/' + slug; } catch (e) { /* hash refusé */ }
 
+    // Dirty-check formulaire (admin-app-form.js) : ouvrir une AUTRE app que
+    // celle en cours d'édition repart d'un état propre (sans ce reset, le
+    // garde de prefillAppFormFromApp sauterait le refill). Un re-render de
+    // la MÊME app (refreshAppDetail après sauvegarde) ne touche PAS au flag :
+    // c'est le garde de prefill qui décide, et le handler de sauvegarde
+    // l'a déjà remis à zéro.
+    if (typeof resetAppFormDirtyFlag === 'function') {
+        const formAppId = document.getElementById('appId')?.value || '';
+        if (formAppId !== String(app.id)) resetAppFormDirtyFlag();
+    }
+
     renderAppDetailPane();
 }
 
@@ -419,13 +431,12 @@ function leaveAppDetail() {
     hideAppDetailPane();
 }
 
-/** Stoppe les polls de la fiche (déploiement 2 s + mini-cockpit 10 s) — idempotent. */
+/**
+ * Stoppe les polls de la fiche (mini-cockpit 10 s) — idempotent. Point
+ * d'entrée unique des ouvertures/fermetures de fiche : le poll déploiements
+ * 2 s ayant été supprimé, il ne reste que le cockpit.
+ */
 function stopAppDetailPolling() {
-    if (_appDetailPollTimer) {
-        clearInterval(_appDetailPollTimer);
-        _appDetailPollTimer = null;
-    }
-    _appDetailPollSlug = null;
     stopAppDetailCockpitPoll();
 }
 
@@ -620,7 +631,15 @@ async function loadAppDetailCockpit() {
     try {
         info = await api.getAppDockerInfo(slug);
     } catch (error) {
-        info = null; // injoignable : traité comme conteneur non trouvé
+        // Contrat erreur HTTP (api.js) : error.status = code HTTP numérique.
+        // 403 = refus d'autorisation DÉFINITIF → stop immédiat du poll 10 s
+        // (pas de retries voués à l'échec), chips rendues à l'état « — ».
+        if (error && error.status === 403) {
+            stopAppDetailCockpitPoll();
+            info = null;
+        } else {
+            info = null; // injoignable : traité comme conteneur non trouvé
+        }
     }
     if (_appDetailSlug !== slug) return; // fiche changée/fermée entre-temps
 
@@ -859,8 +878,15 @@ function loadAppDetailSections() {
 
 // ===== Section Mises à jour =====
 
-/** Charge (ou recharge via le bouton Actualiser) les jobs du moteur du sujet
- * (miroir : actifs en tête, terminaux ensuite). */
+/**
+ * Charge (ou recharge via le bouton Actualiser) les jobs du moteur du sujet
+ * (miroir : actifs en tête, terminaux ensuite). Appelé à l'ouverture de la
+ * fiche (loadAppDetailSections) et au clic « Actualiser » UNIQUEMENT —
+ * AUCUN polling automatique : le poll 2 s qui réécrivait la carte (et
+ * refermait les <details> ouverts en pleine lecture) a été supprimé.
+ * En cas d'erreur (403 compris — contrat error.status/error.detail de
+ * api.js) : message local dans la carte, aucune tentative automatique.
+ */
 async function refreshAppDetailDeployments() {
     const slug = _appDetailSlug;
     if (!slug || slug === '__new__') return;
@@ -874,17 +900,22 @@ async function refreshAppDetailDeployments() {
         const box = document.getElementById('appDetailDeployments');
         if (box) {
             box.innerHTML = '<span class="text-muted">Historique des mises à jour indisponible : '
-                + escapeHtml(error.message || 'erreur réseau') + '</span>';
+                + escapeHtml(error.detail || error.message || 'erreur réseau') + '</span>';
         }
-        stopAppDetailPolling();
+        // Affichage local conservé, aucun retry : le fetch est ponctuel
+        // (le poll 2 s est supprimé — il n'y a plus de timer à stopper ici,
+        // et le poll cockpit 10 s, indépendant, doit continuer de vivre).
     }
 }
 
 /**
  * Rend les jobs du moteur du sujet (vues du miroir) : le job actif en tête
  * (badge d'état, étape courante, démarré à, déclencheur), puis l'historique
- * des jobs terminaux (≤ 10, dates fr). Un job actif → poll 2 s tant que la
- * fiche est visible.
+ * des jobs terminaux (≤ 10, dates fr). Rendu STATIQUE — pas de re-rendu
+ * périodique : le poll 2 s qui réécrivait la carte toutes les 2 s tant
+ * qu'un job était actif (refermant les <details> ouverts) a été supprimé.
+ * Le contenu se rafraîchit à l'ouverture de la fiche et via le bouton
+ * « Actualiser » (refreshAppDetailDeployments).
  */
 function renderAppDetailDeployments(slug, data) {
     if (_appDetailSlug !== slug) return;
@@ -897,7 +928,6 @@ function renderAppDetailDeployments(slug, data) {
 
     if (!current && history.length === 0) {
         container.innerHTML = '<span class="text-muted">Aucune mise à jour enregistrée pour cette application.</span>';
-        stopAppDetailPolling();
         return;
     }
 
@@ -930,37 +960,6 @@ function renderAppDetailDeployments(slug, data) {
     }
 
     container.innerHTML = parts.join('');
-
-    if (current) startAppDetailDeployPoll(slug);
-    else stopAppDetailPolling();
-}
-
-/**
- * Poll 2 s du statut de déploiement TANT QUE la fiche est visible (garde à
- * chaque tick : fiche masquée, autre outil, page admin fermée ou slug
- * changé → stop immédiat). Aucun poll dans les autres cas.
- */
-function startAppDetailDeployPoll(slug) {
-    if (_appDetailPollTimer && _appDetailPollSlug === slug) return; // déjà en cours
-    stopAppDetailPolling();
-    _appDetailPollSlug = slug;
-    _appDetailPollTimer = setInterval(async () => {
-        const pane = document.getElementById('appDetailPane');
-        const adminSection = document.getElementById('adminSection');
-        if (!pane || pane.classList.contains('d-none')
-            || (adminSection && adminSection.classList.contains('d-none'))
-            || _appDetailSlug !== slug) {
-            stopAppDetailPolling();
-            return;
-        }
-        try {
-            const data = await api.listUpdateJobs({ subject: slug, limit: 10 });
-            renderAppDetailDeployments(slug, data); // redémarre/stoppe selon le statut
-        } catch (error) {
-            // Erreur transitoire : l'affichage est conservé, retentée au tick suivant.
-            console.warn('[admin-app-detail] Poll déploiement échoué :', error);
-        }
-    }, 2000);
 }
 
 // ===== Section Changelog =====
