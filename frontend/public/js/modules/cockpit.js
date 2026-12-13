@@ -228,9 +228,15 @@ function cockpitDegradedHtml(errors) {
 }
 
 function cockpitInlineErrorHtml() {
+    // 403 : le poll est arrêté définitivement (stopCockpitPolling au tick
+    // qui l'a reçu) — le message ne doit pas promettre un « prochain tick ».
+    const isDenied = cockpitStatsError === 'Accès administrateur requis';
+    const suite = isDenied
+        ? 'rechargement à la réouverture de la vue'
+        : 'nouvel essai au prochain tick (10 s)';
     return '<div class="cockpit-note muted">' + hubIcon('triangle-alert')
         + '<span>Relevé indisponible (' + escapeHtml(cockpitStatsError || 'erreur réseau')
-        + ') — nouvel essai au prochain tick (10 s)</span></div>';
+        + ') — ' + suite + '</span></div>';
 }
 
 function cockpitCpuHtml(stats) {
