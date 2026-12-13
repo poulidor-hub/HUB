@@ -8,7 +8,7 @@
  * badges d'état git, mise à jour du Hub via le moteur), liste des apps
  * (version → cible, badges, mise à jour, retour manuel), bandeau de suivi
  * partagé (alimenté par watchJob — modale, journal `<pre>`, durées par
- * étape quand le moteur les rend, poll 2 s, pause onglet caché),
+ * étape quand le moteur les rend, poll 5 s, pause onglet caché),
  * historique (jobs terminaux du miroir, journal consultable) et badge navbar « mise à jour disponible » (porté par la
  * route STRICTE du centre — seule définition depuis le retrait du
  * module legacy system-update, livraison 4).
@@ -55,7 +55,6 @@ let ucChecksSwept = false;  // sweep des checks GitHub déjà lancé (session)
 let ucChecksInFlight = false;
 let ucRollbackInFlight = false;
 let ucWatchJob = null;      // dernière vue de job suivie (bandeau de suivi)
-let ucWatchTimer = null;    // tick 2 s du bandeau (durée écoulée) — data, pas animation
 let ucRenderQueued = false; // coalescing des re-rendus des sweeps (Hub + Apps)
 
 // Point du badge navbar : token local (style.css --vpn-amber), fallback
@@ -618,33 +617,18 @@ function renderCenterHistory() {
 //
 // Alimenté par watchJob (admin-app-deploy.js) — le panneau « suivi » du
 // centre reflète le job courant : badge, étape, durée écoulée, verdict +
-// remède. La modale partagée reste le lieu du journal en direct et des
-// actions (recontrôler, reprendre) ; les toasts de verdict restent ceux de
+// remède. Rendu UNIQUEMENT aux événements réels du job (ucShowWatch à
+// chaque onChange de watchJob) : PAS de tick périodique — la durée
+// écoulée n'avance plus en continu, elle se met à jour à chaque
+// événement du job (~5 s pendant un job actif, poll du suivi). La modale
+// partagée reste le lieu du journal en direct et des actions
+// (recontrôler, reprendre) ; les toasts de verdict restent ceux de
 // watchJob (aucune duplication).
 
 function ucShowWatch(job) {
     if (!job || !job.id) return;
     ucWatchJob = job;
-    if (!ucWatchTimer && !job.terminal) {
-        ucWatchTimer = setInterval(ucTickWatch, 2000);
-    }
     ucRenderWatch();
-}
-
-/** Tick du bandeau : rafraîchit la durée — aucune écriture DOM si la vue
- * est cachée (l'onglet ou l'outil n'est pas affiché). */
-function ucTickWatch() {
-    const pane = document.getElementById('tabSystemUpdates');
-    if (pane && pane.classList.contains('d-none')) return;
-    if (!ucWatchJob || ucWatchJob.terminal) { ucStopWatchTick(); return; }
-    ucRenderWatch();
-}
-
-function ucStopWatchTick() {
-    if (ucWatchTimer) {
-        clearInterval(ucWatchTimer);
-        ucWatchTimer = null;
-    }
 }
 
 function ucRenderWatch() {
@@ -718,7 +702,6 @@ function ucRenderWatch() {
     html += '</div>';
     strip.innerHTML = html;
     strip.classList.remove('d-none');
-    if (job.terminal) ucStopWatchTick();
 }
 
 /** data-action du rechargement post-mise à jour du Hub. */
