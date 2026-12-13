@@ -781,7 +781,9 @@ async def test_last_deployment_from_update_jobs(client, admin_token,
     last = await _load_last_deployments(async_session)
     assert last["appa"]["status"] == "failed"
     assert last["appa"]["finished_at"] == base + timedelta(hours=1)
+    assert last["appa"]["job_id"] == "20261209-090000-app-appa-aa02"
     assert last["appb"]["status"] == "failed"
+    assert last["appb"]["job_id"] == "20261209-080000-app-appb-ab01"
     assert last["appc"]["status"] == "failed"
     assert "appd" not in last      # annulé ignoré, en cours pas un déploiement
     assert "appe" not in last      # sans job → « jamais déployée » (None)

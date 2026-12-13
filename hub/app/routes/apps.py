@@ -613,7 +613,7 @@ async def get_apps_status(
 
 
 async def _load_last_deployments(db: AsyncSession) -> dict[str, dict]:
-    """Map {slug: {status, finished_at}} du dernier déploiement par app.
+    """Map {slug: {status, finished_at, job_id}} du dernier déploiement par app.
 
     Lu du MIROIR update_jobs (l'ancienne table de déploiements est retirée —
     les apps passent par le moteur de mise à jour de l'hôte) : dernier job
@@ -621,10 +621,12 @@ async def _load_last_deployments(db: AsyncSession) -> dict[str, dict]:
     réussite ni échec) — `succeeded` → success ; `failed`, `rolled_back`,
     `rollback_failed` → failed. Sans job terminal → absent de la map (le
     front montre « jamais déployée »). Champ et sémantique inchangés pour le
-    front (dashboard, fiche app).
+    front (dashboard, fiche app). Chaque entrée porte aussi `job_id` (id du
+    job) — consommé par l'acquittement du badge « Échec déploiement »
+    (deploy_alert_dismissed_job_id de l'app).
     """
     dep_result = await db.execute(
-        select(UpdateJob.subject, UpdateJob.state, UpdateJob.finished_at)
+        select(UpdateJob.subject, UpdateJob.state, UpdateJob.finished_at, UpdateJob.id)
         .where(UpdateJob.kind == "app")
         .where(UpdateJob.state.in_(("succeeded", "failed",
                                     "rolled_back", "rollback_failed")))
@@ -632,11 +634,12 @@ async def _load_last_deployments(db: AsyncSession) -> dict[str, dict]:
                   UpdateJob.id.desc())
     )
     last: dict[str, dict] = {}
-    for dep_slug, dep_state, dep_finished in dep_result:
+    for dep_slug, dep_state, dep_finished, dep_id in dep_result:
         if dep_slug not in last:
             last[dep_slug] = {
                 "status": "success" if dep_state == "succeeded" else "failed",
                 "finished_at": dep_finished,
+                "job_id": dep_id,
             }
     return last
 
