@@ -42,6 +42,11 @@ for (const [name, fn] of Object.entries(t)) {
 // --- Chargement du module front du centre (script à globales) ---
 // updates-center.js porte loadUpdatesCenter (le rechargement du centre) ;
 // chargé après updates-model.js dont il consomme les fonctions pures.
+// Stubs minimaux des globales utils.js consommées par les helpers
+// (patron updates-center-ui.mjs — sémantique utils.js sans DOM).
+globalThis.escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+globalThis.escapeAttr = globalThis.escapeHtml;
 const centerModulePath = join(
     dirname(fileURLToPath(import.meta.url)),
     '..', 'public', 'js', 'modules', 'updates-center.js'
@@ -51,7 +56,8 @@ const centerModulePath = join(
     readFileSync(centerModulePath, 'utf8')
     + `
 ;globalThis.__updatesCenterLoad = { loadUpdatesCenter,
-    setLoadInFlight: (v) => { ucLoadInFlight = v; } };`
+    setLoadInFlight: (v) => { ucLoadInFlight = v; },
+    ucNormVer, ucLagChipHtml };`
 );
 const uc = globalThis.__updatesCenterLoad;
 
@@ -551,6 +557,24 @@ uc.setLoadInFlight(false);
 const nominal = uc.loadUpdatesCenter(false)
     .catch(function () { /* harnais sans api : rejet attendu */ });
 assert.ok(nominal instanceof Promise, 'appel nominal → une Promise');
+
+// ── Indicateur build en retard (plan 2026-12-13) ──
+//
+// ucNormVer : normalisation (trim + « v » initial retiré) pour comparer
+// version disque vs version qui tourne sans faux positif de format.
+// ucLagChipHtml : chip « rebuild requis » en state ok UNIQUEMENT (le cas
+// trompeur — verdict git « à jour », conteneurs sur un build antérieur),
+// les deux versions présentes et normalisées DIFFÉRENTES ; sinon ''.
+const { ucNormVer, ucLagChipHtml } = uc;
+assert.equal(ucNormVer(' v1.16.2 '), '1.16.2');
+assert.equal(ucNormVer('1.8.2'), '1.8.2');
+assert.equal(ucNormVer(null), '');
+
+assert.equal(ucLagChipHtml('ok', '1.16.2', '1.16.1').includes('rebuild requis'), true);
+assert.equal(ucLagChipHtml('ok', 'v1.16.2', '1.16.2'), '');          // égalité normalisée
+assert.equal(ucLagChipHtml('ok', '1.16.2', null), '');               // sonde muette
+assert.equal(ucLagChipHtml('update', '1.16.2', '1.16.1'), '');       // jamais hors state ok
+assert.equal(ucLagChipHtml('ok', '1.16.2', '1.16.1').includes('hub-badge-warning'), true);
 
 console.log('updates-center.mjs : tout est vert (rollbackConfirmText exact §13, mapRollbackStatus, '
     + 'jobKindLabel, appUpdateRows, historyRows, jobVerdictMessage, stepTimings §15, '

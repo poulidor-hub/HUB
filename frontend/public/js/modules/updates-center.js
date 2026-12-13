@@ -212,6 +212,27 @@ function ucVerLine(current, target) {
     return line;
 }
 
+/** Normalisation d'une version pour comparaison : trim + « v » initial
+ * retiré (« v1.16.2 » et « 1.16.2 » sont le même code) ; absent → ''. */
+function ucNormVer(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).trim().replace(/^v/i, '');
+}
+
+/** Chip « build en retard » : en state ok UNIQUEMENT (le cas trompeur —
+ * verdict git « à jour », conteneurs sur un build antérieur), quand les
+ * deux versions sont présentes et normalisées DIFFÉRENTES. Sinon ''
+ * (state update/running/host…, sonde muette, égalité → pas de chip).
+ * Tokens HUBCSS uniquement (.hub-badge-warning), aucune action proposée. */
+function ucLagChipHtml(stateKey, current, running) {
+    if (stateKey !== 'ok') return '';
+    const cur = ucNormVer(current), run = ucNormVer(running);
+    if (!cur || !run || cur === run) return '';
+    return ' <span class="hub-badge hub-badge-warning" title="Les conteneurs tournent encore sur v'
+        + escapeHtml(run) + ' — rebuild requis">⚠ tourne v' + escapeHtml(run)
+        + ' — rebuild requis</span>';
+}
+
 /** Compteurs de la carte Apps (langage cockpit) : updatable = lignes
  * « à mettre à jour », managed = gérées (updatable, à jour ou étape hôte),
  * side = atelier / non gérée / distante / inconnu. */
@@ -491,7 +512,9 @@ function renderCenterApps() {
             + '<div class="hub-main flex-grow-1">'
             + '<div class="hub-name">' + escapeHtml(String(r.name)) + '</div>'
             + '<div class="hub-desc">'
-            + ucVerLine(r.currentVersion, r.targetVersion) + '</div>'
+            + ucVerLine(r.currentVersion, r.targetVersion)
+            + ucLagChipHtml(r.state.key, r.currentVersion, r.runningVersion)
+            + '</div>'
             + '</div>'
             + ucPillHtml(r.state.key, r.state.label)
             + (actions.length ? actions.join('') : hubIcon('chevron-right', 'hub-chevron'))

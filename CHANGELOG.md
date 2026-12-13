@@ -30,6 +30,35 @@
 
 ---
 
+## [3.134.0] - 13 décembre 2026
+
+### 📣 Pour les utilisateurs
+- **Ajouté** : dans le centre de mises à jour, un avertissement « ⚠ tourne
+  vX — rebuild requis » apparaît quand une application est « à jour » côté
+  code mais que ses conteneurs tournent encore sur un build antérieur
+  (typique après un `git pull` sans rebuild). Purement informatif — aucune
+  action automatique ; l'avertissement disparaît au prochain contrôle après
+  le rebuild (≤ 15 min).
+
+### ⚡ Indicateur « build en retard » dans la vue de mise à jour
+
+- `GET /api/apps/{slug}/update-check` (branche moteur) : nouveau champ
+  `running_version` — version rapportée par les conteneurs via la sonde
+  `/api/health` existante (le `/app/VERSION` cuit au build), consultée dans
+  `_fetch_engine_check` donc mise en cache avec le payload (TTL 900 s) ;
+  `None` si l'app est arrêtée — jamais de faux « build en retard ».
+- Front : la row d'app porte `runningVersion` ; en state `ok` et si
+  divergence après normalisation (trim + `v` initial), un chip
+  `.hub-badge .hub-badge-warning` « ⚠ tourne vX — rebuild requis »
+  complète la ligne des versions. Helpers `ucNormVer` / `ucLagChipHtml`
+  exportés et testés (`frontend/tests/updates-center.mjs`).
+- Tests : 2 nouveaux cas API (sonde OK / app arrêtée, ruling 1 inchangé) ;
+  suite complète de la branche : 2722 passed, 0 failed. Ré-épinglage de
+  `test_update_check_engine_source` : la sonde est désormais consultée en
+  branche moteur succès (nouveau contrat, décision design 2).
+
+---
+
 ## [3.133.1] - 11 décembre 2026
 
 ### ⚡ Test de routage blindé contre l'état `certs/` monté du host
