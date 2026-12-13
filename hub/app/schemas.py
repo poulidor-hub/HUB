@@ -442,6 +442,7 @@ class AppResponseWithMyRole(AppResponse):
     category: Optional[str] = None  # Catégorie de l'application
     group: Optional[AppGroupBrief] = None  # Groupe visuel (null si non groupée)
     last_deployment: Optional[dict] = None  # Dernier déploiement auto (success/failed) — null si jamais déployée
+    deploy_alert_dismissed_job_id: Optional[str] = None  # Id du dernier job failed acquitté (badge « Échec déploiement » masqué jusqu'à un nouvel échec)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -489,6 +490,7 @@ class AppResponseWithMyRole(AppResponse):
             group=group,
             last_deployment=last_deployment,
             health_status=health_status,
+            deploy_alert_dismissed_job_id=getattr(app, 'deploy_alert_dismissed_job_id', None),
         )
 
 

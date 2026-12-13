@@ -143,6 +143,29 @@ async function toggleFavorite(event, appId) {
     }
 }
 
+/**
+ * Acquitte le badge « Échec déploiement » d'une app (ADMIN, clic sur le
+ * badge). Pose deploy_alert_dismissed_job_id côté Hub : le badge disparaît
+ * puis réapparaît uniquement si un NOUVEL échec survient (id de job
+ * différent) — jamais après un déploiement réussi. Rien n'est effacé.
+ */
+async function dismissDeployAlert(event, appSlug) {
+    event.stopPropagation();
+    const app = dashboardApps.find(a => a.slug === appSlug);
+    if (!app || !app.last_deployment) return;
+    const ok = window.confirm('Ignorer l\'alerte d\'échec de déploiement de cette application ? ' +
+        'Le badge réapparaîtra si un nouvel échec survient.');
+    if (!ok) return;
+    try {
+        await api.dismissDeployAlert(appSlug);
+        app.deploy_alert_dismissed_job_id = app.last_deployment.job_id;
+        filterDashboardApps();
+        showToast('Alerte ignorée', 'Le badge « Échec déploiement » est masqué jusqu\'à un nouvel échec.', 'success');
+    } catch (e) {
+        showToast('Erreur', 'Impossible d\'acquitter l\'alerte', 'danger');
+    }
+}
+
 // ===== État de disponibilité des cartes (dashboard + modale de groupe) =====
 //
 // Règle de grisage validée (portail « Mes Applications ») : une app est
@@ -286,16 +309,22 @@ function renderAppTile(app, opts = {}) {
     // Badge d'état du dernier déploiement (bug 2026-10-03 : une app dont le
     // déploiement a échoué s'affichait comme les autres — carte active, rien
     // de fonctionnel derrière). last_deployment n'est exposé que pour
-    // success/failed (cf. _load_last_deployments).
+    // success/failed (cf. _load_last_deployments). ADMIN ONLY (2026-12-13) :
+    // information d'exploitation, les users ne voient rien. Un admin clique
+    // pour acquitter — le badge revient si un NOUVEL échec survient (clé =
+    // id de job), disparaît définitivement après un déploiement réussi.
     const deployBadge = (() => {
         const ld = app.last_deployment;
-        if (!ld || ld.status !== 'failed') return '';
+        if (!isAdmin || !ld || ld.status !== 'failed') return '';
+        // Pas de job_id (payload en cache d'un Hub antérieur) → pas
+        // d'acquittement comparable, le badge reste affiché.
+        if (ld.job_id && app.deploy_alert_dismissed_job_id === ld.job_id) return '';
         const when = ld.finished_at
             ? new Date(ld.finished_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })
             : '';
         const title = 'Dernier déploiement en échec' + (when ? ' le ' + when : '') +
-            ' — l\'application peut ne pas fonctionner. Redéploiement possible depuis l\'administration.';
-        return `<span class="badge bg-danger ms-2" style="font-size:0.65em" title="${escapeHtml(title)}"><i class="bi bi-exclamation-triangle me-1"></i>Échec déploiement</span>`;
+            ' — l\'application peut ne pas fonctionner. Cliquez pour ignorer cette alerte (elle réapparaît si un nouvel échec survient).';
+        return `<button type="button" class="badge bg-danger ms-2 border-0 p-1" style="font-size:0.65em;cursor:pointer" data-action="dismissDeployAlert" data-arg1="event" data-arg2="${escapeHtml(app.slug)}" title="${escapeHtml(title)}"><i class="bi bi-exclamation-triangle me-1"></i>Échec déploiement</button>`;
     })();
     // Badge d'état posé en coin de carte quand indisponible
     const statusBadge = isUnavailable ? appStatusBadgeHtml(reason) : '';

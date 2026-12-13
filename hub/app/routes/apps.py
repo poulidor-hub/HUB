@@ -613,7 +613,7 @@ async def get_apps_status(
 
 
 async def _load_last_deployments(db: AsyncSession) -> dict[str, dict]:
-    """Map {slug: {status, finished_at}} du dernier déploiement par app.
+    """Map {slug: {status, finished_at, job_id}} du dernier déploiement par app.
 
     Lu du MIROIR update_jobs (l'ancienne table de déploiements est retirée —
     les apps passent par le moteur de mise à jour de l'hôte) : dernier job
@@ -621,10 +621,12 @@ async def _load_last_deployments(db: AsyncSession) -> dict[str, dict]:
     réussite ni échec) — `succeeded` → success ; `failed`, `rolled_back`,
     `rollback_failed` → failed. Sans job terminal → absent de la map (le
     front montre « jamais déployée »). Champ et sémantique inchangés pour le
-    front (dashboard, fiche app).
+    front (dashboard, fiche app). Chaque entrée porte aussi `job_id` (id du
+    job) — consommé par l'acquittement du badge « Échec déploiement »
+    (deploy_alert_dismissed_job_id de l'app).
     """
     dep_result = await db.execute(
-        select(UpdateJob.subject, UpdateJob.state, UpdateJob.finished_at)
+        select(UpdateJob.subject, UpdateJob.state, UpdateJob.finished_at, UpdateJob.id)
         .where(UpdateJob.kind == "app")
         .where(UpdateJob.state.in_(("succeeded", "failed",
                                     "rolled_back", "rollback_failed")))
@@ -632,11 +634,12 @@ async def _load_last_deployments(db: AsyncSession) -> dict[str, dict]:
                   UpdateJob.id.desc())
     )
     last: dict[str, dict] = {}
-    for dep_slug, dep_state, dep_finished in dep_result:
+    for dep_slug, dep_state, dep_finished, dep_id in dep_result:
         if dep_slug not in last:
             last[dep_slug] = {
                 "status": "success" if dep_state == "succeeded" else "failed",
                 "finished_at": dep_finished,
+                "job_id": dep_id,
             }
     return last
 
@@ -2722,6 +2725,65 @@ async def toggle_app_active(
         "message": f"Application '{app.name}' {status_label}",
         "app_id": app.id,
         "is_active": app.is_active
+    }
+
+
+@router.post("/{slug}/dismiss-deploy-alert")
+async def dismiss_deploy_alert(
+    slug: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+):
+    """
+    Acquitte le badge « Échec déploiement » d'une application.
+
+    ⚠️ Admin uniquement. Pose deploy_alert_dismissed_job_id = id du DERNIER
+    job kind="app" terminal en échec du miroir : le badge disparaît puis
+    réapparaît uniquement si un NOUVEL échec survient (id de job différent)
+    ou après un déploiement réussi. Rien n'est jamais effacé (miroir
+    update_jobs, journal hôte).
+    """
+    result = await db.execute(select(Application).where(Application.slug == slug))
+    app = result.scalar_one_or_none()
+
+    if not app:
+        raise HTTPException(status_code=404, detail="Application non trouvée")
+
+    job_result = await db.execute(
+        select(UpdateJob)
+        .where(UpdateJob.kind == "app")
+        .where(UpdateJob.subject == slug)
+        .where(UpdateJob.state.in_(("failed", "rolled_back", "rollback_failed")))
+        .order_by(UpdateJob.created_at.desc().nulls_last(), UpdateJob.id.desc())
+        .limit(1)
+    )
+    job = job_result.scalar_one_or_none()
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Aucun échec de déploiement à acquitter pour cette application"
+        )
+
+    app.deploy_alert_dismissed_job_id = job.id
+    await db.commit()
+    await db.refresh(app)
+
+    logger.info(f"🔕 Alerte échec déploiement acquittée pour '{slug}' "
+                f"(job {job.id}) par {current_user.username}")
+
+    # Log audit
+    await log_action(
+        db=db,
+        action="deploy_alert_dismissed",
+        user_id=current_user.id,
+        details=f"Alerte échec déploiement acquittée (job {job.id})",
+        target=slug
+    )
+
+    return {
+        "message": f"Alerte échec déploiement acquittée pour '{app.name}'",
+        "slug": app.slug,
+        "deploy_alert_dismissed_job_id": job.id
     }
 
 
