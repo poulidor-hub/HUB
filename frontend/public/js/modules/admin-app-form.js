@@ -27,6 +27,7 @@ async function showAddAppForm() {
  */
 function resetAppFormForCreate() {
     document.getElementById('appForm').reset();
+    _appFormDirty = false; // reset complet → état propre
     document.getElementById('appId').value = '';
     document.getElementById('appMode').value = 'create';
     document.getElementById('appName').required = true;
@@ -504,12 +505,56 @@ function editApp(id) {
     openAppDetail(app.slug);
 }
 
+// ===== Dirty-check du formulaire inline (modifications non sauvegardées) =====
+
+// true dès que l'utilisateur modifie le formulaire de la fiche (listeners
+// input/change posés plus bas) ; remis à false quand le formulaire revient à
+// un état propre : refill complet (prefillAppFormFromApp /
+// resetAppFormForCreate), sauvegarde réussie (handleSaveApp), bouton
+// « Réinitialiser » (resetAppDetailForm), ouverture d'une AUTRE app
+// (openAppDetail — admin-app-detail.js, via resetAppFormDirtyFlag).
+// Le garde de prefillAppFormFromApp s'appuie sur ce flag pour ne PAS
+// écraser une édition en cours.
+let _appFormDirty = false;
+
+/**
+ * Remet le formulaire dans l'état « propre » (aucune modification non
+ * sauvegardée). Exposé pour admin-app-detail.js : reset du flag à
+ * l'ouverture d'une autre app dans la fiche.
+ */
+function resetAppFormDirtyFlag() {
+    _appFormDirty = false;
+}
+
+// #appForm est un squelette STATIQUE de index.html : l'élément existe dès le
+// chargement des scripts (tags <script> en fin de body). Les affectations
+// programmatiques (.value, .checked, form.reset()) ne déclenchent PAS
+// input/change — seul l'utilisateur met le flag à true. Garde d'idempotence
+// via data-attribute (pas de double listeners).
+(function initAppFormDirtyTracking() {
+    const form = document.getElementById('appForm');
+    if (!form || form.dataset.dirtyTracking === '1') return;
+    form.dataset.dirtyTracking = '1';
+    form.addEventListener('input', () => { _appFormDirty = true; });
+    form.addEventListener('change', () => { _appFormDirty = true; });
+})();
+
 /**
  * Préfill du formulaire inline (carte Réglages) avec les données courantes
  * de l'app — extrait de l'ancien editApp (mêmes IDs, même logique), sans
  * modale. Appelé à l'ouverture de la fiche et par « Réinitialiser ».
+ * Dirty-check : si l'utilisateur a des modifications non sauvegardées sur
+ * la MÊME app (flag _appFormDirty + #appId identique), le reset/refill est
+ * ignoré — ses saisies sont préservées. Un préfill d'une AUTRE app passe
+ * normalement (refill = retour à un état propre).
  */
 function prefillAppFormFromApp(app) {
+    const formAppId = document.getElementById('appId')?.value;
+    if (_appFormDirty && formAppId && String(formAppId) === String(app.id)) {
+        console.log('[admin-app-form] formulaire en cours d\'édition — prefill ignoré');
+        return;
+    }
+    _appFormDirty = false; // refill complet → état propre
     document.getElementById('appForm').reset();
 
     document.getElementById('appId').value = app.id;
@@ -578,6 +623,10 @@ function resetAppDetailForm() {
     }
     const app = _appDetailApp;
     if (!app) return;
+    // Action explicite (« Réinitialiser ») : retour aux valeurs enregistrées
+    // — le flag dirty est levé AVANT le préfill, sinon le garde de
+    // prefillAppFormFromApp (même app + édition en cours) sauterait le reset.
+    resetAppFormDirtyFlag();
     prefillAppFormFromApp(app);
     showToast('Info', 'Réglages réinitialisés (valeurs enregistrées).', 'info');
 }
@@ -651,6 +700,10 @@ async function handleSaveApp(event) {
             else data.git_repo_url = null;  // Permettre de vider explicitement
             
             const updated = await api.updateApp(id, data);
+            // Sauvegarde réussie → formulaire « propre » : le re-préfill
+            // déclenché par refreshAppDetail (re-render de la fiche) doit
+            // passer (le garde dirty-check ne doit plus s'y opposer).
+            resetAppFormDirtyFlag();
             showToast('Succès', 'Application modifiée', 'success');
             // Sync du remote best-effort (atelier) : informer sans bloquer si elle échoue
             if (updated && typeof updated.git_sync === 'string' && updated.git_sync.startsWith('warning:')) {
@@ -725,6 +778,7 @@ async function handleSaveApp(event) {
             clearManifestBypass(); // succès : la case de contournement disparaît
             const sharedMsg = isSharedService ? ' (API partagée M2M)' : '';
             showToast('Succès', `Application créée${sharedMsg}`, 'success');
+            resetAppFormDirtyFlag(); // création terminée → formulaire « propre »
             if (data.git_repo_url) {
                 // Installation par le moteur en une transaction serveur :
                 // fiche approuvée, ports du Hub, job suivi jusqu'au verdict
@@ -929,6 +983,10 @@ function renderIconPicker() {
 function selectIcon(iconName) {
     document.getElementById('appIcon').value = iconName;
     updateIconPreview();
+    // Choix utilisateur réel : affectation programmatique (non détectée par
+    // les listeners input/change) → le flag dirty est levé ici, sinon un
+    // re-préfill même-app écraserait ce choix précis.
+    _appFormDirty = true;
     
     // Fermer le picker après sélection
     toggleIconPicker();
