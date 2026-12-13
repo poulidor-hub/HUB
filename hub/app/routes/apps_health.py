@@ -140,6 +140,10 @@ class UpdateCheckResponse(BaseModel):
     # réussi du sujet (miroir) et ignore un check fabriqué avant cette
     # mise à jour.
     fetched_at: Optional[str] = None
+    # Version rapportée par les conteneurs (/api/health, /app/VERSION
+    # cuit au build) — None si sonde muette (app arrêtée : jamais de
+    # faux « build en retard » côté front).
+    running_version: Optional[str] = None
 
 
 class ChangelogResponse(BaseModel):
@@ -819,6 +823,11 @@ async def check_update(
                     # l'app qui tourne — la fiche peut mentir, git non).
                     current_version=entry.get("version"),
                     latest_version=entry.get("version_target"),
+                    # Build réellement en course (sonde /api/health) : vivre
+                    # ICI = mise en cache avec le payload (TTL 900 s) — le
+                    # chip « rebuild requis » disparaît au prochain cache-miss
+                    # après rebuild. None si l'app est arrêtée.
+                    running_version=await _quick_probe_version(app),
                     source="engine",
                     fetched_at=entry.get("checked_at") or fetched_at,
                     repo_configured=True,

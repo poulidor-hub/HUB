@@ -970,7 +970,102 @@ async def test_update_check_engine_source(client, admin_token, async_session,
     assert data["fetched_at"] == "2026-12-10T09:00:00+00:00"
     assert route.call_count == 1                 # passthrough ciblé, 1 seul échange
     fetch_mock.assert_not_awaited()              # ruling 1 : jamais les tags
-    probe_mock.assert_not_awaited()              # la sonde HTTP n'est pas consultée
+    probe_mock.assert_awaited_once()             # la sonde alimente running_version
+
+
+async def test_update_check_engine_running_version_probe_ok(
+        client, admin_token, async_session, monkeypatch, tmp_path):
+    """Sonde OK : running_version = version du build qui tourne (sonde
+    /api/health, /app/VERSION cuite au build), rapportée à côté de
+    current_version (VERSION du dépôt, disque). Le front en déduit le
+    chip « rebuild requis » quand les deux divergent en state ok."""
+    import respx
+    from unittest.mock import AsyncMock
+    await _create_github_app(async_session, unmanaged=False)
+    _use_engine(monkeypatch, tmp_path)
+
+    fetch_mock = AsyncMock()
+
+    async def fake_probe(app):
+        return "1.16.1"
+
+    with respx.mock(assert_all_called=True) as mock:
+        mock.get(f"{ENGINE_HOST}/update/app-status",
+                 params={"slug": "gh-app"}).respond(
+            200, json=_engine_entry(version="1.16.2",
+                                    version_target="1.16.2",
+                                    update_available=False))
+        with patch.object(apps_health, "fetch_github_json", fetch_mock), \
+             patch.object(apps_health, "_quick_probe_version", fake_probe):
+            resp = await client.get(
+                "/api/apps/gh-app/update-check",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["source"] == "engine"
+    assert data["current_version"] == "1.16.2"   # VERSION locale du dépôt
+    assert data["running_version"] == "1.16.1"   # build qui tourne (sonde)
+    assert data["update_available"] is False     # verdict git « à jour »
+    fetch_mock.assert_not_awaited()              # ruling 1 : jamais les tags
+
+
+async def test_update_check_engine_running_version_probe_down(
+        client, admin_token, async_session, monkeypatch, tmp_path):
+    """Sonde muette (app arrêtée : None) : running_version=None — jamais
+    de chip « build en retard » côté front (pas de faux positif). Passe
+    aussi par la branche erreur moteur (dépôt cassé, ruling 1) : payload
+    inchangé, running_version reste None."""
+    import respx
+    from unittest.mock import AsyncMock
+    await _create_github_app(async_session, unmanaged=False)
+    _use_engine(monkeypatch, tmp_path)
+
+    fetch_mock = AsyncMock()
+
+    async def fake_probe(app):
+        return None
+
+    with respx.mock(assert_all_called=True) as mock:
+        engine_route = mock.get(f"{ENGINE_HOST}/update/app-status",
+                                params={"slug": "gh-app"})
+        engine_route.respond(
+            200, json=_engine_entry(version="1.16.2",
+                                    version_target="1.16.2",
+                                    update_available=False))
+        with patch.object(apps_health, "fetch_github_json", fetch_mock), \
+             patch.object(apps_health, "_quick_probe_version", fake_probe):
+            resp = await client.get(
+                "/api/apps/gh-app/update-check",
+                headers={"Authorization": f"Bearer {admin_token}"},
+            )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["source"] == "engine"
+    assert data["current_version"] == "1.16.2"
+    assert data["running_version"] is None       # sonde muette → pas de chip
+
+    # Branche erreur moteur (dépôt cassé) : payload inchangé (état inconnu,
+    # ruling 1) et running_version=None. ?refresh=1 purge le check en cache
+    # (même slug, même fiche) pour refetcher en direct — la branche erreur
+    # n'est jamais stockée.
+    engine_route.respond(
+        200, json=_engine_entry(
+            update_available=False,
+            error="fetch failed: Could not resolve host: git.example.tld"))
+    resp2 = await client.get(
+        "/api/apps/gh-app/update-check?refresh=1",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp2.status_code == 200
+    data2 = resp2.json()
+    assert data2["update_available"] is None     # un dépôt cassé n'est pas « à jour »
+    assert data2["source"] is None
+    assert data2["current_version"] is None      # sonde muette
+    assert data2["running_version"] is None      # jamais de running inventé
+    fetch_mock.assert_not_awaited()              # ruling 1 : jamais les tags
 
 
 async def test_update_check_engine_404_marks_unknown(client, admin_token,
