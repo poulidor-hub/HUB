@@ -10,6 +10,11 @@
 // L'API est maintenant proxifiée via Nginx sur le même hôte/port
 const API_BASE = '/api';
 
+// Toasts « Accès refusé » (403) déjà affichés en session : clé = endpoint + '|' + détail.
+// Dédoublonne les rafales de polls qui partent en même temps sur des routes
+// interdites (pas de TTL : la page se recharge de toute façon à la reconnexion).
+const _shown403Toasts = new Map();
+
 class HubAPI {
     constructor() {
         this.token = localStorage.getItem('hub_token');
@@ -323,7 +328,11 @@ class HubAPI {
                 // Maintenant on peut vraiment déconnecter
                 this.clearToken();
                 this._dispatchSessionExpired();
-                throw new Error('Session expirée');
+                const err = new Error('Session expirée');
+                err.status = 401;
+                err.detail = 'Session expirée';
+                err.endpoint = endpoint;
+                throw err;
             }
 
             if (!response.ok) {
@@ -354,7 +363,38 @@ class HubAPI {
                         errorMessage = error.detail;
                     }
                 }
+                // Diagnostic 403 : toast explicite affiché une seule fois par
+                // (endpoint, détail) pour éviter le spam des polls, et
+                // déconnexion propre si le token est un service account.
+                // Un 403 n'est JAMAIS retenté : l'échec est définitif.
+                if (response.status === 403) {
+                    let toastMessage = errorMessage;
+                    if (errorMessage.includes('Endpoint réservé aux utilisateurs')) {
+                        // Token de type service_account sur un endpoint user :
+                        // session invalide, même traitement que le 401 définitif.
+                        toastMessage = 'Session invalide : token de service account détecté, veuillez vous reconnecter';
+                        this.clearToken();
+                        this._dispatchSessionExpired();
+                    } else if (errorMessage === 'Accès administrateur requis') {
+                        toastMessage = 'Accès administrateur requis — ce compte n\'est pas administrateur sur cette instance';
+                    }
+                    const toastKey = `${endpoint}|${errorMessage}`;
+                    if (!_shown403Toasts.has(toastKey)) {
+                        _shown403Toasts.set(toastKey, true);
+                        if (typeof window.showToast === 'function') {
+                            window.showToast('Accès refusé', toastMessage, 'warning');
+                        } else {
+                            console.warn('Accès refusé —', toastMessage);
+                        }
+                    }
+                }
                 const err = new Error(errorMessage);
+                // Contrat d'erreur enrichi : statut HTTP, détail et endpoint,
+                // pour que les appelants filtrent sans parser le message
+                // (les erreurs non-HTTP n'ont pas de .status).
+                err.status = response.status;
+                err.detail = errorMessage;
+                err.endpoint = endpoint;
                 // reason_key exposé aux appelants pour les portes métier
                 // (certification des apps, refus du moteur) — sans effet sur
                 // les chemins string/array
