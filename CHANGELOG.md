@@ -30,6 +30,37 @@
 
 ---
 
+## [3.135.0] - 13 décembre 2026
+
+### ⚡ Badge « Échec déploiement » : visibilité admin + acquittement
+
+- Dashboard : le badge « Échec déploiement » n'est plus rendu que pour les
+  admins (gating `isAdmin` unique dans `renderAppTile` — grille, re-renders
+  SSE et modale de groupe couverts ; les users ne voient plus rien).
+- Nouveau endpoint admin `POST /api/apps/{slug}/dismiss-deploy-alert` :
+  pose `deploy_alert_dismissed_job_id` = id du dernier job `kind="app"`
+  terminal en échec du miroir `update_jobs` — 404 verbalisée si aucun
+  échec à acquitter, 403 non-admin (service accounts refusés), audit
+  `deploy_alert_dismissed` via `log_action`.
+- Migration 078 (idempotente) : `applications.deploy_alert_dismissed_job_id`
+  `VARCHAR(80)` — capacité alignée sur `UpdateJob.id` (75 caractères au
+  plus, 22 + kind + slug de 50 ; 64 était trop court, UPDATE en 500 sous
+  PostgreSQL pour les slugs longs — revue du 13/12/2026).
+- `last_deployment` du payload dashboard enrichi de `job_id` (contrat front
+  inchangé sinon) : le badge disparaît à l'acquittement, réapparaît
+  uniquement si un NOUVEL échec survient (id de job différent) et disparaît
+  après un déploiement réussi. Rien n'est jamais effacé : ni le miroir
+  `update_jobs`, ni le journal hôte (source de vérité).
+- Front : badge cliquable pour un admin (confirm + `api.dismissDeployAlert`,
+  mise à jour mémoire + re-render grille) ; payload sans `job_id` (Hub
+  antérieur en cache) → badge conservé, jamais masqué à tort. Logique
+  `canDeploy` de l'admin inchangée (payload admin sans le champ).
+- Tests : contrat miroir enrichi de `job_id` (rollback toujours hors
+  champ), endpoint 200/403/404, roundtrip id maximal 75 caractères
+  (Postgres via `test-docker`), `test_migrations_split_guard` vert.
+
+---
+
 ## [3.134.0] - 13 décembre 2026
 
 ### 📣 Pour les utilisateurs
