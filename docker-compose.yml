@@ -163,6 +163,8 @@ services:
       - APP_ENV=${APP_ENV:-production}
       - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-480}
       - ADMIN_USERNAME=${ADMIN_USERNAME:?Définir ADMIN_USERNAME dans .env}
+      # L'entrypoint chgrpe la clé serveur au groupe porté par hub-frontend (group_add).
+      - HOST_GID=${HOST_GID:-1000}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:?Définir ADMIN_PASSWORD dans .env}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-admin@local.lan}
       - HUB_HOST=${HUB_HOST:-}
