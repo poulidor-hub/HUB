@@ -1,3 +1,35 @@
+## [3.135.2] - 14 décembre 2026
+
+### 📣 Pour les utilisateurs
+- **Corrigé** : sur un serveur où le premier utilisateur du système n'a pas
+  le groupe 1000, le portail HTTPS pouvait rester inaccessible après une
+  mise à jour vers 3.135.1 (port 443 muet) alors que le hub donnait
+  l'impression de tourner normalement. Les permissions des certificats sont
+  désormais corrigées automatiquement à chaque démarrage du hub : aucune
+  action requise après mise à jour.
+
+### 🔧 Certificats du hub lisibles par le frontend non-privilégié
+
+- À partir de 3.135.1, le conteneur hub-frontend exécute nginx sans
+  privilèges (uid 101, cap_drop ALL, no-new-privileges) et ne porte que le
+  groupe HOST_GID (group_add). L'entrypoint de hub-api réimposait à chaque
+  boot `chmod 0710` sur la chaîne `certs/` → `certs/server/` →
+  `certs/server/hub/` et `chmod 0640` sur `server.key` **sans chgrp** : le
+  groupe hérité de l'installation (souvent gid 1000) ne suivait pas le
+  HOST_GID réel (ex. premier utilisateur gid 1001) → nginx ne pouvait ni
+  traverser les répertoires ni lire la clé → vhost TLS jamais monté, 443
+  muet, conteneur « healthy » (healthcheck sur :80, aveugle au TLS).
+  Incident prod constaté le 14/12/2026 sur un déploiement du parc.
+- Fix : répertoires du cert hub en `0755` (même modèle que les certs d'apps
+  émises par la PKI — la traverse ne dépend plus du gid porté) ; clé en
+  `0640` chgrpée à `${HOST_GID}` (nouvelle variable environment de hub-api
+  dans docker-compose.yml, auparavant passée uniquement en build.args).
+  La CA reste protégée (`ca/` 0700, `ca.key` 0600). Auto-réparation des
+  hôtes existants incluse : les modes sont réappliqués à chaque boot de
+  hub-api.
+
+---
+
 ## [3.127.2] - 10 décembre 2026
 
 ### 📣 Pour les utilisateurs
