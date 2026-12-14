@@ -59,10 +59,17 @@ fi
 if [ "${HUB_HTTPS_ENABLED:-true}" = "true" ]; then
     mkdir -p /code/certs/ca /code/certs/server/hub
     chown -R appuser:"$(id -gn appuser)" /code/certs 2>/dev/null || true
-    chmod 0710 /code/certs /code/certs/server /code/certs/server/hub 2>/dev/null || true
+    # hub-frontend (nginx non-privilégié : uid 101, CapEff=0, no-new-privileges)
+    # lit ces fichiers via le bind /etc/nginx/ssl — dirs traversables et
+    # listables (0755, même modèle que les certs d'apps émises par la PKI).
+    chmod 0755 /code/certs /code/certs/server /code/certs/server/hub 2>/dev/null || true
     chmod 0700 /code/certs/ca 2>/dev/null || true
     [ ! -f /code/certs/ca/ca.key ] || chmod 0600 /code/certs/ca/ca.key
-    [ ! -f /code/certs/server/hub/server.key ] || chmod 0640 /code/certs/server/hub/server.key
+    # Clé serveur : lisible par le groupe porté par hub-frontend
+    # (group_add ${HOST_GID} dans docker-compose.yml).
+    [ ! -f /code/certs/server/hub/server.key ] || { \
+        chgrp "${HOST_GID:-1000}" /code/certs/server/hub/server.key 2>/dev/null || true; \
+        chmod 0640 /code/certs/server/hub/server.key; }
     if [ ! -f /code/certs/server/hub/server.crt ]; then
         echo "🔐 HTTPS activé, certificats absents → génération via pki.py..."
         [ -f /code/certs/ca/ca.crt ] || gosu appuser python pki.py init
