@@ -1,14 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor)
 
-# Généré par le HUB — ajoute les healthchecks manquants
-# Chargé automatiquement par 'docker compose' quand présent.
-# Voir health_checker.py pour le mécanisme de vérification.
-
+# Healthcheck du hub-frontend — HTTPS-aware : le mode PROMIS doit être servi.
+# Fichier TRACKÉ du dépôt (chargé par docker compose et par le Makefile via
+# OVERRIDE) — l'ancien en-tête « généré par le HUB » et le renvoi à
+# health_checker.py (qui ne pilote que les pings des apps clientes) étaient
+# inexacts.
+# Incident 14/12/2026 : certs du hub illisibles par le frontend non-privilégié
+# (uid 101, CapEff=0) → vhost TLS jamais monté, 443 muet, portail inaccessible,
+# conteneur « healthy » sur l'ancien test :80, aveugle au TLS.
+# Désormais : HUB_HTTPS_ENABLED=true (défaut) → https://localhost/ interne doit
+# répondre (-k : cert auto-signé CN=localhost ; -f : échec sur HTTP >= 400) ;
+# sinon le test HTTP historique. Le $$ laisse compose ne pas substituer —
+# c'est le shell du conteneur qui lit HUB_HTTPS_ENABLED (env du service).
 services:
   hub-frontend:
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:80/ || exit 1"]
+      test: ["CMD-SHELL", "if [ \"$${HUB_HTTPS_ENABLED:-true}\" = \"true\" ]; then curl -skf https://localhost/ -o /dev/null; else curl -sf http://localhost/ -o /dev/null; fi"]
       interval: 30s
       timeout: 10s
       retries: 3

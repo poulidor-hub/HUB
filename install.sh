@@ -436,8 +436,13 @@ PKI_CERT_DOMAINS=localhost,hub.local,hub-frontend
 PKI_CERT_IPS=${SERVER_IP}
 PKI_CERT_VALIDITY_DAYS=365
 PKI_KEY_SIZE=4096
-HOST_UID=$(id -u)
-HOST_GID=$(id -g)
+# uid/gid du RÉEL utilisateur même si le script tourne sous sudo (sudo exporte
+# SUDO_UID/SUDO_GID = uid/gid de l'appelant). HOST_GID doit toujours être le
+# groupe porté par hub-frontend (group_add ${HOST_GID}) ET celui de server.key
+# (chgrp au boot de hub-api) : un écart → vhost TLS jamais monté, portail 443
+# mort (cf. incident 14/12/2026, fix entrypoint/compose en 3.135.2).
+HOST_UID="${SUDO_UID:-$(id -u)}"
+HOST_GID="${SUDO_GID:-$(id -g)}"
 
 # Ports apps
 APP_PORT_API_START=9000
