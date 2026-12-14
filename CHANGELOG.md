@@ -1,3 +1,42 @@
+## [3.135.3] - 14 décembre 2026
+
+### 📣 Pour les utilisateurs
+- **Ajouté** : le portail signale désormais tout écart entre le mode HTTPS
+  promis et le mode réellement servi — un portail HTTPS indisponible apparaît
+  « unhealthy » dans le Hub en ~2 minutes au lieu de rester « healthy » en
+  silence, comme pendant l'incident du 14 décembre.
+- **Amélioré** : l'installateur écrit l'UID/GID du réel utilisateur dans le
+  `.env`, même lancé sous sudo — plus de certificats posés dans un groupe que
+  le frontend ne peut pas lire sur les serveurs où le premier utilisateur
+  n'est pas dans le groupe 1000.
+
+### 🔧 Healthcheck TLS du frontend + HOST_UID/GID sudo-safe
+
+- `docker-compose.override.yml` : le healthcheck de hub-frontend lit
+  `HUB_HTTPS_ENABLED` (env du service ; `$$` laissé littéral pour compose,
+  substitution par le shell du conteneur). HTTPS demandé (défaut) → le vhost
+  TLS interne doit répondre (`curl -skf https://localhost/` — `-k` cert
+  auto-signé CN=localhost, `-f` échec sur HTTP ≥ 400) ; sinon le test HTTP
+  historique. TLS mort → unhealthy en ~90-100 s (3 × 30 s) au lieu de jamais.
+  En-tête corrigé : le fichier est TRACKÉ (introduit en 58d4356), pas
+  « généré par le HUB » — et `health_checker.py` ne pilote que les pings des
+  apps clientes. Validé dans le conteneur réel : exit 0 TLS servi, et exit 7
+  (connexion refusée) sur un port sans listener — le comportement exact qui
+  bascule unhealthy ; mode dégradé « HTTP only » reproduit puis restauré
+  (sur un hub où le gateway SNI sert aussi le 443, le portail reste servi
+  même en mode dégradé — le test incident complet, conteneur recréé, reste
+  dans la recette du handoff).
+- `install.sh` : `HOST_UID="${SUDO_UID:-$(id -u)}"` /
+  `HOST_GID="${SUDO_GID:-$(id -g)}"` — sudo exporte l'uid/gid de l'appelant
+  réel ; sous sudo l'ancien code écrivait 0. `.env.example` : commentaire
+  renforcé (jamais 0/root ; `id -u`/`id -g` de l'utilisateur qui lance
+  docker compose). Validé : simulateur shell (sans SUDO_GID → gid réel ;
+  SUDO_GID=1001 → 1001).
+- Série incident 14/12/2026 complète : 3.135.2 = réparation des permissions,
+  3.135.3 = détection (healthcheck) + prévention à l'installation.
+
+---
+
 ## [3.135.2] - 14 décembre 2026
 
 ### 📣 Pour les utilisateurs
