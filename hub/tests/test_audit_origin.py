@@ -153,3 +153,65 @@ async def test_forged_via_sanitised(client, async_session, admin_token):
     rows = await _mcp_request_rows(async_session)
     assert len(rows) == 1
     assert rows[0].origin == "x" * 50
+
+
+# =============================================================================
+# 4. log_action persiste l'origine (writers sémantiques via request)
+# =============================================================================
+
+
+async def _login_entries(async_session) -> list[AuditLog]:
+    result = await async_session.execute(
+        select(AuditLog).where(AuditLog.action == "login")
+    )
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_log_action_persists_origin_on_semantic_entry(client, async_session, test_user):
+    """Login password avec X-Hub-Via : l'entrée sémantique login porte origin."""
+    resp = await client.post(
+        "/api/auth/token",
+        data={"grant_type": "password", "username": "testuser", "password": "testpass123"},
+        headers={"X-Hub-Via": "hub-mcp"},
+    )
+    assert resp.status_code == 200
+
+    entries = await _login_entries(async_session)
+    assert len(entries) == 1
+    assert entries[0].origin == "hub-mcp"
+
+    # Effet bord assumé (chantier 1) : la requête a AUSSI produit l'entrée
+    # technique du middleware (2 entrées au total pour ce login).
+    assert len(await _mcp_request_rows(async_session)) == 1
+
+
+@pytest.mark.asyncio
+async def test_log_action_without_via_keeps_origin_null(client, async_session, test_user):
+    """Sans X-Hub-Via : l'entrée sémantique ne porte PAS d'origine."""
+    resp = await client.post(
+        "/api/auth/token",
+        data={"grant_type": "password", "username": "testuser", "password": "testpass123"},
+    )
+    assert resp.status_code == 200
+
+    entries = await _login_entries(async_session)
+    assert len(entries) == 1
+    assert entries[0].origin is None
+    assert await _mcp_request_rows(async_session) == []
+
+
+@pytest.mark.asyncio
+async def test_direct_writer_keeps_origin_null(async_session):
+    """Writer en construction directe (mint M2M partagé, pas de request) :
+    ne casse pas, origin reste NULL — volontairement inchangé (chantier 1)."""
+    mint_entry = AuditLog(
+        action="service_account_login",
+        target="SA partagé",
+        ip_address="10.0.0.9",
+        user_agent="hub-mcp-tests/1.0",
+    )
+    async_session.add(mint_entry)
+    await async_session.commit()
+    await async_session.refresh(mint_entry)
+    assert mint_entry.origin is None

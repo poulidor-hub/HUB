@@ -91,6 +91,7 @@ async def log_action(
     request_method = None
     request_path = None
     duration_ms = None
+    origin = None
     
     if request:
         import time
@@ -102,6 +103,11 @@ async def log_action(
         source_app_slug = getattr(request.state, "source_app_slug", None)
         if source_app_slug:
             source_app_slug = source_app_slug[:50]
+        # Origine hub-mcp (chantier 1) : X-Hub-Via déjà sanitisée par le
+        # middleware (regex ^[a-zA-Z0-9._-]{1,50}$, troncature 50, non
+        # conforme → None). Seuls les writers via log_action persistent
+        # l'origine ; sans request (mint M2M partagé, etc.) elle reste NULL.
+        origin = getattr(request.state, "hub_via", None)
         request_method = request.method
         request_path = str(request.url.path)[:255]
         
@@ -130,6 +136,7 @@ async def log_action(
         action=action,
         target=target,
         source_app_slug=source_app_slug,
+        origin=origin,
         request_method=request_method,
         request_path=request_path,
         response_status=response_status,
