@@ -24,7 +24,7 @@ from app.database import (
     backfill_dns_names,
 )
 from app.outbox import outbox_service
-from app.models import User, ErrorLog, utcnow
+from app.models import User, ErrorLog, AuditLog, utcnow
 from app.auth import get_password_hash, cleanup_expired_tokens, get_current_admin, generate_oidc_sub
 from app.config import get_settings, build_cors_config, get_instance_id
 from app.routes import auth, users, apps, service_accounts, audit, docs, events, app_backups, profiles, apps_health, messages, account_requests, snapshots, vpn, oidc, github_catalog, hub_restore, tags, user_groups, app_groups, workshop, jwt_keys, app_certs, pki_ca, admin_backup, atelier, vault, updates
@@ -713,6 +713,13 @@ async def request_context_middleware(request: Request, call_next):
     # Exécuter la requête
     response = await call_next(request)
 
+    # Traçabilité hub-mcp (chantier 1) : toute requête portant un X-Hub-Via
+    # sanitisé produit UNE entrée d'audit technique (action="mcp_request"),
+    # toutes méthodes y compris GET. Effet bord assumé : une route qui
+    # s'audite déjà par ailleurs produira 2 entrées (technique + sémantique).
+    if getattr(request.state, "hub_via", None):
+        await _log_mcp_request(request, response)
+
     # Ajouter le request_id dans les headers de réponse (pour debug)
     response.headers["X-Request-ID"] = request.state.request_id
 
@@ -782,6 +789,56 @@ async def _resolve_error_actor(db, request: Request):
         return user_id, None
     except Exception:
         return None, None
+
+
+async def _log_mcp_request(request: Request, response):
+    """
+    Écrit l'entrée d'audit technique d'une requête arrivée via hub-mcp
+    (header X-Hub-Via sanitisé dans request.state.hub_via) :
+    action="mcp_request", target="{METHOD} {path}", origin=hub_via, statut
+    réponse, durée, acteur résolu depuis le Bearer si décodable.
+
+    Même style que _log_error_to_db : session ouverte localement via
+    async_session_maker (respecte le patch test), erreurs d'écriture
+    avalées — jamais de 500 d'audit.
+    """
+    try:
+        hub_via = getattr(request.state, "hub_via", None)
+        if not hub_via:
+            return
+        start_time = getattr(request.state, "start_time", None)
+        duration_ms = int((time.time() - start_time) * 1000) if start_time else None
+        user_agent = request.headers.get("user-agent")
+
+        # Import local (pattern _log_error_to_db) : respecte le patch test de
+        # app.database.async_session_maker au lieu de la liaison module-level.
+        from app.database import async_session_maker
+
+        async with async_session_maker() as db:
+            user_id, service_account_id = await _resolve_error_actor(db, request)
+            db.add(AuditLog(
+                request_id=getattr(request.state, "request_id", None),
+                user_id=user_id,
+                service_account_id=service_account_id,
+                action="mcp_request",
+                # Tronqué à la taille de la colonne (100) : sous PostgreSQL,
+                # une cible plus longue ferait perdre toute la ligne.
+                target=f"{request.method} {request.url.path}"[:100],
+                origin=hub_via,
+                request_method=request.method[:10],
+                request_path=str(request.url.path)[:255],
+                response_status=response.status_code,
+                duration_ms=duration_ms,
+                ip_address=request.client.host if request.client else None,
+                user_agent=user_agent[:255] if user_agent else None,
+            ))
+            await db.commit()
+            logger.debug(
+                "📝 Requête hub-mcp loggée: %s %s (origin=%s)",
+                request.method, request.url.path, hub_via,
+            )
+    except Exception as log_error:
+        logger.warning(f"⚠️ Erreur lors du logging mcp_request: {log_error}")
 
 
 async def _log_error_to_db(

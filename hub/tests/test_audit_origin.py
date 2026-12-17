@@ -81,3 +81,75 @@ async def test_middleware_sets_hub_via(client):
     # Absent : la vie continue sans origine.
     resp = await client.get("/api/health")
     assert resp.status_code == 200
+
+
+# =============================================================================
+# 3. Entrée mcp_request écrite par le middleware (toute requête X-Hub-Via)
+# =============================================================================
+
+
+async def _mcp_request_rows(async_session) -> list[AuditLog]:
+    result = await async_session.execute(
+        select(AuditLog).where(AuditLog.action == "mcp_request")
+    )
+    return list(result.scalars().all())
+
+
+@pytest.mark.asyncio
+async def test_mcp_request_logged_with_origin(client, async_session, admin_token, admin_user):
+    """GET /api/apps/ avec X-Hub-Via : 1 entrée mcp_request, origin, cible, acteur."""
+    resp = await client.get(
+        "/api/apps/",
+        headers={"X-Hub-Via": "hub-mcp", "Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+
+    rows = await _mcp_request_rows(async_session)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row.origin == "hub-mcp"
+    assert row.target.startswith("GET /api/apps")
+    assert row.request_method == "GET"
+    assert row.request_path == "/api/apps/"
+    assert row.response_status == 200
+    assert row.duration_ms is not None
+    # Acteur résolu depuis le Bearer (décodage signature, sans rejet d'exp.)
+    assert row.user_id == admin_user.id
+    assert row.service_account_id is None
+
+
+@pytest.mark.asyncio
+async def test_no_hub_via_means_no_mcp_request_row(client, async_session, admin_token):
+    """Sans X-Hub-Via : aucune entrée mcp_request (accès direct au Hub)."""
+    resp = await client.get(
+        "/api/apps/",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+    assert await _mcp_request_rows(async_session) == []
+
+
+@pytest.mark.asyncio
+async def test_mcp_request_logged_on_error_status(client, async_session):
+    """Le statut réponse (erreur comprise) est tracé, jamais leveur de 500."""
+    resp = await client.get("/api/inexistant", headers={"X-Hub-Via": "hub-mcp"})
+    assert resp.status_code == 404
+
+    rows = await _mcp_request_rows(async_session)
+    assert len(rows) == 1
+    assert rows[0].response_status == 404
+    assert rows[0].target == "GET /api/inexistant"
+
+
+@pytest.mark.asyncio
+async def test_forged_via_sanitised(client, async_session, admin_token):
+    """X-Hub-Via falsifié : tronqué à 50, jamais le brut ni un rejet dur."""
+    resp = await client.get(
+        "/api/apps/",
+        headers={"X-Hub-Via": "x" * 100 + "!", "Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+
+    rows = await _mcp_request_rows(async_session)
+    assert len(rows) == 1
+    assert rows[0].origin == "x" * 50
