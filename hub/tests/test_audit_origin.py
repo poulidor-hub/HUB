@@ -157,6 +157,83 @@ async def test_forged_via_sanitised(client, async_session, admin_token):
     assert rows[0].origin == "x" * 50
 
 
+# -----------------------------------------------------------------------------
+# 3bis. Exception non gérée du handler : l'entrée mcp_request reste écrite
+# (review finale chantier 1 — une requête hub-mcp qui crash ne doit pas être
+# aveugle à son origine ; le handler 500 tourne dans ServerErrorMiddleware,
+# HORS middleware : sans rattrapage, l'audit ne s'exécuterait jamais).
+# -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def route_qui_leve():
+    """Route de test qui lève toujours : ajoutée au router le temps du test,
+    retirée ensuite (aucune trace dans l'app réelle ni dans les autres tests)."""
+    from fastapi.routing import APIRoute
+
+    from app.main import app as hub_app
+
+    async def _boom():
+        raise RuntimeError("boom c1")
+
+    route = APIRoute(
+        "/api/__test_boom__", _boom, methods=["GET"], include_in_schema=False
+    )
+    hub_app.router.routes.append(route)
+    try:
+        yield "/api/__test_boom__"
+    finally:
+        hub_app.router.routes.remove(route)
+
+
+@pytest.mark.asyncio
+async def test_mcp_request_logged_on_unhandled_exception(
+    client, async_session, route_qui_leve
+):
+    """Handler qui lève + X-Hub-Via : 1 entrée mcp_request avec le statut 500
+    réel, bien que call_next n'ait jamais retourné de réponse."""
+    with pytest.raises(RuntimeError, match="boom c1"):
+        await client.get(route_qui_leve, headers={"X-Hub-Via": "hub-mcp"})
+
+    rows = await _mcp_request_rows(async_session)
+    assert len(rows) == 1
+    assert rows[0].response_status == 500
+    assert rows[0].origin == "hub-mcp"
+    assert rows[0].request_path == route_qui_leve
+
+
+@pytest.mark.asyncio
+async def test_unhandled_exception_without_via_writes_no_row(
+    client, async_session, route_qui_leve
+):
+    """Sans X-Hub-Via : un handler qui lève ne produit PAS d'entrée
+    mcp_request (le chemin d'exception n'écrit que pour les requêtes marquées)."""
+    with pytest.raises(RuntimeError, match="boom c1"):
+        await client.get(route_qui_leve)
+    assert await _mcp_request_rows(async_session) == []
+
+
+@pytest.mark.asyncio
+async def test_unhandled_exception_client_still_gets_standard_500(
+    client, async_session, route_qui_leve
+):
+    """La réponse client reste un 500 standard : l'exception n'est JAMAIS
+    avalée par l'audit. Vérifié avec un transport ASGI qui renvoie la réponse
+    d'erreur (raise_app_exceptions=False) au lieu de re-lever côté client."""
+    from httpx import ASGITransport, AsyncClient
+
+    from app.main import app as hub_app
+
+    transport = ASGITransport(app=hub_app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as raw:
+        resp = await raw.get(route_qui_leve, headers={"X-Hub-Via": "hub-mcp"})
+    assert resp.status_code == 500
+
+    rows = await _mcp_request_rows(async_session)
+    assert len(rows) == 1
+    assert rows[0].response_status == 500
+
+
 # =============================================================================
 # 4. log_action persiste l'origine (writers sémantiques via request)
 # =============================================================================
