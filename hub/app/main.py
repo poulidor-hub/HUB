@@ -667,6 +667,18 @@ def sanitise_via(raw: str | None) -> str | None:
     return candidate if _HUB_VIA_RE.fullmatch(candidate) else None
 
 
+class _ErrorResponse:
+    """
+    Squelette minimal de réponse pour l'audit du chemin d'exception : seul
+    l'attribut status_code est lu par _log_mcp_request. La « vraie » réponse
+    500 est produite plus haut par ServerErrorMiddleware, HORS middleware
+    utilisateur — d'où ce rattrapage dans le middleware.
+    """
+
+    def __init__(self, status_code: int):
+        self.status_code = status_code
+
+
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
     """
@@ -711,7 +723,17 @@ async def request_context_middleware(request: Request, call_next):
     request.state.start_time = time.time()
 
     # Exécuter la requête
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception:
+        # Exception non gérée du handler : sans ce rattrapage, l'audit ne
+        # s'exécuterait pas (le handler 500 tourne dans ServerErrorMiddleware,
+        # hors middleware) et la requête resterait aveugle à son origine
+        # hub-mcp. On écrit l'entrée avec le statut 500 réel puis on RE-LÈVE :
+        # jamais d'exception avalée ici, la réponse client reste le 500 standard.
+        if getattr(request.state, "hub_via", None):
+            await _log_mcp_request(request, _ErrorResponse(500))
+        raise
 
     # Traçabilité hub-mcp (chantier 1) : toute requête portant un X-Hub-Via
     # sanitisé produit UNE entrée d'audit technique (action="mcp_request"),
