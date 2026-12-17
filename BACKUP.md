@@ -146,9 +146,12 @@ du HUB à l'étape 5 → l'UI fonctionne directement. Les apps doivent être
 Un snapshot qui ne se restaure plus n'est qu'un fichier mort : la commande
 `hubctl vault verify` (côté hubctl, sur l'hôte) rejoue **réellement** la
 restauration dans un PostgreSQL **éphémère** — un conteneur Docker jetable
-(`postgres:16-alpine`, `--rm`, réseau dédié, supprimé même en cas de
+(`postgres:17-alpine`, `--rm`, réseau dédié, supprimé même en cas de
 timeout), **jamais** le conteneur `hub-db` du Hub. Aucune écriture sur la
-base en production.
+base en production. L'image **suit le client pg_dump de hub-api**
+(17.x → format d'archive 1.16 : un pg_restore plus ancien refuse de lire
+les dumps du Hub) — fix premier run réel du 17/12/2026, l'ancienne image
+16-alpine ne savait pas les ouvrir.
 
 ### Ce que ça teste
 
