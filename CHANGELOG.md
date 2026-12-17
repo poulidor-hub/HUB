@@ -1,3 +1,23 @@
+## [3.136.0] - 17 décembre 2026
+
+### 🔎 Audit : traçabilité des actions hub-mcp (origine)
+
+- **Migration 079** : colonne `audit_logs.origin` (VARCHAR(50), NULL) + index
+  partiel `WHERE origin IS NOT NULL` — pas de backfill.
+- **Middleware** : capture de l'en-tête `X-Hub-Via` (sanitisation
+  `^[a-zA-Z0-9._-]{1,50}$`, troncature 50, non conforme → NULL) à côté de
+  `X-Slug` ; toute requête portant cet en-tête produit une entrée
+  `action="mcp_request"` (`target` = méthode + chemin tronqués à la taille de
+  colonne, statut et durée inclus, acteur résolu si décodable), écrite hors
+  du chemin critique (erreurs d'écriture avalées, jamais de 500 audit).
+- **`log_action`** persiste l'origine ; les writers en construction directe
+  restent inchangés (le mint M2M partagé reste volontairement `origin=NULL`).
+- **API audit** : champ `origin` dans `/api/audit/logs`, filtre `?origin=`
+  (valeur réservée `none` = sans origine), export CSV colonne « Origine ».
+- **UI** : badge « MCP » + filtre d'origine dans le portail audit.
+- Tests : `hub/tests/test_audit_origin.py` (16 tests, ASGI + DB réelle).
+
+---
 ## [3.135.3] - 14 décembre 2026
 
 ### 📣 Pour les utilisateurs
@@ -36,6 +56,7 @@
   3.135.3 = détection (healthcheck) + prévention à l'installation.
 
 ---
+
 
 ## [3.135.2] - 14 décembre 2026
 
