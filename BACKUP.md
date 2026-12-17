@@ -205,14 +205,16 @@ Le verdict est persisté dans le marker JSON `last_verify.json`
 
 ```bash
 hubctl vault status
-# dernier test restaurabilité : PASS (2026-12-14 03:41) — snapshot a1b2c3d4…
+# dernier test restaurabilité : PASS (2026-12-17T22:47:31+00:00)
 # … ou : dernier test restaurabilité : jamais exécuté
 ```
 
 | Verdict | Signification | Action |
 |---------|---------------|--------|
 | `pass` | Les deux artefacts se restaurent et rejouent | Rien — tout va bien |
-| `skipped` | Snapshot en cours d'écriture (ou artefact non résolvable ce run) | Aucune — le prochain run rejugera |
+| `skipped` | Snapshot en cours d'écriture (âge < 2 min) | Aucune — le prochain run rejugera |
+
+En cas de `fail` : lire d'abord la **cause** et les étapes détaillées du marker (`last_verify.json`) avant toute action lourde — un `fail` ne signifie pas toujours un artefact corrompu (ex. réel du 17/12/2026 : dérive de format entre le pg_dump de hub-api et le pg_restore du conteneur de vérification).
 | `fail` | Problème d'artefact : clé absente, dump non parsable, replay cassé, counts divergents | Suivre « Restauration bare-metal » ci-dessus ; relancer avec `--keep-on-failure` pour diagnostiquer |
 | `error` | Problème d'environnement : docker injoignable, disque insuffisant | Corriger l'environnement puis relancer `hubctl vault verify` |
 
