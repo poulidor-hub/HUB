@@ -141,6 +141,83 @@ du HUB à l'étape 5 → l'UI fonctionne directement. Les apps doivent être
 > restaure pas les clés** dans `secrets/`. La récupération passe par le coffre
 > hubctl (`export_recovery`) + le `secrets.tar` des snapshots.
 
+## ✅ Test de restaurabilité automatisé
+
+Un snapshot qui ne se restaure plus n'est qu'un fichier mort : la commande
+`hubctl vault verify` (côté hubctl, sur l'hôte) rejoue **réellement** la
+restauration dans un PostgreSQL **éphémère** — un conteneur Docker jetable
+(`postgres:16-alpine`, `--rm`, réseau dédié, supprimé même en cas de
+timeout), **jamais** le conteneur `hub-db` du Hub. Aucune écriture sur la
+base en production.
+
+### Ce que ça teste
+
+Chaîne « deux artefacts, un conteneur » — le conteneur éphémère porte deux
+bases jetables :
+
+| Base | Artefact testé | Vérifications |
+|------|----------------|---------------|
+| `db_full` | **Dernier snapshot full** du Hub : extraction tar+zstd, déchiffrement (clé backup), `pg_restore` | checksum du `.enc` (si enregistré en base), schéma parsable, nb tables ≥ 7, `users ≥ 1` |
+| `db_coffre` | **Dump data-only du coffre** rejoué sur un schéma seul (issu du même snapshot) | replay sans erreur (`ON_ERROR_STOP=1`) + row counts identiques |
+
+Le test `db_coffre` est la sentinelle anti-régression : si une évolution
+future du schéma casse le replay du dump du coffre, le verdict passe à
+`fail` — bien avant la vraie restauration d'urgence.
+
+Pré-checks avant tout déchiffrement : espace disque ≥ 3× la taille du
+snapshot sous `PARC_ROOT` (sinon `error/disk`, pas de FAIL ambigu à 3 h du
+matin) ; snapshot vieux de moins de 2 minutes (écriture en cours) →
+`skipped`, le prochain run rejugera.
+
+### Commande manuelle
+
+```bash
+hubctl vault verify                     # verdict + résumé (défaut : timeout 1800 s)
+hubctl vault verify --json              # rapport JSON complet (étapes, durées, compteurs)
+hubctl vault verify --timeout 3600      # parc volumineux
+hubctl vault verify --keep-on-failure   # conserve conteneur + logs pour le diagnostic
+```
+
+Codes retour (scriptable) : `pass`/`skipped` → 0, `fail` → 1, `error` → 2.
+
+### Timer hebdomadaire
+
+Le test tourne **tout seul chaque semaine** via le timer systemd
+`hubctl-verify.timer` (paire service/timer installée par hubctl, même
+mécanique que `hubctl-repair.timer`) : défaut **dimanche 03:30**
+(`OnCalendar=Sun *-*-* 03:30`, syntaxe systemd, `Persistent=true` — un run
+manqué est rattrapé au démarrage). L'horaire se modifie en éditant l'unité
+rendue puis `systemctl daemon-reload` :
+
+```bash
+systemctl list-timers hubctl-verify.timer   # prochaine exécution planifiée
+journalctl -u hubctl-verify.service         # journal du dernier run
+```
+
+### Lire le verdict
+
+Le verdict est persisté dans le marker JSON `last_verify.json`
+(`verdict`, `cause`, `snapshot_id`, étapes avec durées, compteurs
+`db_full`) et affiché par :
+
+```bash
+hubctl vault status
+# dernier test restaurabilité : PASS (2026-12-14 03:41) — snapshot a1b2c3d4…
+# … ou : dernier test restaurabilité : jamais exécuté
+```
+
+| Verdict | Signification | Action |
+|---------|---------------|--------|
+| `pass` | Les deux artefacts se restaurent et rejouent | Rien — tout va bien |
+| `skipped` | Snapshot en cours d'écriture (ou artefact non résolvable ce run) | Aucune — le prochain run rejugera |
+| `fail` | Problème d'artefact : clé absente, dump non parsable, replay cassé, counts divergents | Suivre « Restauration bare-metal » ci-dessus ; relancer avec `--keep-on-failure` pour diagnostiquer |
+| `error` | Problème d'environnement : docker injoignable, disque insuffisant | Corriger l'environnement puis relancer `hubctl vault verify` |
+
+💡 En cas de `fail` récurrent : vérifier la clé backup hors-ligne
+(`hubctl vault export_recovery`) et la cohérence des `.env`
+(`hubctl vault check_divergence`). Aucune valeur de secret ne figure
+jamais dans le marker ni dans les logs.
+
 ## 📋 Rétention
 
 La rétention est appliquée après chaque snapshot réussi :

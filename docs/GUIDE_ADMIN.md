@@ -197,6 +197,17 @@ Un snapshot sauvegarde la configuration du Hub (applications, service accounts, 
 1. **Administration → Sauvegardes → Snapshots → Créer maintenant**
 2. Configurer la rétention et le cron pour automatiser
 
+### Test de restaurabilité automatique
+
+Chaque semaine (dimanche 03:30 par défaut), le parc **se teste tout seul** :
+le dernier snapshot est déchiffré et restauré dans un conteneur PostgreSQL
+jetable — jamais sur vos données en production.
+
+- Verdict via `hubctl vault status` (`PASS` / `FAIL` / `ERROR` / `SKIPPED`)
+- Prochaine exécution : `systemctl list-timers hubctl-verify.timer`
+- En cas de **FAIL** : suivre BACKUP.md, section
+  « Test de restaurabilité automatisé »
+
 ---
 
 ## Audit et monitoring
