@@ -1,3 +1,22 @@
+## [3.137.0] - 17 décembre 2026
+
+### 🔐 Tokens courts : access token parc 480 → 15 minutes
+
+- **Fenêtre de révocation ≤ 15 min** (avant : 8 h) — la validation côté apps
+  reste locale (résilience à la coupure du Hub) ; refresh tokens 7 j rotés
+  avec grâce 60 s inchangés ; M2M (60 min) et OIDC (15 min déjà) intouchés ;
+  cookie session OIDC 8 h re-posé à chaque refresh, inchangé.
+- **Flux pendingCallback (reprise SSO)** : mint **dédié** access+refresh via
+  le endpoint launch quand l'URL callback correspond à une app connue — le
+  refresh token de session du dashboard n'est jamais transmis à une app ;
+  branche « déjà connecté » : rafraîchissement avant redirection.
+- Sources alignées : config.py (défaut 15), .env.example, docker-compose,
+  install.sh (le `.env` vivant est basculé opérationnellement).
+- Docs GUIDE_ADMIN à jour ; invariant M2M > user×60 verrouillé par test.
+- Tests : `test_ttl_15.py` (défaut isolé + login 900 s), harnais
+  `test_pending_callback_redirect.mjs` (27 assertions).
+
+---
 ## [3.136.1] - 17 décembre 2026
 
 ### 🐛 Audit : entrée mcp_request même sur exception handler
@@ -131,6 +150,9 @@
   fait foi sur le verdict git.
 
 ---
+
+---
+
 
 ---
 
