@@ -704,6 +704,7 @@ async function loadAuditPageLogsTab() {
     const target = document.getElementById('pageLogsFilterApp')?.value || null;
     const username = document.getElementById('pageLogsFilterUser')?.value?.trim() || null;
     const ip = document.getElementById('pageLogsFilterIp')?.value?.trim() || null;
+    const origin = document.getElementById('pageLogsFilterOrigin')?.value || null;
     
     try {
         await loadPageLogsFilters();
@@ -714,6 +715,7 @@ async function loadAuditPageLogsTab() {
             target: target || null,
             username: username || null,
             ip: ip || null,
+            origin: origin || null,
             page: pageAuditLogsPage,
             pageSize: 50
         });
@@ -780,6 +782,8 @@ function resetPageLogsFilters() {
     document.getElementById('pageLogsFilterUser').value = '';
     const ipEl = document.getElementById('pageLogsFilterIp');
     if (ipEl) ipEl.value = '';
+    const originEl = document.getElementById('pageLogsFilterOrigin');
+    if (originEl) originEl.value = '';
     pageAuditLogsPage = 1;
     loadAuditPageLogsTab();
 }
@@ -830,7 +834,7 @@ function renderPageAuditLogs(data) {
                     <tr>
                         <td><small>${formatDateTime(l.created_at)}</small></td>
                         <td><strong>${escapeHtml(l.username)}</strong></td>
-                        <td>${getActionBadge(l.action)}</td>
+                        <td>${getActionBadge(l.action)} ${getOriginBadge(l.origin)}</td>
                         <td><code class="small">${l.target || '-'}</code></td>
                         <td><small class="text-muted">${escapeHtml(l.details || '-')}</small></td>
                         <td><code class="small">${l.ip_address || '-'}</code></td>

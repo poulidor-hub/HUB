@@ -86,6 +86,14 @@ function getActionBadge(action) {
     return badges[action] || `<span class="badge bg-light text-dark">${action}</span>`;
 }
 
+function getOriginBadge(origin) {
+    // Origine hub-mcp (chantier 1, traçabilité X-Hub-Via) : badge « MCP »,
+    // même markup/ton que le badge M2M ci-dessus. Autre origine future ou
+    // absence d'origine → pas de badge (les entrées directes restent sobres).
+    if (origin === 'hub-mcp') return '<span class="badge bg-dark">MCP</span>';
+    return '';
+}
+
 function renderPagination(currentPage, totalPages, functionName) {
     if (totalPages <= 1) return '';
 

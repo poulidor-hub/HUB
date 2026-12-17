@@ -963,13 +963,14 @@ class HubAPI {
 
     // Audit Logs détaillés
     async getAuditLogs(params = {}) {
-        const { days = 30, action = null, target = null, userId = null, username = null, ip = null, page = 1, pageSize = 50 } = params;
+        const { days = 30, action = null, target = null, userId = null, username = null, ip = null, origin = null, page = 1, pageSize = 50 } = params;
         let url = `/audit/logs?days=${days}&page=${page}&page_size=${pageSize}`;
         if (action) url += `&action=${encodeURIComponent(action)}`;
         if (target) url += `&target=${encodeURIComponent(target)}`;
         if (userId) url += `&user_id=${userId}`;
         if (username) url += `&username=${encodeURIComponent(username)}`;
         if (ip) url += `&ip=${encodeURIComponent(ip)}`;
+        if (origin) url += `&origin=${encodeURIComponent(origin)}`;
         return this.request(url);
     }
 
