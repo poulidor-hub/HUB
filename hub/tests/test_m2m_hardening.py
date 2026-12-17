@@ -46,7 +46,7 @@ async def test_m2m_bad_secret_is_rate_limited(client, service_account):
 
 @pytest.mark.asyncio
 async def test_m2m_token_ttl_is_short(client, async_session, service_account):
-    """TTL M2M = m2m_access_token_expire_minutes (60 min par défaut), pas 480."""
+    """TTL M2M = m2m_access_token_expire_minutes (60 min par défaut), pas 8 h."""
     r = await client.post(
         "/api/auth/token",
         data={
@@ -61,7 +61,12 @@ async def test_m2m_token_ttl_is_short(client, async_session, service_account):
     ttl_s = claims["exp"] - claims["iat"]
     expected = get_settings().m2m_access_token_expire_minutes * 60
     assert ttl_s == expected, f"TTL M2M {ttl_s}s != {expected}s"
-    assert ttl_s < 480 * 60  # strictement plus court que le TTL utilisateur
+    # Hiérarchie post-chantier c2 (17/12/2026) : le TTL utilisateur (15 min)
+    # est désormais PLUS COURT que le M2M (60 min) — inverse de l'audit
+    # d'origine (8 h utilisateur vs 60 min M2M). Le M2M reste borné loin
+    # sous l'ancienne échelle 8 h.
+    assert ttl_s > get_settings().access_token_expire_minutes * 60
+    assert ttl_s < 480 * 60
 
 
 # ===== Compteur interne keyé par client_id (incident 09/11/2026) =====
