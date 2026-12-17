@@ -18,6 +18,7 @@ Couvre, par tâches successives dans ce fichier :
 import pytest
 from sqlalchemy import select
 
+from app.main import sanitise_via
 from app.models import AuditLog
 
 
@@ -43,3 +44,40 @@ async def test_audit_log_accepts_origin(async_session):
     assert by_action["mcp_request"].origin == "hub-mcp"
     # Pas de backfill, pas de default : les writers muets restent à NULL.
     assert by_action["login"].origin is None
+
+
+# =============================================================================
+# 2. Capture X-Hub-Via sanitisée en middleware (sanitise_via + request.state)
+# =============================================================================
+
+
+def test_sanitise_via_accepts_hub_mcp():
+    assert sanitise_via("hub-mcp") == "hub-mcp"
+
+
+def test_sanitise_via_accepts_charset_complet():
+    """Toute la classe autorisée [a-zA-Z0-9._-] passe, aux bornes de longueur."""
+    assert sanitise_via("Hub.MCP-proxy_01") == "Hub.MCP-proxy_01"
+    assert sanitise_via("a" * 50) == "a" * 50  # borne haute exacte
+    assert sanitise_via("a") == "a"  # borne basse
+
+
+def test_sanitise_via_rejects_and_truncates():
+    assert sanitise_via("a" * 80) == "a" * 50  # tronqué à la taille de la colonne
+    assert sanitise_via("bad value!") is None  # espace/! interdits
+    assert sanitise_via(None) is None
+    assert sanitise_via("") is None
+
+
+@pytest.mark.asyncio
+async def test_middleware_sets_hub_via(client):
+    """Toute requête portant X-Hub-Via traverse le middleware sans heurt ; la
+    valeur capturée est vérifiée indirectement en section 3 (entrée mcp_request)."""
+    resp = await client.get("/api/health", headers={"X-Hub-Via": "hub-mcp"})
+    assert resp.status_code == 200
+    # Header falsifié : sanitisé à l'entrée (aucun crash, aucune fuite du brut).
+    resp = await client.get("/api/health", headers={"X-Hub-Via": "x" * 100 + "!"})
+    assert resp.status_code == 200
+    # Absent : la vie continue sans origine.
+    resp = await client.get("/api/health")
+    assert resp.status_code == 200

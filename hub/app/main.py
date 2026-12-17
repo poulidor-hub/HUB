@@ -646,12 +646,34 @@ _UPLOAD_BODY_LIMIT_PATH_RE = re.compile(
     r"|apps/[^/]+/backup/(?:import|restore/upload))$"
 )
 
+# Traçabilité hub-mcp (chantier 1) : le header X-Hub-Via, posé par le proxy
+# hub-mcp, identifie l'ORIGINE d'une requête vue par le Hub. Marqueur de
+# traçabilité, JAMAIS une autorisation. Sanitisation stricte avant toute
+# persistence : classe [a-zA-Z0-9._-], 1 à 50 caractères (troncature préalable
+# à 50 = taille de la colonne audit_logs.origin) ; tout autre contenu
+# (espace, caractère spécial, vide) → None, aucune origine n'est écrite.
+_HUB_VIA_RE = re.compile(r"^[a-zA-Z0-9._-]{1,50}$")
+
+
+def sanitise_via(raw: str | None) -> str | None:
+    """
+    Sanitise la valeur du header X-Hub-Via pour l'audit : troncature à 50
+    caractères puis validation regex stricte (^\\[a-zA-Z0-9._-\\]\\{1,50\\}$).
+    Renvoie la valeur propre, ou None si absente/vide/non conforme.
+    """
+    if not raw:
+        return None
+    candidate = raw[:50]
+    return candidate if _HUB_VIA_RE.fullmatch(candidate) else None
+
+
 @app.middleware("http")
 async def request_context_middleware(request: Request, call_next):
     """
     Middleware qui enrichit chaque requête avec un contexte de traçabilité :
     - request_id: UUID unique pour tracer la requête
     - source_app_slug: Application source (header X-Slug)
+    - hub_via: origine sanitisée (header X-Hub-Via, ex. hub-mcp)
     - start_time: Horodatage de début pour calculer la durée
     Vérifie aussi la taille du body (protection DoS) :
     - limite globale (max_body_size_mb, défaut 10 MB) sur toutes les routes ;
@@ -673,22 +695,27 @@ async def request_context_middleware(request: Request, call_next):
                 status_code=413,
                 content={"detail": f"Corps de requête trop volumineux (max {max_body_mb} MB)"}
             )
-    
+
     # Générer un request_id unique
     request.state.request_id = str(uuid.uuid4())
-    
+
     # Extraire le X-Slug (application source)
     request.state.source_app_slug = request.headers.get("X-Slug")
-    
+
+    # Origine hub-mcp (header X-Hub-Via), sanitisée : consommée par l'audit
+    # (entrée mcp_request, enrichissement log_action). Marqueur de
+    # traçabilité, jamais une autorisation.
+    request.state.hub_via = sanitise_via(request.headers.get("X-Hub-Via"))
+
     # Horodatage de début
     request.state.start_time = time.time()
-    
+
     # Exécuter la requête
     response = await call_next(request)
-    
+
     # Ajouter le request_id dans les headers de réponse (pour debug)
     response.headers["X-Request-ID"] = request.state.request_id
-    
+
     return response
 
 
