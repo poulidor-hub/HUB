@@ -151,11 +151,6 @@
 
 ---
 
----
-
-
----
-
 ## [3.135.1] - 13 décembre 2026
 
 ### 📣 Pour les utilisateurs
