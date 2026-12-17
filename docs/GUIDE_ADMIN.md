@@ -442,7 +442,7 @@ Hub), `POST /api/admin/updates/apps/{slug}/rollback` (corps
 - [ ] `SECRETS_ENCRYPTION_KEY` définie (clé Fernet unique)
 - [ ] `ALLOWED_ORIGINS` restreint aux domaines connus
 - [ ] `APP_WHITELIST_NETWORKS` limité aux CIDR Docker + LAN/VPN
-- [ ] `ACCESS_TOKEN_EXPIRE_MINUTES=480` (8h, aligné cookie OIDC — valable uniquement en LAN ; si exposition externe, revenir à 30)
+- [ ] `ACCESS_TOKEN_EXPIRE_MINUTES=15` (chantier c2, 17/12/2026 : tokens courts alignés sur le TTL OIDC externe — déjà à 15 min ; fenêtre de révocation ≤ 15 min ; la continuité de session est assurée par l'infra de refresh : rotation grâce 60 s, refresh proactif exp−120 s, intercepteur 401. Doit matcher config code / docker-compose / install.sh)
 - [ ] Clés JWT présentes dans `secrets/jwt_private_key.pem` (+ `.env` en `chmod 600`)
 - [ ] `.env` non versionné (pas dans Git)
 - [ ] Ports non exposés sur Internet (LAN/VPN seulement)
