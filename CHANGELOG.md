@@ -1,3 +1,21 @@
+## [3.137.1] - 17 décembre 2026
+
+### 📚 Docs : test de restaurabilité automatisé (`hubctl vault verify`)
+
+- **BACKUP.md** : nouvelle section « Test de restaurabilité automatisé » —
+  ce que teste `hubctl vault verify` (chaîne « deux artefacts, un
+  conteneur » : snapshot full + dump data-only du coffre restaurés dans un
+  PostgreSQL éphémère, jamais `hub-db`), options `--timeout`,
+  `--keep-on-failure`, `--json`, timer hebdomadaire `hubctl-verify.timer`
+  (défaut dimanche 03:30, `OnCalendar` modifiable), lecture du verdict
+  (marker `last_verify.json` + ligne « dernier test restaurabilité » dans
+  `hubctl vault status`), tableau d'action par verdict.
+- **docs/GUIDE_ADMIN.md** : entrée courte côté admin — le parc se teste
+  tout seul chaque semaine ; en cas de FAIL → BACKUP.md.
+- Docs only (aucun code) : la commande et le timer sont livrés côté hubctl ;
+  entrée préparée pour 3.137.1 — bump appliqué par le controller au merge.
+
+---
 ## [3.137.0] - 17 décembre 2026
 
 ### 🔐 Tokens courts : access token parc 480 → 15 minutes
