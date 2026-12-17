@@ -577,6 +577,14 @@
                                           data-action="loadAuditPageLogsTab">
                                 </div>
                                 <div class="col-md-3">
+                                    <label class="form-label small">Origine</label>
+                                    <select class="form-select form-select-sm" id="pageLogsFilterOrigin" data-action="loadAuditPageLogsTab">
+                                        <option value="">Toutes les origines</option>
+                                        <option value="hub-mcp">hub-mcp</option>
+                                        <option value="none">Sans origine</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
                                     <button class="btn btn-sm btn-outline-secondary w-100" data-action="resetPageLogsFilters">
                                         <i class="bi bi-x-circle me-1"></i>Réinitialiser
                                     </button>

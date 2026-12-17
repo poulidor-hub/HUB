@@ -91,6 +91,7 @@ async def log_action(
     request_method = None
     request_path = None
     duration_ms = None
+    origin = None
     
     if request:
         import time
@@ -102,6 +103,11 @@ async def log_action(
         source_app_slug = getattr(request.state, "source_app_slug", None)
         if source_app_slug:
             source_app_slug = source_app_slug[:50]
+        # Origine hub-mcp (chantier 1) : X-Hub-Via déjà sanitisée par le
+        # middleware (regex ^[a-zA-Z0-9._-]{1,50}$, troncature 50, non
+        # conforme → None). Seuls les writers via log_action persistent
+        # l'origine ; sans request (mint M2M partagé, etc.) elle reste NULL.
+        origin = getattr(request.state, "hub_via", None)
         request_method = request.method
         request_path = str(request.url.path)[:255]
         
@@ -130,6 +136,7 @@ async def log_action(
         action=action,
         target=target,
         source_app_slug=source_app_slug,
+        origin=origin,
         request_method=request_method,
         request_path=request_path,
         response_status=response_status,
@@ -1022,6 +1029,7 @@ async def get_audit_logs(
     user_id: Optional[int] = Query(None, description="Filtrer par utilisateur (ID)"),
     username: Optional[str] = Query(None, description="Filtrer par nom d'utilisateur (recherche partielle, insensible à la casse)"),
     ip: Optional[str] = Query(None, description="Filtrer par adresse IP exacte"),
+    origin: Optional[str] = Query(None, description="Filtrer par origine (header X-Hub-Via sanitisé, ex. hub-mcp, match exact). Valeur réservée 'none' : entrées SANS origine (accès direct au Hub)"),
     page: int = Query(1, ge=1, description="Numéro de page"),
     page_size: int = Query(50, ge=10, le=200, description="Éléments par page"),
     current_user = Depends(get_current_entity),
@@ -1030,6 +1038,11 @@ async def get_audit_logs(
     """
     Liste paginée des logs d'audit détaillés.
     Requiert: admin Hub (ou ses propres logs si user_id=self)
+
+    Filtre origine (chantier 1, traçabilité hub-mcp) :
+    - ?origin=hub-mcp  → match exact sur audit_logs.origin (X-Hub-Via sanitisé) ;
+    - ?origin=none     → valeur réservée : uniquement les entrées SANS origine
+      (origin IS NULL — accès direct au Hub, writers qui ne la renseignent pas).
     """
     if isinstance(current_user, ServiceAccount):
         if not current_user.can_admin_read:
@@ -1064,6 +1077,14 @@ async def get_audit_logs(
     if ip:
         query = query.where(AuditLog.ip_address == ip)
         count_query = count_query.where(AuditLog.ip_address == ip)
+
+    # Filtre origine (chantier 1) : match exact, ou 'none' = sans origine.
+    if origin == "none":
+        query = query.where(AuditLog.origin.is_(None))
+        count_query = count_query.where(AuditLog.origin.is_(None))
+    elif origin:
+        query = query.where(AuditLog.origin == origin)
+        count_query = count_query.where(AuditLog.origin == origin)
 
     # Filtre par username (recherche partielle ILIKE) — résolu en liste d'IDs.
     # Les échecs de login sont tracés avec l'identifiant tenté dans `target`,
@@ -1119,6 +1140,7 @@ async def get_audit_logs(
                 "username": users_map.get(l.user_id, "unknown"),
                 "action": l.action,
                 "target": l.target,
+                "origin": l.origin,
                 "details": l.details,
                 "ip_address": l.ip_address,
                 "user_agent": l.user_agent,
@@ -1399,13 +1421,14 @@ async def export_audit_logs_csv(
     writer = csv.writer(output, delimiter=';')
     
     # En-têtes
-    writer.writerow(['Date/Heure', 'Utilisateur', 'Action', 'Cible', 'Détails', 'Adresse IP', 'User Agent'])
+    writer.writerow(['Date/Heure', 'Utilisateur', 'Origine', 'Action', 'Cible', 'Détails', 'Adresse IP', 'User Agent'])
     
     # Données
     for log in logs:
         writer.writerow([
             log.created_at.strftime('%Y-%m-%d %H:%M:%S'),
             users_map.get(log.user_id, 'unknown'),
+            log.origin or '',
             log.action,
             log.target or '',
             log.details or '',

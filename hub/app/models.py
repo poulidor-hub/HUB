@@ -606,6 +606,13 @@ class AuditLog(Base):
     action = Column(String(50), nullable=False)  # login, logout, access_app, etc.
     target = Column(String(100))  # app_slug, user_id, etc.
     source_app_slug = Column(String(50), index=True, nullable=True)  # App source (X-Slug)
+    # Origine de la requête (header X-Hub-Via sanitisé, ex. "hub-mcp") — NULL
+    # par défaut : pas de backfill, les writers qui ne la renseignent pas
+    # (mint M2M partagé, writers en construction directe) restent à NULL.
+    # L'index est PARTIEL côté SQL (migration 079, WHERE origin IS NOT NULL) :
+    # PAS de index=True ici, sinon create_all créerait un index plein divergent.
+    origin = Column(String(50), nullable=True)
+
     
     request_method = Column(String(10))  # GET, POST, PUT, DELETE
     request_path = Column(String(255))   # /api/apps/xxx
