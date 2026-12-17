@@ -38,6 +38,113 @@ function isOidcResumeCallback(url) {
     }
 }
 
+/**
+ * Résout l'application correspondant à un callback SSO en attente
+ * (chantier c2 — tokens courts 15 min, 17/12/2026).
+ *
+ * Matching origin+pathname du pendingCallback ↔ app.callback_url (à défaut
+ * frontend_url, même priorité que côté endpoint launch /auth/apps/{slug}/launch).
+ * La query est ignorée : l'app rappelle le Hub avec ses propres paramètres
+ * (state, deep-link) absents de callback_url.
+ *
+ * @param {string} pendingCallback URL de callback en attente (sessionStorage)
+ * @param {Array|null} apps Inventaire des apps connues du dashboard
+ * @returns {object|null} L'app résolue, ou null si aucune ne correspond.
+ */
+function findAppByPendingCallbackUrl(pendingCallback, apps) {
+    if (!pendingCallback || !Array.isArray(apps)) return null;
+    let target;
+    try {
+        target = new URL(pendingCallback);
+    } catch (e) {
+        return null;
+    }
+    return apps.find(app => {
+        const launchUrl = app?.callback_url || app?.frontend_url;
+        if (!launchUrl) return false;
+        try {
+            const url = new URL(launchUrl, window.location.origin);
+            return url.origin === target.origin && url.pathname === target.pathname;
+        } catch (e) {
+            return false;
+        }
+    }) || null;
+}
+
+/**
+ * Redirection vers un callback SSO applicatif en attente
+ * (chantier c2 — tokens courts 15 min, 17/12/2026).
+ *
+ * Le JWT de SESSION du dashboard ne suffit plus : à 15 min de TTL, une app
+ * qui ne reçoit qu'un access_token (sans refresh_token) rebondirait vers le
+ * SSO toutes les 15 minutes. Quand l'app est résoluble depuis le callback,
+ * on mint des tokens DÉDIÉS via l'endpoint de lancement (même chemin
+ * qu'openApp : POST /auth/apps/{slug}/launch → api.createAppLaunch), qui
+ * émet access_token + refresh_token propres à l'app ; l'app renouvelle
+ * ensuite son accès sans repasser par le portail.
+ *
+ * Fallback documenté (dégradation contrôlée, comportement pré-chantier) :
+ * sans app résoluble ou en cas de refus du mint (rôle manquant, app
+ * désactivée...), on redirige avec l'access_token de session SEUL — l'app
+ * rebondira par le SSO à l'expiration. Le consommateur (handleLogin /
+ * loadCurrentUser) garantit un token de session frais avant l'appel
+ * (login posé, ou tryRefreshToken préalable) ; on n'expose JAMAIS le
+ * refresh_token de session dans l'URL.
+ *
+ * Le consommateur reste propriétaire de la consommation du callback
+ * (clearPendingCallback AVANT redirection, contre le double rebond).
+ */
+async function redirectPendingCallback(pendingCallback) {
+    // 1. Inventaire des apps connues du dashboard. Les branches
+    //    pendingCallback s'exécutent avant showDashboard() : le cache
+    //    loadApps peut être vide → relecture API.
+    let apps = (typeof dashboardApps !== 'undefined' && Array.isArray(dashboardApps) && dashboardApps.length > 0)
+        ? dashboardApps
+        : null;
+    if (!apps) {
+        try {
+            apps = await api.getApps();
+        } catch (e) {
+            console.warn('SSO: inventaire apps indisponible pour résoudre le callback:', e);
+            apps = [];
+        }
+    }
+
+    // 2. Mint dédié (access + refresh) quand l'app est résoluble.
+    const app = findAppByPendingCallbackUrl(pendingCallback, apps);
+    if (app) {
+        try {
+            const launch = await api.createAppLaunch(app.slug);
+            if (launch?.access_token) {
+                // Construction d'URL miroir d'openApp (dashboard.js) : le
+                // pendingCallback porte les paramètres propres de l'app
+                // (state, deep-link), on y ajoute les tokens dédiés.
+                const separator = pendingCallback.includes('?') ? '&' : '?';
+                const refreshParam = launch.refresh_token
+                    ? `&refresh_token=${encodeURIComponent(launch.refresh_token)}`
+                    : '';
+                const redirectUrl = `${pendingCallback}${separator}access_token=${encodeURIComponent(launch.access_token)}${refreshParam}`;
+                console.log('Redirection SSO (tokens dédiés) vers:', redirectUrl);
+                showToast('Connexion réussie', `Redirection vers l'application...`, 'success');
+                window.location.href = redirectUrl;
+                return;
+            }
+        } catch (e) {
+            console.warn(`SSO: mint dédié impossible pour ${app.slug} (${e.message}), fallback access seul.`);
+        }
+    } else {
+        console.warn('SSO: aucune app connue ne correspond au callback, fallback access seul.');
+    }
+
+    // 3. Fallback dégradé documenté : access_token de session SEUL (frais :
+    //    posé par le login, ou rafraîchi par tryRefreshToken au préalable).
+    const separator = pendingCallback.includes('?') ? '&' : '?';
+    const redirectUrl = `${pendingCallback}${separator}access_token=${encodeURIComponent(api.token)}`;
+    console.log('Redirection SSO (fallback access seul) vers:', redirectUrl);
+    showToast('Connexion réussie', `Redirection vers l'application...`, 'success');
+    window.location.href = redirectUrl;
+}
+
 // Initialize on DOM load
 
 // ===== Authentication =====
@@ -69,12 +176,12 @@ async function handleLogin(event) {
                 window.location.href = pendingCallback;
                 return;
             }
-            const separator = pendingCallback.includes('?') ? '&' : '?';
-            const redirectUrl = `${pendingCallback}${separator}access_token=${api.token}`;
-            console.log('Redirection SSO vers:', redirectUrl);
-            showToast('Connexion réussie', `Redirection vers l'application...`, 'success');
-            // Redirection immédiate
-            window.location.href = redirectUrl;
+            // Chantier c2 (tokens courts 15 min) : mint DÉDIÉ access+refresh
+            // via le lancement d'app (même chemin qu'openApp), construit sur
+            // le callback de l'app — le JWT de session seul ferait rebondir
+            // l'app vers le SSO toutes les 15 minutes. Fallback access seul
+            // documenté si l'app n'est pas résoluble (cf. redirectPendingCallback).
+            await redirectPendingCallback(pendingCallback);
             return;
         }
 
@@ -137,12 +244,22 @@ async function loadCurrentUser() {
             return;
         }
         if (pendingCallback) {
+            // Chantier c2 (tokens courts 15 min) : session dashboard fraîche
+            // AVANT toute redirection (miroir branche OIDC ci-dessus) — à
+            // 15 min de TTL, le token peut être proche de l'expiration même
+            // si /auth/me répond encore.
+            const refreshed = await api.tryRefreshToken().catch(() => false);
+            if (!refreshed) {
+                // Session dashboard réellement expirée : le callback reste en
+                // sessionStorage, handleLogin le consommera après reconnexion.
+                handleSessionExpired('Votre session a expiré. Veuillez vous reconnecter pour poursuivre vers l\'application.');
+                return;
+            }
             clearPendingCallback();  // Nettoyer AVANT la redirection
-            const separator = pendingCallback.includes('?') ? '&' : '?';
-            const redirectUrl = `${pendingCallback}${separator}access_token=${api.token}`;
-            console.log('Utilisateur déjà connecté, redirection SSO vers:', redirectUrl);
-            // Redirection immédiate
-            window.location.href = redirectUrl;
+            // Mint dédié access+refresh via le lancement d'app (même chemin
+            // qu'openApp) ; fallback access seul si l'app n'est pas résoluble
+            // (cf. redirectPendingCallback).
+            await redirectPendingCallback(pendingCallback);
             return;
         }
         
