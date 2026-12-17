@@ -15,6 +15,8 @@ Couvre, par tâches successives dans ce fichier :
 5. Exposition API : champ `origin`, filtre `?origin=` (match exact / `none`
    pour « sans origine »), colonne « Origine » de l'export CSV.
 """
+import csv
+import io
 import pytest
 from sqlalchemy import select
 
@@ -215,3 +217,89 @@ async def test_direct_writer_keeps_origin_null(async_session):
     await async_session.commit()
     await async_session.refresh(mint_entry)
     assert mint_entry.origin is None
+
+
+# =============================================================================
+# 5. API audit : champ origin, filtre ?origin=, colonne CSV
+# =============================================================================
+
+
+async def _seed_origin_logs(async_session):
+    """2 entrées origin='hub-mcp' (actions distinctes) + 1 sans origine."""
+    seeded = [
+        AuditLog(action="mcp_request", target="GET /api/apps/", origin="hub-mcp"),
+        AuditLog(action="login", target="testuser", origin="hub-mcp"),
+        AuditLog(action="access_app", target="test-app", origin=None),
+    ]
+    async_session.add_all(seeded)
+    await async_session.commit()
+    for entry in seeded:
+        await async_session.refresh(entry)
+    return seeded
+
+
+@pytest.mark.asyncio
+async def test_api_logs_return_origin(client, async_session, admin_token):
+    """Chaque entrée du payload expose son champ origin (tel quel, NULL inclus)."""
+    seeded = await _seed_origin_logs(async_session)
+    resp = await client.get(
+        "/api/audit/logs?days=30",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+    logs = resp.json()["logs"]
+    by_id = {log["id"]: log for log in logs}
+    for entry in seeded:
+        assert by_id[entry.id]["origin"] == entry.origin
+
+
+@pytest.mark.asyncio
+async def test_api_logs_filter_by_origin(client, async_session, admin_token):
+    """?origin=hub-mcp : match exact, seules ces entrées sont retournées."""
+    await _seed_origin_logs(async_session)
+    resp = await client.get(
+        "/api/audit/logs?days=30&origin=hub-mcp",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total_count"] == 2
+    assert {log["action"] for log in body["logs"]} == {"mcp_request", "login"}
+    assert all(log["origin"] == "hub-mcp" for log in body["logs"])
+
+
+@pytest.mark.asyncio
+async def test_api_logs_filter_origin_null(client, async_session, admin_token):
+    """?origin=none (param dédié « sans origine ») : que les entrées à NULL."""
+    await _seed_origin_logs(async_session)
+    resp = await client.get(
+        "/api/audit/logs?days=30&origin=none",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total_count"] == 1
+    assert body["logs"][0]["action"] == "access_app"
+    assert body["logs"][0]["origin"] is None
+
+
+@pytest.mark.asyncio
+async def test_csv_export_contains_origin_column(client, async_session, admin_token):
+    """Export CSV : colonne « Origine » entre Utilisateur et Action ;
+    valeur vide pour une entrée sans origine."""
+    seeded = await _seed_origin_logs(async_session)
+    resp = await client.get(
+        "/api/audit/export/logs?days=30",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+
+    rows = list(csv.reader(io.StringIO(resp.text), delimiter=";"))
+    header = rows[0]
+    assert header[1] == "Utilisateur"
+    assert header[2] == "Origine"
+    assert header[3] == "Action"
+
+    origins_in_data = {row[2] for row in rows[1:]}
+    assert "hub-mcp" in origins_in_data
+    assert "" in origins_in_data  # entrée sans origine → cellule vide
