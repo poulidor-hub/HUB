@@ -1,3 +1,14 @@
+## [3.136.1] - 17 décembre 2026
+
+### 🐛 Audit : entrée mcp_request même sur exception handler
+
+- Une requête portant `X-Hub-Via` dont le handler lève une exception non
+  gérée produit désormais l'entrée `mcp_request` (status 500) avant que
+  l'exception ne propage — plus de crash hub-mcp sans trace d'origine.
+  L'exception est re-levée : comportement client inchangé (500 standard).
+- Tests : `hub/tests/test_audit_origin.py` → 19 passed (dont 2 nouveaux).
+
+---
 ## [3.136.0] - 17 décembre 2026
 
 ### 🔎 Audit : traçabilité des actions hub-mcp (origine)
@@ -89,6 +100,7 @@
   hub-api.
 
 ---
+
 
 ## [3.127.2] - 10 décembre 2026
 
