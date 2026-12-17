@@ -6,7 +6,7 @@
   gérée produit désormais l'entrée `mcp_request` (status 500) avant que
   l'exception ne propage — plus de crash hub-mcp sans trace d'origine.
   L'exception est re-levée : comportement client inchangé (500 standard).
-- Tests : `hub/tests/test_audit_origin.py` → 19 passed (dont 2 nouveaux).
+- Tests : `hub/tests/test_audit_origin.py` → 19 passed (dont 3 nouveaux).
 
 ---
 ## [3.136.0] - 17 décembre 2026
