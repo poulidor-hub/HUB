@@ -1,3 +1,36 @@
+## [3.138.0] - 18 décembre 2026
+
+### 🆕 Plans d'approbation des mises à jour visibles et ré-ouvrables
+
+- **Notification d'attente à tous les admins** : l'entrée en
+  `awaiting_approval` émet un UserMessage système (warning) + SSE à chaque
+  admin actif — action deep-link vers la vue Mises à jour. Drapeau dédié
+  `approval_notified` (migration 080) : la notification de verdict reste
+  garantie même après une attente notifiée.
+- **Carte « Plan en attente d'approbation »** (colonne gauche du centre de
+  mises à jour) : sujet, versions, soumis par, durée d'attente — bouton
+  « Voir le plan » qui rouvre la modale complète (Approuver / Annuler le
+  job / Fermer) pour n'importe quel admin (fin du monopole de session du
+  soumetteur).
+- **Sortie de cul-de-sac** : la modale de plan est désormais fermable
+  (consultation sans décision) ; un 409 (décision concurrente d'un autre
+  admin) ferme la modale et rafraîchit le centre automatiquement.
+- **Marquage « Refusé »** : le miroir dérive `refused` (annulation humaine
+  pendant l'attente, discriminée de l'expiration 24 h via le marqueur
+  `error` du moteur) et `awaiting_since` (horodatage moteur capté à la
+  transition) — exposés dans `UpdateJobView`, badge « Refusé » distinct
+  dans l'historique du centre.
+- **Suivi résilient** : plafond de 2 h levé pendant `awaiting_approval` /
+  `blocked_host_step` ; fenêtre ré-armée à la reprise d'exécution (le
+  suivi du soumetteur ne meurt plus à l'approbation) ; ré-attachement
+  silencieux au chargement de la vue (aucune modale imposée).
+- Tests : `_approval_transition` pure + 10 tests miroir + 1 test routes ;
+  modèle front `pendingRows`/`refusedRows`/`planActionError` ; harnais
+  `test_plan_modal.mjs` (6 contrats dont 409 → fermeture/refresh) ;
+  2764 tests verts, 5/5 harnais front.
+
+---
+
 ## [3.137.2] - 19 décembre 2026
 
 ### 🔧 Hygiène : checksum snapshot + fragment callback (C2/C4-bis)
@@ -186,6 +219,7 @@
 
 
 ---
+
 
 ## [3.135.1] - 13 décembre 2026
 
