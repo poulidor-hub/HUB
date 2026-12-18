@@ -130,6 +130,30 @@ async function loadUpdatesCenter(force, statusRefresh) {
     sweepUpdatesCenterChecks(!!force);
 }
 
+/**
+ * Recharge la SEULE fenêtre ACTIVE du miroir ({active:1} — 1 fetch) et
+ * re-rend la carte « Plan en attente d'approbation » : appelé après une
+ * décision (approbation / annulation) prise dans la modale de plan pour
+ * que la carte disparaisse IMMÉDIATEMENT, même centre fermé (Review
+ * Focus 1 — plus jamais un plan figé jusqu'au F5). Même filtre que
+ * loadUpdatesCenter (state === 'awaiting_approval', vues BRUTES conservées) ;
+ * fetch échoué ou réponse malformée → caches conservés (jamais de liste
+ * vide inventée) ; renderCenterPending est no-op sûr si le DOM du centre
+ * est absent (fiche, tableau admin).
+ */
+async function refreshCenterPending() {
+    try {
+        const data = await api.listUpdateJobs({ active: 1, limit: 20 });
+        if (data && Array.isArray(data.jobs)) {
+            ucActiveJobs = data.jobs;
+            ucPendingJobs = ucActiveJobs.filter(function (j) {
+                return j && j.state === 'awaiting_approval';
+            });
+        }
+    } catch (error) { /* silencieux : le dernier état connu reste affiché */ }
+    renderCenterPending();
+}
+
 /** data-action « Vérifier maintenant » : re-check forcé (statut + GitHub). */
 function checkUpdatesCenterNow() {
     ucChecksSwept = false; // re-sweep complet demandé

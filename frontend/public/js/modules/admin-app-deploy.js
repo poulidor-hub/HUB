@@ -197,6 +197,10 @@ function _showPlanModal(job) {
             await api.approveUpdateJob(job.id, values);
             bootstrap.Modal.getOrCreateInstance(modalEl).hide();
             showToast('Mise à jour', 'Plan approuvé — le moteur poursuit le job.', 'success');
+            // Décision prise : la carte « Plan en attente » du centre sort
+            // immédiatement (Review Focus 1), même centre fermé — no-op
+            // sûr si le DOM du centre est absent.
+            if (typeof refreshCenterPending === 'function') refreshCenterPending();
         } catch (e) {
             approveBtn.disabled = false;
             // 409 + job déjà décidé : _planActionFailure ferme la modale
@@ -213,6 +217,9 @@ function _showPlanModal(job) {
             await api.cancelUpdateJob(job.id);
             bootstrap.Modal.getOrCreateInstance(modalEl).hide();
             showToast('Mise à jour', 'Annulation demandée — le moteur arrête le job.', 'info');
+            // Même refresh que l'approbation : le plan refusé sort de la
+            // carte du centre dès la décision (Review Focus 1).
+            if (typeof refreshCenterPending === 'function') refreshCenterPending();
         } catch (e) {
             cancelBtn.disabled = false;
             // Même sortie de cul-de-sac que l'approbation (cf. ci-dessus).
@@ -389,6 +396,27 @@ async function _jobTick() {
 }
 
 /**
+ * Pont verdict → centre de mises à jour : les lancements HORS centre
+ * (triggerDeploy/triggerInstall — tableau admin, fiche) n'ont pas de
+ * onFinish ; au verdict, le suivi doit recharger les caches du centre
+ * (ucFinishWatch — carte « Plan en attente », checks, badge navbar) même
+ * si le job n'a pas été lancé depuis le centre (Review Focus 2). Les opts
+ * portant DÉJÀ un onFinish fonction (suivis DU centre — watchCenterJob,
+ * ré-attachement) sont rendus TEL QUEL : jamais de double ucFinishWatch.
+ */
+function withCenterFinishBridge(opts) {
+    const o = opts || {};
+    if (typeof o.onFinish === 'function') return o;
+    return Object.assign({}, o, {
+        onFinish: function (job) {
+            if (job && job.terminal && typeof ucFinishWatch === 'function') {
+                ucFinishWatch(job); // rechargement du centre au verdict
+            }
+        },
+    });
+}
+
+/**
  * Suit un job soumis (poll du miroir 5 s, pause onglet caché, plafond 2 h
  * levé pendant l'attente d'approbation ou une étape hôte requise).
  * opts : {onChange(job), onFinish(job), silent} — onChange/onFinish :
@@ -401,7 +429,7 @@ async function _jobTick() {
  * session refusée).
  */
 function watchJob(view, opts) {
-    opts = opts || {};
+    opts = withCenterFinishBridge(opts); // pont verdict→centre si aucun onFinish
     const silent = opts.silent === true;
     // Un seul suivi à la fois : le nouveau remplace l'ancien (qui continue
     // côté moteur — le verdict de l'ancien ne sera plus toasté).
