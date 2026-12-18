@@ -522,6 +522,87 @@ class TestAppsCodeEngine:
         assert snap.manifest["collectors"]["apps_code"]["size_bytes"] > 0
         # L'archive chiffrée est bien écrite dans le répertoire de stockage patché
         assert str(storage_dir) in snap.local_path
+        # Sans pg_dump, checksums reste vide (snapshots anciens → « skipped »
+        # côté hubctl vault verify, pas de backfill)
+        assert snap.manifest["checksums"] == {}
+
+        # Nettoyage : fichier local écrit + ligne DB
+        local = _P(snap.local_path)
+        if local.exists():
+            local.unlink()
+        await async_session.delete(snap)
+        await async_session.commit()
+
+
+class TestSnapshotManifestChecksums:
+    """C4-bis : checksum pgdump persisté dans le manifest.
+
+    ``hubctl vault verify`` lit le manifest post-déchiffrement et vérifie
+    l'intégrité du dump via ``checksums.pg_dump`` ; les snapshots anciens
+    (sans checksum) restent « skipped » côté verify — pas de backfill.
+    """
+
+    @pytest.mark.asyncio
+    async def test_manifest_carries_pg_dump_sha256(
+        self, async_session: AsyncSession, tmp_path, monkeypatch,
+    ):
+        """Le manifest du snapshot créé porte checksums.pg_dump == sha256 du full_dump.pgdump."""
+        import hashlib
+        from pathlib import Path as _P
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        import app.config as cfg
+        from app import snapshot_engine
+        from app.snapshot_engine import create_snapshot
+
+        # Secrets : paires RSA jetables (même dispositif que TestAppsCodeEngine)
+        secrets_dir = tmp_path / "secrets"
+        secrets_dir.mkdir()
+        backup_priv, backup_pub = cfg.generate_rsa_keys()
+        (secrets_dir / "backup_private_key.pem").write_text(backup_priv)
+        (secrets_dir / "backup_public_key.pem").write_text(backup_pub)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        (secrets_dir / "jwt_private_key.pem").write_bytes(
+            key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+        monkeypatch.setattr(snapshot_engine, "SECRETS_DIR", secrets_dir)
+
+        # Stockage local : volume /code/storage hors container → tmp_path
+        storage_dir = tmp_path / "storage" / "snapshots"
+        monkeypatch.setattr(snapshot_engine, "SNAPSHOT_STORAGE_DIR", storage_dir)
+
+        # Collecteur pg_dump : fixture qui écrit un dump factice au même chemin
+        # que run_pg_dump (le binaire pg_dump n'existe pas sur le poste de dev).
+        dump_bytes = b"PGDMP-fake-content-for-checksum"
+
+        async def fake_pg_dump(temp_dir, db_url):
+            out = temp_dir / "postgres" / "full_dump.pgdump"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(dump_bytes)
+            return {"size_bytes": len(dump_bytes), "duration_ms": 1}
+
+        monkeypatch.setattr(snapshot_engine, "run_pg_dump", fake_pg_dump)
+
+        snap = HubSnapshot(
+            snapshot_id="test-pgdump-cksum-001", status="pending", created_by="test",
+            include_pg_dump=True, include_files=False, include_app_backups=False,
+            include_docker_config=False, include_apps_code=False,
+        )
+        async_session.add(snap)
+        await async_session.commit()
+
+        sid = await create_snapshot(
+            async_session, created_by="test", snapshot_id="test-pgdump-cksum-001",
+        )
+
+        await async_session.refresh(snap)
+        assert sid == "test-pgdump-cksum-001"
+        assert snap.status == "success"
+        assert snap.manifest["checksums"]["pg_dump"] == hashlib.sha256(dump_bytes).hexdigest()
 
         # Nettoyage : fichier local écrit + ligne DB
         local = _P(snap.local_path)

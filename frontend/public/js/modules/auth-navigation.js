@@ -119,11 +119,18 @@ async function redirectPendingCallback(pendingCallback) {
                 // Construction d'URL miroir d'openApp (dashboard.js) : le
                 // pendingCallback porte les paramètres propres de l'app
                 // (state, deep-link), on y ajoute les tokens dédiés.
-                const separator = pendingCallback.includes('?') ? '&' : '?';
+                // Un callback peut porter un #fragment (deep-link SPA) : des
+                // params appendés après le fragment sont invisibles au parsing
+                // de query de l'app. On sépare base/fragment, on appende les
+                // params à la base, puis on ré-attache le fragment en fin.
+                const hashIndex = pendingCallback.indexOf('#');
+                const callbackBase = hashIndex === -1 ? pendingCallback : pendingCallback.slice(0, hashIndex);
+                const callbackFragment = hashIndex === -1 ? '' : pendingCallback.slice(hashIndex);
+                const separator = callbackBase.includes('?') ? '&' : '?';
                 const refreshParam = launch.refresh_token
                     ? `&refresh_token=${encodeURIComponent(launch.refresh_token)}`
                     : '';
-                const redirectUrl = `${pendingCallback}${separator}access_token=${encodeURIComponent(launch.access_token)}${refreshParam}`;
+                const redirectUrl = `${callbackBase}${separator}access_token=${encodeURIComponent(launch.access_token)}${refreshParam}${callbackFragment}`;
                 console.log('Redirection SSO (tokens dédiés) vers:', redirectUrl);
                 showToast('Connexion réussie', `Redirection vers l'application...`, 'success');
                 window.location.href = redirectUrl;
@@ -138,8 +145,12 @@ async function redirectPendingCallback(pendingCallback) {
 
     // 3. Fallback dégradé documenté : access_token de session SEUL (frais :
     //    posé par le login, ou rafraîchi par tryRefreshToken au préalable).
-    const separator = pendingCallback.includes('?') ? '&' : '?';
-    const redirectUrl = `${pendingCallback}${separator}access_token=${encodeURIComponent(api.token)}`;
+    //    Même traitement du #fragment que la branche mint dédié ci-dessus.
+    const hashIndex = pendingCallback.indexOf('#');
+    const callbackBase = hashIndex === -1 ? pendingCallback : pendingCallback.slice(0, hashIndex);
+    const callbackFragment = hashIndex === -1 ? '' : pendingCallback.slice(hashIndex);
+    const separator = callbackBase.includes('?') ? '&' : '?';
+    const redirectUrl = `${callbackBase}${separator}access_token=${encodeURIComponent(api.token)}${callbackFragment}`;
     console.log('Redirection SSO (fallback access seul) vers:', redirectUrl);
     showToast('Connexion réussie', `Redirection vers l'application...`, 'success');
     window.location.href = redirectUrl;

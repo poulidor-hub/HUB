@@ -1875,7 +1875,6 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 ---
 
----
 
 ## [3.95.3] - 18 novembre 2026
 
@@ -1888,7 +1887,6 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 ---
 
----
 
 ## [3.95.2] - 17 novembre 2026
 
@@ -1901,7 +1899,6 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 ---
 
----
 
 ## [3.95.1] - 17 novembre 2026
 
@@ -1933,7 +1930,6 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 ---
 
----
 
 ## [3.94.0] - 17 novembre 2026
 
@@ -1977,7 +1973,6 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 ---
 
----
 
 ## [3.93.0] - 16 novembre 2026
 
@@ -2001,7 +1996,6 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 ---
 
----
 
 ## [3.92.2] - 16 novembre 2026
 
@@ -3043,7 +3037,6 @@ création en collision → 400.
 
 ---
 
----
 
 ## [3.78.0] - 2 novembre 2026
 

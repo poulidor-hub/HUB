@@ -138,11 +138,18 @@ async def create_snapshot(
         apps_stats = {}
         docker_stats = {}
         apps_code_stats = {}
+        pg_dump_checksum = None
 
         if snapshot.include_pg_dump:
             _update_progress(snapshot, "pg_dump", 10)
             await db.commit()
             pg_stats = await run_pg_dump(temp_dir, SETTINGS.database_url)
+            # Checksum du dump calculé juste après pg_dump (C4-bis) : persisté
+            # dans le manifest, relu post-déchiffrement par `hubctl vault
+            # verify` (chunks 4 Mo, hors event loop — dumps multi-Go).
+            pg_dump_checksum = await asyncio.to_thread(
+                _sha256_file, temp_dir / "postgres" / "full_dump.pgdump"
+            )
             logger.info(f"[SNAPSHOT] {snapshot_id}: pg_dump OK ({pg_stats.get('size_bytes', 0)} bytes)")
 
         if snapshot.include_files:
@@ -177,6 +184,9 @@ async def create_snapshot(
         await db.commit()
 
         # Manifest
+        checksums = {}
+        if pg_dump_checksum:
+            checksums["pg_dump"] = pg_dump_checksum
         manifest_path = temp_dir / "manifest.json"
         manifest = {
             "version": "1.0",
@@ -198,7 +208,7 @@ async def create_snapshot(
                 },
             },
             "apps": apps_stats.get("app_entries", []),
-            "checksums": {},
+            "checksums": checksums,
         }
         manifest_path.write_text(json.dumps(manifest, indent=2, default=str))
 
