@@ -9,14 +9,20 @@
  * apps/{slug}[/install]) puis suivi par le MIROIR (listUpdateJobs), jamais
  * le démon hôte. Règle front : plan puis confirmation — un job en
  * `awaiting_approval` ouvre la modale de plan (planRows + champs pour les
- * clés `missing_required`, boutons Approuver / Annuler) ; `blocked_host_step`
- * affiche le remède + « Recontrôler » ; `interrupted` propose « Reprendre » ;
- * verdict → toast. Journal `<pre>` alimenté par updateJobLog.
+ * clés `missing_required`, boutons Approuver / Annuler, bouton « Fermer »
+ * pour une simple consultation — jamais de cul-de-sac) ;
+ * `blocked_host_step` affiche le remède + « Recontrôler » ; `interrupted`
+ * propose « Reprendre » ; verdict → toast. Journal `<pre>` alimenté par
+ * updateJobLog.
  *
  * Un seul suivi à la fois (_jobWatch) : poll 5 s, SUSPENDU quand l'onglet
- * est caché (pollShouldRun), plafond 2 h. Fermer la modale n'interrompt
- * rien — un toast annonce le verdict. Un 403 (session refusée) arrête le
- * suivi proprement, sans toast ici (celui d'api.js suffit).
+ * est caché (pollShouldRun — l'état courant du job est passé au modèle :
+ * attente d'approbation et étape hôte lèvent le plafond de 2 h). Fermer
+ * la modale n'interrompt rien — un toast annonce le verdict.
+ * watchJob(view, {silent:true}) suit SANS afficher la modale (le centre
+ * de mises à jour ré-ouvre à la demande, isWatchActive()). Un 403
+ * (session refusée) arrête le suivi proprement, sans toast ici (celui
+ * d'api.js suffit).
  */
 
 const JOB_POLL_MS = 5000;
@@ -121,11 +127,14 @@ function _ensurePlanModal() {
         modalEl.className = 'modal fade';
         modalEl.id = 'updatePlanModal';
         modalEl.tabIndex = -1;
-        // Décision BLOQUANTE (« plan puis confirmation ») : pas de croix, pas
-        // d'Échap, pas de clic extérieur — la modale ne se ferme qu'après
-        // Approuver ou Annuler le job (les deux boutons du footer). La config
-        // est posée EN DUR à l'instanciation (au-dessous) ET en attributs :
-        // elle ne dépend ni du DOM ni d'une instanciation antérieure.
+        // Décision explicite OU consultation fermable : pas de croix, pas
+        // d'Échap, pas de clic extérieur — la sortie passe par le bouton
+        // « Fermer » en tête de footer (consultation seule : la modale est
+        // ré-ouvrable tant que le job attend) ou par Approuver / Annuler
+        // le job (décision — jamais de cul-de-sac sur un job décidé, cf.
+        // _planActionFailure). La config est posée EN DUR à l'instanciation
+        // (au-dessous) ET en attributs : elle ne dépend ni du DOM ni d'une
+        // instanciation antérieure.
         modalEl.innerHTML = `
             <div class="modal-dialog modal-lg modal-dialog-scrollable">
                 <div class="modal-content">
@@ -138,6 +147,7 @@ function _ensurePlanModal() {
                         <div id="updatePlanInputs"></div>
                     </div>
                     <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" id="updatePlanClose">Fermer</button>
                         <button type="button" class="btn btn-outline-danger" id="updatePlanCancel">Annuler le job</button>
                         <button type="button" class="btn btn-primary" id="updatePlanApprove">Approuver</button>
                     </div>
@@ -189,7 +199,12 @@ function _showPlanModal(job) {
             showToast('Mise à jour', 'Plan approuvé — le moteur poursuit le job.', 'success');
         } catch (e) {
             approveBtn.disabled = false;
-            showToast('Mise à jour', e.message, 'danger');
+            // 409 + job déjà décidé : _planActionFailure ferme la modale
+            // elle-même (jamais de cul-de-sac) ; sinon erreur transitoire →
+            // toast d'échec, modale ouverte (comportement historique).
+            if (!(await _planActionFailure(job, e))) {
+                showToast('Mise à jour', e.message, 'danger');
+            }
         }
     };
     cancelBtn.onclick = async () => {
@@ -200,13 +215,40 @@ function _showPlanModal(job) {
             showToast('Mise à jour', 'Annulation demandée — le moteur arrête le job.', 'info');
         } catch (e) {
             cancelBtn.disabled = false;
-            showToast('Mise à jour', e.message, 'danger');
+            // Même sortie de cul-de-sac que l'approbation (cf. ci-dessus).
+            if (!(await _planActionFailure(job, e))) {
+                showToast('Mise à jour', e.message, 'danger');
+            }
         }
     };
-    // Instanciation explicite : décision bloquante — pas d'Échap, pas de
-    // clic extérieur (cf. commentaire de _ensurePlanModal).
+    // Instanciation explicite : pas d'Échap, pas de clic extérieur — la
+    // sortie de consultation passe par le bouton « Fermer » (tête de
+    // footer, cf. commentaire de _ensurePlanModal).
     bootstrap.Modal.getOrCreateInstance(
         modalEl, { backdrop: 'static', keyboard: false }).show();
+}
+
+/**
+ * Sortie de cul-de-sac après une erreur d'action sur un plan (Approuver /
+ * Annuler) : un 409 signifie qu'un autre admin a déjà décidé — relecture
+ * du miroir (getUpdateJob) et garde planActionError : job terminal ⇒ la
+ * modale se ferme, le centre de mises à jour se rafraîchit et un toast
+ * info l'annonce (rend true). Erreur transitoire (réseau, 5xx) ou job
+ * encore actif ⇒ rend false : l'appelant garde la modale ouverte et
+ * toast l'échec (comportement historique).
+ */
+async function _planActionFailure(job, error) {
+    let fresh = null;
+    try { fresh = mapJobView(await api.getUpdateJob(job.id)); }
+    catch (e) { /* miroir injoignable : garde-fou planActionError au-dessous */ }
+    if (planActionError(fresh, error).close) {
+        const el = document.getElementById('updatePlanModal');
+        if (el) bootstrap.Modal.getOrCreateInstance(el).hide();
+        showToast('Mise à jour', 'Décision déjà prise par un autre admin — vue actualisée.', 'info');
+        if (typeof loadUpdatesCenter === 'function') loadUpdatesCenter();
+        return true;
+    }
+    return false;
 }
 
 // ── Suivi (poll miroir) ─────────────────────────────────────────────────────
@@ -261,11 +303,13 @@ async function _pollJobLog(w, job) {
 async function _jobTick() {
     const w = _jobWatch;
     if (!w) return;
-    if (!pollShouldRun(document.visibilityState, Date.now() - w.startedAt)) {
+    if (!pollShouldRun(document.visibilityState, Date.now() - w.startedAt, w.lastState)) {
         // Onglet caché : polling suspendu — mais le plafond de 2 h compte le
         // temps RÉEL (startedAt fixe) : le temps passé caché le consomme.
-        // Visible et plafond dépassé : abandon du SUIVI — le job, lui,
-        // continue.
+        // L'ÉTAT courant du job est passé au modèle : attente d'approbation
+        // ou étape hôte requise lèvent le plafond (action humaine attendue —
+        // jamais d'abandon du suivi pendant l'attente). Visible et plafond
+        // dépassé hors attente : abandon du SUIVI — le job, lui, continue.
         if (document.visibilityState === 'visible') {
             const slug = w.slug;
             _endWatch(w, null);
@@ -336,14 +380,20 @@ async function _jobTick() {
 }
 
 /**
- * Suit un job soumis (poll du miroir 5 s, pause onglet caché, plafond 2 h).
- * opts : {onChange(job), onFinish(job)} — callbacks d'affichage (bandeau
- * d'activité, rechargements) : jamais bloquants. Rend une Promise résolue
- * avec la vue finale (ou null si le suivi est abandonné : plafond 2 h
- * dépassé, 403 session refusée).
+ * Suit un job soumis (poll du miroir 5 s, pause onglet caché, plafond 2 h
+ * levé pendant l'attente d'approbation ou une étape hôte requise).
+ * opts : {onChange(job), onFinish(job), silent} — onChange/onFinish :
+ * callbacks d'affichage (bandeau d'activité, rechargements) : jamais
+ * bloquants ; silent === true : le suivi démarre SANS afficher la modale
+ * (le job est déjà montré ailleurs — le centre ré-ouvre à la demande) et
+ * planOpened part de vrai pour ne pas ouvrir la modale de plan au tick.
+ * Rend une Promise résolue avec la vue finale (ou null si le suivi est
+ * abandonné : plafond 2 h dépassé hors attente d'action humaine, 403
+ * session refusée).
  */
 function watchJob(view, opts) {
     opts = opts || {};
+    const silent = opts.silent === true;
     // Un seul suivi à la fois : le nouveau remplace l'ancien (qui continue
     // côté moteur — le verdict de l'ancien ne sera plus toasté).
     if (_jobWatch) _endWatch(_jobWatch, null);
@@ -351,14 +401,16 @@ function watchJob(view, opts) {
     _jobWatch = {
         jobId: view.id, slug: view.subject || '', startedAt: Date.now(),
         timer: null, lastState: view.state, lastStep: view.step,
-        logStep: undefined, planOpened: false,
+        logStep: undefined, planOpened: silent,
         onChange: opts.onChange, onFinish: opts.onFinish, resolve: null,
     };
     // Le journal du job précédent ne doit jamais se mélanger au courant.
     const previousLog = document.getElementById('jobWatchLog');
     if (previousLog) previousLog.textContent = '';
-    _renderJobModal(view);
-    bootstrap.Modal.getOrCreateInstance(_ensureJobModal()).show();
+    if (!silent) {
+        _renderJobModal(view);
+        bootstrap.Modal.getOrCreateInstance(_ensureJobModal()).show();
+    }
     const p = new Promise(resolve => { if (_jobWatch) _jobWatch.resolve = resolve; });
     _jobWatch.timer = setInterval(_jobTick, JOB_POLL_MS);
     _jobTick();
@@ -387,4 +439,13 @@ async function triggerInstall(slug, opts) {
         return null;
     }
     return watchJob(view, opts);
+}
+
+/**
+ * Un suivi de job est-il en cours ? (_jobWatch !== null) — global consommé
+ * par le centre de mises à jour (tâche 7) : ne pas doubler un suivi déjà
+ * lancé et ré-ouvrir la modale d'un job en attente (watchJob {silent}).
+ */
+function isWatchActive() {
+    return _jobWatch !== null;
 }
