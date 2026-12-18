@@ -31,7 +31,9 @@ dans le miroir, que l'UI relit sans jamais parler au moteur elle-même
   chaque passage en état terminal est audité (`update_job_finished`) UNE
   fois par job — à la transition, jamais re-émis au poll suivant. Chaque
   verdict terminal OU entrée dans `blocked_host_step` est notifié aux
-  admins actifs UNE fois par job (drapeau `notified`) — UserMessage système
+  admins actifs UNE fois par job (drapeau `notified`), ainsi que l'entrée
+  en attente d'approbation (drapeau dédié `approval_notified`,
+  plans d'approbation) — UserMessage système
   persisté (flush AVANT la diffusion SSE, pattern github_token_monitor) ;
   exceptions attrapées, la notification ne casse jamais le miroir. Moteur
   injoignable ou réponse hors contrat (EngineUnreachable OU EngineError :
@@ -193,6 +195,22 @@ def _notifying_transition(prev_state, new_state) -> bool:
     return False
 
 
+def _approval_transition(prev_state, new_state) -> bool:
+    """Cette transition est-elle une ENTRÉE en attente d'approbation ? (pur.)
+
+    L'entrée dans `awaiting_approval` depuis tout état ≠ awaiting_approval —
+    y compris un job inconnu du miroir (prev=None, découvert déjà en attente,
+    comme pour les verdicts) et un job OBSERVÉ en attente depuis un état
+    actif (les vues du moteur peuvent arriver dans un ordre incohérent :
+    l'état lu est la vérité du tour) ; rester en attente ou la quitter vers
+    un verdict ne l'est pas. La transition seule ne garantit pas l'unicité
+    (l'état peut durer plusieurs polls, et se ré-observer après une vue
+    périmée) : le drapeau `approval_notified` complète, même mécanique que
+    `notified` (cf. ruling du contrôleur du 18/12/2026, Task 2).
+    """
+    return new_state == "awaiting_approval" and prev_state != "awaiting_approval"
+
+
 def _action_for(kind, subject=None) -> tuple[str, str]:
     """Le lien et son libellé selon le sujet du job : la vue des
     applications pour une app, la vue Hub pour le Hub. Un retour manuel
@@ -212,7 +230,8 @@ def verdict_notification(job_row, origin_view) -> Optional[dict]:
     Rend les champs d'un UserMessage système ciblé
     ({priority, title, body, action_url, action_label}) ou None si l'état
     ne se notifie pas (le miroir n'appelle qu'aux transitions qualifiantes,
-    cf. `_notifying_transition` ; un état hors vocabulaire reste muet).
+    cf. `_notifying_transition` et `_approval_transition` ; un état hors
+    vocabulaire reste muet).
 
     Rédactions sobres (livraison 4, tâche 2 — présentées en revue) :
     - succeeded → info, libellé selon le mode (mise à jour / installation) ;
@@ -221,7 +240,11 @@ def verdict_notification(job_row, origin_view) -> Optional[dict]:
     - rolled_back → warning (l'app a été restaurée dans son état précédent) ;
     - cancelled → info ;
     - blocked_host_step → warning, avec l'étape à lancer à la main sur la
-      station (`remedy` de la vue, `sudo ./install.sh` à défaut).
+      station (`remedy` de la vue, `sudo ./install.sh` à défaut) ;
+    - awaiting_approval → warning (plans d'approbation), avec les versions
+      du plan et un lien FIXE vers le centre de mises à jour (sans
+      `_action_for` : c'est là qu'on approuve ou refuse, quel que soit le
+      sujet).
     Le vocabulaire des messages n'a pas de « success » (VALID_PRIORITIES =
     info|warning|urgent) : la réussite se notifie en info. Titre tronqué à
     200 (`title[:200]`, pattern alert_checker) — la colonne le refuse, elle
@@ -297,6 +320,20 @@ def verdict_notification(job_row, origin_view) -> Optional[dict]:
                 "que l'étape n'est pas faite — cliquez ensuite sur "
                 "Recontrôler dans la vue du job.")
         priority = PRIORITY_WARNING
+    elif state == "awaiting_approval":
+        # Le lien va toujours au centre de mises à jour (jamais _action_for) :
+        # c'est là qu'un admin approuve ou refuse, quel que soit le sujet.
+        if kind == "hub":
+            title = "Plan de mise à jour du Hub en attente d'approbation"
+        else:
+            title = f"Plan de mise à jour de « {subject} » en attente d'approbation"
+        version_from = versions.get("from") if isinstance(versions, dict) else None
+        body = (f"Versions {version_from} → {version_to}. "
+                if version_from and version_to else "")
+        body += "Ouvrez Mises à jour pour voir le plan, puis approuvez ou refusez."
+        priority = PRIORITY_WARNING
+        action_url = "/admin-hub#admin/updates"
+        action_label = "Voir les mises à jour"
     else:
         return None
 
@@ -422,6 +459,21 @@ async def sync_once(client, db: AsyncSession) -> dict:
                 except Exception as e:  # noqa: BLE001 — impunité du miroir
                     logger.warning(
                         f"⚠️ Notification du job {job_id} non envoyée : {e}")
+        # Notification d'entrée en attente d'approbation (plans
+        # d'approbation) : même mécanique — drapeau dédié `approval_notified`
+        # posé AVANT la tentative (jamais de double envoi même si la
+        # diffusion échoue ensuite), exceptions attrapées : la notification
+        # ne casse jamais le miroir. Les deux drapeaux sont indépendants :
+        # l'attente puis le verdict notifient chacun une fois.
+        if not row.approval_notified and _approval_transition(prev_state, row.state):
+            notification = verdict_notification(row, view)
+            if notification is not None:
+                row.approval_notified = True
+                try:
+                    await _notify_update_job_status(db, notification)
+                except Exception as e:  # noqa: BLE001 — impunité du miroir
+                    logger.warning(
+                        f"⚠️ Notification d'approbation du job {job_id} non envoyée : {e}")
     await db.commit()
     return {"upserted": upserted, "finished": finished}
 

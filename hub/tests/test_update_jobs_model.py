@@ -51,6 +51,7 @@ MIGRATIONS = Path(__file__).resolve().parents[1] / "migrations"
 MIGRATION_074 = "074_create_update_jobs.sql"
 MIGRATION_075 = "075_app_identity_columns.sql"
 MIGRATION_077 = "077_update_job_notifications.sql"
+MIGRATION_080 = "080_update_job_approvals.sql"
 
 # Les types du modèle sont compilés pour PostgreSQL : le DDL que `create_all`
 # émet sur les installations du parc, à comparer mot pour mot aux migrations.
@@ -90,9 +91,11 @@ UPDATE_JOB_COLUMNS = [
 # Les colonnes nées avec la livraison 4 : la 074 ne les porte pas (l'ordre du
 # modèle est le sien, bout de table), la 077 les ajoute.
 L4_MIRROR_COLUMNS = ("notified", "restore_point", "rollback_tags")
+# Les colonnes d'approbation (tâche 1) : posées par la 080, même motif.
+APPROVAL_COLUMNS = ("approval_notified", "refused", "awaiting_since")
 # Les colonnes nées après la 074, posées par ALTER successifs (077 puis 080) :
 # la 074 ne les porte pas (l'ordre du modèle est le sien, bout de table).
-POST_074_COLUMNS = L4_MIRROR_COLUMNS + ("approval_notified", "refused", "awaiting_since")
+POST_074_COLUMNS = L4_MIRROR_COLUMNS + APPROVAL_COLUMNS
 IDENTITY_COLUMNS = [
     ("host_path", "VARCHAR", 512, True),      # dossier réel de l'app sur l'hôte
     ("compose_project", "VARCHAR", 100, True),  # projet Docker Compose réel
@@ -467,6 +470,36 @@ def test_migration_077_adds_the_notification_columns():
         ("notified", "BOOLEAN", None, False),
         ("restore_point", "TEXT", None, True),
         ("rollback_tags", "JSON", None, True),
+    ]
+
+
+def test_migration_080_adds_the_approval_columns():
+    """La 080 (plans d'approbation, tâche 1) ajoute exactement les trois
+    colonnes du miroir nées avec la livraison : `approval_notified` NOT NULL
+    à défaut serveur false (les lignes migrées naissent non notifiées — une
+    seule notification « en attente » par job, posée par le miroir, distinct
+    du drapeau notified du verdict), `refused` NOT NULL à défaut serveur
+    false (refus dérivé par le miroir) et l'horodatage moteur
+    `awaiting_since`, nullable. `ADD COLUMN IF NOT EXISTS` : rejouable après
+    `create_all` sur une installation neuve, sans effet. (Même motif que le
+    test de la 077 : ce DDL PostgreSQL n'est jamais exécuté sur SQLite dans
+    la suite — le texte est contrôlé ici, mot pour mot.)"""
+    sql = _read_migration(MIGRATION_080)
+    assert ";" not in _comment_text(sql)
+    statements = _runner_statements(sql)
+
+    assert statements == [
+        "ALTER TABLE update_jobs ADD COLUMN IF NOT EXISTS approval_notified BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE update_jobs ADD COLUMN IF NOT EXISTS refused BOOLEAN NOT NULL DEFAULT false",
+        "ALTER TABLE update_jobs ADD COLUMN IF NOT EXISTS awaiting_since TIMESTAMP",
+    ]
+    # Mêmes colonnes que le modèle (ordre compris — bout de table).
+    model = [entry for entry in _model_columns(UpdateJob.__table__)
+             if entry[0] in APPROVAL_COLUMNS]
+    assert model == [
+        ("approval_notified", "BOOLEAN", None, False),
+        ("refused", "BOOLEAN", None, False),
+        ("awaiting_since", "TIMESTAMP", None, True),
     ]
 
 
