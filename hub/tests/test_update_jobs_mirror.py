@@ -885,6 +885,96 @@ async def test_cli_job_discovered_awaiting_notifies(async_session):
     assert msgs[0].title == "Plan de mise à jour de « exemple-app » en attente d'approbation"
 
 
+# ── Refus dérivé + horodatage d'attente (plans d'approbation) ───────────────
+
+
+async def test_refused_marked_on_manual_cancel(async_session):
+    """queued → awaiting_approval → cancelled (vue error="annulé") :
+    `refused` True — un cancel humain pendant l'attente est un refus."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="queued", step=None,
+                                switch_started=False)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                error="annulé", updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is True
+
+
+async def test_expired_not_refused(async_session):
+    """awaiting_approval → cancelled avec error="expiré après 24 h
+    d'attente" : `refused` False (Review Focus 3) — l'expiration du délai
+    d'attente n'est pas un refus, seul le cancel humain l'est."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                error="expiré après 24 h d'attente",
+                                updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is False
+
+
+async def test_refused_without_error_field(async_session):
+    """awaiting_approval → cancelled SANS champ error (moteur ancien) :
+    `refused` True — sans marque lisible dans le journal, le cancel est
+    tenu pour humain."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is True
+
+
+async def test_cancel_before_plan_not_refused(async_session):
+    """queued → cancelled (error="annulé") : `refused` False — le refus ne
+    se dérive que d'un cancel PENDANT l'attente d'approbation, jamais d'une
+    annulation encore en file."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="queued", step=None,
+                                switch_started=False)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                error="annulé", updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is False
+
+
+async def test_awaiting_since_captured_from_engine_view(async_session):
+    """Vue awaiting_approval portant updated_at=T1 : `awaiting_since` == T1
+    — l'updated_at de la vue qui bascule (le gel du journal pendant
+    l'attente en fait la date d'entrée). Une vue suivante (running, T2) ne
+    l'écrase pas : posé UNE fois, à l'entrée."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None,
+                                updated_at=ISO_T1)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.awaiting_since == T1
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.awaiting_since == T1
+
+
 # ── Cadence ─────────────────────────────────────────────────────────────────
 
 

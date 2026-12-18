@@ -459,6 +459,14 @@ async def sync_once(client, db: AsyncSession) -> dict:
                 except Exception as e:  # noqa: BLE001 — impunité du miroir
                     logger.warning(
                         f"⚠️ Notification du job {job_id} non envoyée : {e}")
+        # Refus dérivé (plans d'approbation) : un cancel observé PENDANT
+        # l'attente d'approbation est un refus de la mise à jour, sauf
+        # expiration du délai.
+        if prev_state == "awaiting_approval" and row.state == "cancelled":
+            # Contrat hubctl ↔ Hub : l'expiration écrit error="expiré après
+            # 24 h d'attente" (update_serve._expire_waited_jobs), un cancel
+            # humain error="annulé". Sans marque lisible : cancel humain.
+            row.refused = not str(view.get("error") or "").startswith("expir")
         # Notification d'entrée en attente d'approbation (plans
         # d'approbation) : même mécanique — drapeau dédié `approval_notified`
         # posé AVANT la tentative (jamais de double envoi même si la
@@ -469,6 +477,10 @@ async def sync_once(client, db: AsyncSession) -> dict:
             notification = verdict_notification(row, view)
             if notification is not None:
                 row.approval_notified = True
+                # L'updated_at de la vue qui bascule — le gel du journal
+                # pendant l'attente en fait la date d'entrée (cf. spec) ;
+                # posé UNE fois, jamais écrasé par une vue suivante.
+                row.awaiting_since = row.updated_at
                 try:
                     await _notify_update_job_status(db, notification)
                 except Exception as e:  # noqa: BLE001 — impunité du miroir
