@@ -9,8 +9,9 @@
  * Couvert : stepLabel (les 14 étapes du moteur + fallback brut), jobBadge
  * (les 12 états → libellé + classe badge, fallback), planRows (lecture du
  * plan d'app : versions, .env ajouté/retiré/à compléter, socle,
- * avertissements, étapes hôte), pollShouldRun (pause onglet caché, plafond
- * 2 h), mapJobView (vue UpdateJobView → modèle front).
+ * avertissements, étapes hôte), pollShouldRun (pause onglet caché,
+ * plafond 2 h levé pour awaiting_approval/blocked_host_step), mapJobView
+ * (vue UpdateJobView → modèle front).
  *
  * Usage : node frontend/tests/updates.mjs
  */
@@ -139,6 +140,12 @@ assert.equal(t.pollShouldRun('visible', 2 * 60 * 60 * 1000 + 1), false, 'plafond
 assert.equal(t.pollShouldRun('hidden', 0), false, 'onglet caché');
 assert.equal(t.pollShouldRun('hidden', 2 * 60 * 60 * 1000 + 5), false);
 assert.equal(t.pollShouldRun(undefined, 0), false, 'visibility inconnue → pas de poll');
+// États humains (tâche 5) : le plafond 2 h est LEVÉ — le job attend une
+// action (approbation / étape hôte), le suivi ne doit pas abandonner.
+assert.equal(t.pollShouldRun('visible', 3 * 3600 * 1000, 'awaiting_approval'), true);
+assert.equal(t.pollShouldRun('visible', 3 * 3600 * 1000, 'blocked_host_step'), true);
+assert.equal(t.pollShouldRun('hidden', 1000, 'awaiting_approval'), false);   // visibilité seule
+assert.equal(t.pollShouldRun('visible', 3 * 3600 * 1000), false);            // sans état : cap 2 h (épingles existantes intactes)
 
 // ===== mapJobView : vue UpdateJobView → modèle front =====
 
@@ -190,4 +197,5 @@ assert.equal(ko.remedy, 'voir logs');
 assert.deepEqual(t.mapJobView(null), {});
 assert.deepEqual(t.mapJobView(undefined), {});
 
-console.log('updates.mjs : tout est vert (stepLabel, jobBadge, planRows, pollShouldRun, mapJobView)');
+console.log('updates.mjs : tout est vert (stepLabel, jobBadge, planRows, '
+    + 'pollShouldRun — états humains exemptés du plafond, mapJobView)');
