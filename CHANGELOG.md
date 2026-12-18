@@ -1,3 +1,41 @@
+## [3.139.0] - 18 décembre 2026
+
+### 🆕 Fiche app en onglets + fiabilisation temps réel
+
+- **Fiche app en onglets** : la grille 2 colonnes devient une barre
+  d'onglets Aperçu / Configuration / Journaux (Aperçu par défaut ; modes
+  vue/création/approbation conservés). Cartes déplacées telles quelles
+  (aucun id interne changé) : Déploiements + Changelog + Docker dans
+  Aperçu, Réglages dans Configuration (poll cockpit suspendu pendant la
+  saisie), Logs dans Journaux (chargement à l'ouverture de l'onglet).
+  Aucune réécriture automatique ne touche plus le formulaire.
+- **Suivi de job sans réécriture** : la modale de suivi n'est plus
+  réécrite toutes les 5 s — zéro écriture DOM quand elle est cachée
+  (`lastJob` + garde classe `show`), zone d'actions réécrite seulement
+  si état/étape changent (`lastRenderKey`), re-rendu forcé au
+  `shown.bs.modal` avec le dernier état connu.
+- **Carte « Plan en attente » fiable** : `refreshCenterPending()`
+  recharge la fenêtre ACTIVE du miroir dès l'approbation/refus (la carte
+  disparaît immédiatement, plus besoin de F5) ; pont
+  `withCenterFinishBridge` : le centre est rechargé au verdict de tout
+  job, y compris lancé hors centre (tableau admin, fiche) — sans double
+  appel pour les jobs suivis depuis le centre.
+- **Ré-attachement élargi** : `pickReattachCandidate` (modèle pur) accroche
+  le suivi à tout job actif du miroir, priorité `awaiting_approval` puis
+  `blocked_host_step` — le verdict est capté même si le job a quitté
+  l'attente avant l'ouverture de la vue.
+- **Badge groupe offline** : `updateAppCardStatus` recalcule les badges
+  « X/Y indisponibles » des tuiles de groupe même quand l'app n'a aucune
+  carte individuelle (vue groupée par défaut) — fin des badges figés
+  jusqu'au F5 sur SSE `app_health_changed`.
+- Tests front : 3 nouveaux harnais (`test_update_app_card_status.mjs`,
+  `test_update_pending_refresh.mjs`, `test_job_modal_render.mjs`) +
+  extensions `updates-center.mjs` (ré-attachement) et
+  `test_app_detail_render.mjs` (onglets) ; suite complète 18 fichiers
+  verte ; smoke navigateur 14/14 sur image buildée du travail.
+
+---
+
 ## [3.138.0] - 18 décembre 2026
 
 ### 🆕 Plans d'approbation des mises à jour visibles et ré-ouvrables
