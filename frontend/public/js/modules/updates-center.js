@@ -642,12 +642,14 @@ function renderCenterHistory() {
 //
 // Colonne de gauche, sous le cockpit : les plans awaiting_approval de la
 // fenêtre ACTIVE du miroir — l'admin voit QUI a soumis, QUOI, depuis
-// QUAND — et ré-ouvre le plan consultable (_showPlanModal, tâche 6 :
-// lecture seule ; l'approbation vit dans la modale de soumission). Sous
-// les lignes, le repli « Historique des refus » (refusedRows — un refus
-// est un verdict de CONFIRMATION, pas un échec moteur) : replié par
-// défaut, bascule d-none SANS animation. Aucune donnée (ni attente ni
-// refus) → carte absente (innerHTML vide + d-none).
+// QUAND — et ouvre depuis la carte la modale de plan (_showPlanModal,
+// tâche 6) : elle est COMPLÈTE (Approuver / Annuler le job / Fermer) et
+// TOUT admin peut décider ici — la seule chose « en attente » est la
+// décision elle-même, pas l'action. Sous les lignes, le repli
+// « Historique des refus » (refusedRows — un refus est un verdict de
+// CONFIRMATION, pas un échec moteur) : replié par défaut, bascule d-none
+// SANS animation. Aucune donnée (ni attente ni refus) → carte absente
+// (innerHTML vide + d-none).
 
 /**
  * Carte des plans en attente d'approbation (colonne de gauche) + repli
