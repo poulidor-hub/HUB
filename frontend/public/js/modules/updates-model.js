@@ -445,8 +445,10 @@ function appUpdateRows(apps, jobs, checks, rollback) {
  * L'historique du centre : les jobs TERMINAUX du miroir (l'ordre reçu est
  * conservé — le plus récent d'abord côté backend). Chaque ligne porte le
  * badge pré-calqué, le libellé kind/mode, les versions from→to (verdict
- * puis champ versions) et la durée (finished − created, en secondes ;
- * null si les horodatages manquent ou ne se parsent pas).
+ * puis champ versions), la durée (finished − created, en secondes ;
+ * null si les horodatages manquent ou ne se parsent pas) et le drapeau
+ * `refused` (tâche 4 — un refus de confirmation est un verdict humain :
+ * le rendu le surcharge en « Refusé », cf. renderCenterHistory).
  */
 function historyRows(jobs) {
     const jobList = Array.isArray(jobs) ? jobs : [];
@@ -473,6 +475,7 @@ function historyRows(jobs) {
             stateLabel: badge.label,
             stateClass: badge.cls,
             state: job.state || '',
+            refused: job.refused === true,
             fromVersion: (typeof from === 'string' && from) ? from : null,
             toVersion: (typeof to === 'string' && to) ? to : null,
             durationSec: durationSec,

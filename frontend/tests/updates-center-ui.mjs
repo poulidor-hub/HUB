@@ -14,8 +14,13 @@
  * stubs minimaux des globales utils.js (escapeHtml/escapeAttr) et DOM
  * (fausse boîte dont innerHTML recrée .uc-scroll), zéro dépendance.
  * Couvert aussi : renderCenterApps (préservation du scroll pendant les
- * re-rendus des sweeps) et ucQueueCenterRender (coalescing + cohérence
- * carte Hub ↔ badge de la liste).
+ * re-rendus des sweeps), ucQueueCenterRender (coalescing + cohérence
+ * carte Hub ↔ badge de la liste) et, livraison « approbation » tâche 7 :
+ * renderCenterPending (carte « Plan en attente d'approbation » + repli
+ * « Historique des refus » — d-none sans animation), renderCenterHistory
+ * (libellé « Refusé » sur pilule err pour refused=true), showPendingPlan
+ * (vue fraîche → modale consultable, vue mappée) et ucReattachWatch
+ * (ré-accrochage SILENCIEUX du suivi actif — jamais de modale au chargement).
  *
  * Usage : node frontend/tests/updates-center-ui.mjs
  */
@@ -37,7 +42,9 @@ const modulesDir = join(dirname(fileURLToPath(import.meta.url)),
 (0, eval)(readFileSync(join(modulesDir, 'updates-model.js'), 'utf8'));
 (0, eval)(readFileSync(join(modulesDir, 'updates-center.js'), 'utf8') + `
 ;globalThis.__ucUi = { ucPillClass, ucJobPillClass, ucPillHtml, ucVerLine,
-    ucAppCounters, renderCenterHub, renderCenterApps, ucQueueCenterRender };
+    ucAppCounters, renderCenterHub, renderCenterApps, ucQueueCenterRender,
+    renderCenterPending, renderCenterHistory, ucToggleRefusedHistory,
+    showPendingPlan, ucReattachWatch };
 ;globalThis.__ucState = {
     get ucStatus() { return ucStatus; }, set ucStatus(v) { ucStatus = v; },
     get ucStatusError() { return ucStatusError; }, set ucStatusError(v) { ucStatusError = v; },
@@ -45,6 +52,9 @@ const modulesDir = join(dirname(fileURLToPath(import.meta.url)),
     get ucJobs() { return ucJobs; }, set ucJobs(v) { ucJobs = v; },
     get ucChecks() { return ucChecks; }, set ucChecks(v) { ucChecks = v; },
     get ucRollback() { return ucRollback; }, set ucRollback(v) { ucRollback = v; },
+    get ucPendingJobs() { return ucPendingJobs; }, set ucPendingJobs(v) { ucPendingJobs = v; },
+    get ucActiveJobs() { return ucActiveJobs; }, set ucActiveJobs(v) { ucActiveJobs = v; },
+    get ucRefusedOpen() { return ucRefusedOpen; }, set ucRefusedOpen(v) { ucRefusedOpen = v; },
 };`);
 const t = globalThis.__ucUi;
 for (const [name, fn] of Object.entries(t)) {
@@ -145,6 +155,7 @@ function fakeBox() {
         _html: '',
         _gens: [],
         _gen: null,
+        _cls: new Set(),
         get innerHTML() { return b._html; },
         set innerHTML(v) {
             b._html = String(v);
@@ -159,12 +170,19 @@ function fakeBox() {
             if (!b._gen) { b._gen = { scrollTop: 0 }; b._gens.push(b._gen); }
             return b._gen;
         },
+        classList: {
+            add(...cls) { cls.forEach((c) => b._cls.add(c)); },
+            remove(...cls) { cls.forEach((c) => b._cls.delete(c)); },
+            contains(c) { return b._cls.has(c); },
+        },
     };
     return b;
 }
 const boxes = {
     updatesCenterHubCard: fakeBox(),
     updatesCenterApps: fakeBox(),
+    updatesCenterPending: fakeBox(),
+    updatesCenterHistory: fakeBox(),
 };
 globalThis.document = { getElementById: (id) => boxes[id] || null };
 
@@ -213,6 +231,194 @@ try {
     globalThis.setTimeout = realSetTimeout;
 }
 
+// ===== Tâche 7 : carte « Plan en attente d'approbation » + historique des refus =====
+//
+// Stubs du périmètre tâche 7 : admin-app-deploy.js est HORS harnais —
+// _showPlanModal, watchJob/isWatchActive sont des enregistreurs ; api ne
+// porte que getUpdateJob (file de comportements resolve/throw) ; showToast
+// est enregistré (toast verbalisé d'échec de re-lecture).
+
+const planModalCalls = [];
+globalThis._showPlanModal = (view) => { planModalCalls.push(view); };
+const watchCallsUi = [];
+globalThis.watchJob = (view, opts) => {
+    watchCallsUi.push({ view, opts });
+    return Promise.resolve(null);
+};
+let watchActiveUi = false;
+globalThis.isWatchActive = () => watchActiveUi;
+const toastsUi = [];
+globalThis.showToast = (title, body, tone) => toastsUi.push({ title, body, tone });
+const apiCallsUi = [];
+let apiJobQueue = []; // file : { view } | { throw }
+globalThis.api = {
+    getUpdateJob: async function (id) {
+        apiCallsUi.push(id);
+        const next = apiJobQueue.shift();
+        if (next && next.throw) throw next.throw;
+        return (next && next.view) || null;
+    },
+};
+
+const pendBox = boxes.updatesCenterPending;
+const histBox = boxes.updatesCenterHistory;
+
+// Vue BRUTE du miroir (shape UpdateJobView) — ucPendingJobs porte des vues
+// brutes : pendingRows (modèle pur) est appliqué au rendu, jamais avant.
+const AWAITING_VIEW = {
+    id: 'job-pending-1', kind: 'app', mode: 'update', subject: 'app-a',
+    state: 'awaiting_approval', terminal: false,
+    triggered_by: 'admin', awaiting_since: '2026-12-18T09:00:00',
+    verdict: { from_version: '1.0.0', to_version: '1.1.0' },
+};
+// Job terminal REFUSÉ (refus de confirmation — verdict humain, pas un
+// échec moteur ; l'état cancelled porterait sinon le libellé « Annulée »).
+const REFUSED_JOB = {
+    id: 'job-refused', kind: 'app', subject: 'app-a', state: 'cancelled',
+    terminal: true, refused: true, finished_at: '2026-12-18T10:00:00',
+};
+
+function resetT7() {
+    st.ucPendingJobs = [];
+    st.ucActiveJobs = [];
+    st.ucJobs = [];
+    st.ucRefusedOpen = false;
+    planModalCalls.length = 0;
+    watchCallsUi.length = 0;
+    toastsUi.length = 0;
+    apiCallsUi.length = 0;
+    apiJobQueue = [];
+}
+
+// — 1. Aucune attente, aucun refus → carte absente (HTML vide + d-none).
+resetT7();
+t.renderCenterPending();
+assert.equal(pendBox.innerHTML, '', 'aucune donnée → carte absente (HTML vide)');
+assert.equal(pendBox.classList.contains('d-none'), true,
+    'aucune donnée → la carte est masquée (d-none)');
+
+// — 2. Un plan en attente : carte VERBATIM + bouton « Voir le plan ».
+resetT7();
+st.ucPendingJobs = [AWAITING_VIEW];
+t.renderCenterPending();
+const pendingHtml = pendBox.innerHTML;
+assert.equal(pendBox.classList.contains('d-none'), false, 'carte visible');
+assert.ok(pendingHtml.includes('Plan en attente d\'approbation'),
+    'titre verbatim de la carte');
+assert.ok(pendingHtml.includes('À approuver'),
+    'libellé du modèle (jobBadge — jamais en dur dans le rendu)');
+assert.ok(pendingHtml.includes('hub-status-badge warn'),
+    'pilule cockpit ucJobPillClass (warn)');
+assert.ok(pendingHtml.includes('v1.0.0 → v1.1.0'),
+    'versions from → to (ucVerLine)');
+assert.ok(pendingHtml.includes('soumis par admin'), 'auteur verbatim');
+assert.ok(pendingHtml.includes('en attente depuis'),
+    'horodatage d\'attente verbatim');
+assert.ok(pendingHtml.includes('data-action="showPendingPlan"'),
+    'action de la ligne');
+assert.ok(pendingHtml.includes('data-args="job-pending-1"'),
+    'id du job en data-args');
+assert.ok(pendingHtml.includes('Voir le plan'), 'libellé du bouton');
+
+// — 3. Historique : refus → « Refusé » (pilule err), JAMAIS « Annulée » ;
+//      sans le drapeau refused → « Annulée » inchangé.
+resetT7();
+st.ucJobs = [REFUSED_JOB];
+t.renderCenterHistory();
+const refusedHistHtml = histBox.innerHTML;
+assert.ok(refusedHistHtml.includes('>Refusé</span>'),
+    'refus → libellé « Refusé » sur la ligne d\'historique');
+assert.ok(refusedHistHtml.includes('hub-status-badge err'),
+    'refus → pilule err');
+assert.ok(!refusedHistHtml.includes('Annulée'),
+    'refus → « Annulée » ne doit PAS apparaître');
+st.ucJobs = [Object.assign({}, REFUSED_JOB, { refused: false })];
+t.renderCenterHistory();
+const plainHistHtml = histBox.innerHTML;
+assert.ok(plainHistHtml.includes('Annulée'),
+    'sans refused → « Annulée » inchangé');
+assert.ok(!plainHistHtml.includes('Refusé'),
+    'sans refused → pas de « Refusé »');
+
+// — 4. Repli « Historique des refus (N) » : absent à N = 0, présent sinon ;
+//      ucToggleRefusedHistory bascule la liste (d-none, zéro animation).
+resetT7();
+t.renderCenterPending();
+assert.ok(!pendBox.innerHTML.includes('Historique des refus'),
+    'aucun refus → repli absent');
+st.ucPendingJobs = [AWAITING_VIEW];
+st.ucJobs = [REFUSED_JOB];
+t.renderCenterPending();
+assert.ok(pendBox.innerHTML.includes('Historique des refus (1)'),
+    'un refus → repli avec compteur');
+assert.ok(/class="uc-refused-list d-none"/.test(pendBox.innerHTML),
+    'repli fermé par défaut (ucRefusedOpen false)');
+t.ucToggleRefusedHistory(); // ouvre
+assert.ok(/class="uc-refused-list"(?! d-none)/.test(pendBox.innerHTML),
+    'bascule → liste dépliée (d-none retiré, re-render sobre)');
+assert.ok(pendBox.innerHTML.includes('>Refusé</span>'),
+    'les lignes de refus sont rendues dans le repli');
+assert.ok(pendBox.innerHTML.includes('Historique complet : colonne de droite'),
+    'ligne muette renvoyant vers la colonne de droite');
+t.ucToggleRefusedHistory(); // referme
+assert.ok(/class="uc-refused-list d-none"/.test(pendBox.innerHTML),
+    're-bascule → liste repliée');
+
+// — 5. showPendingPlan : vue FRAÎCHE (api.getUpdateJob) puis modale
+//      consultable (_showPlanModal) avec la vue MAPPÉE (stateLabel).
+resetT7();
+apiJobQueue = [{ view: {
+    id: 'job-pending-1', kind: 'app', subject: 'app-a',
+    state: 'awaiting_approval', terminal: false,
+    plan: { from_version: '1.0.0', to_version: '1.1.0' },
+} }];
+await t.showPendingPlan('job-pending-1');
+assert.deepEqual(apiCallsUi, ['job-pending-1'], 'la vue fraîche est re-lue par id');
+assert.equal(planModalCalls.length, 1, 'la modale consultable est ouverte');
+assert.equal(planModalCalls[0].id, 'job-pending-1');
+assert.equal(planModalCalls[0].stateLabel, 'À approuver',
+    'vue mappée : stateLabel pré-calqué (badge d\'en-tête correct)');
+assert.equal(planModalCalls[0].isAwaitingApproval, true,
+    'vue mappée : drapeaux du modèle');
+
+// Échec de la re-lecture : toast verbalisé, PAS de modale.
+apiJobQueue = [{ throw: new Error('Job introuvable') }];
+await t.showPendingPlan('ghost');
+assert.equal(planModalCalls.length, 1, 'échec → pas de modale');
+assert.equal(toastsUi.length, 1, 'échec → un toast');
+assert.equal(toastsUi[0].title, 'Mise à jour');
+assert.equal(toastsUi[0].body, 'Job introuvable');
+assert.equal(toastsUi[0].tone, 'danger');
+
+// — Re-accrochage silencieux (Review Focus 5) : un job actif de la fenêtre
+// est suivi SANS modale au chargement ; un suivi en cours n'est pas doublé.
+resetT7();
+watchActiveUi = true;
+st.ucActiveJobs = [{ id: 'job-pending-1', state: 'awaiting_approval',
+    kind: 'app', subject: 'app-a' }];
+t.ucReattachWatch();
+assert.equal(watchCallsUi.length, 0, 'suivi en cours → pas de doublon');
+watchActiveUi = false;
+t.ucReattachWatch();
+assert.equal(watchCallsUi.length, 1, 'job en attente → suivi ré-accroché');
+assert.equal(watchCallsUi[0].opts.silent, true,
+    'ré-accrochage SILENCIEUX (aucune modale au chargement)');
+assert.equal(watchCallsUi[0].view.stateLabel, 'À approuver',
+    'vue mappée avant le suivi');
+watchCallsUi.length = 0;
+st.ucActiveJobs = [{ id: 'job-host', state: 'blocked_host_step',
+    kind: 'hub', subject: 'hub' }];
+t.ucReattachWatch();
+assert.equal(watchCallsUi.length, 1, 'blocked_host_step → second candidat');
+assert.equal(watchCallsUi[0].view.id, 'job-host');
+watchCallsUi.length = 0;
+st.ucActiveJobs = [];
+t.ucReattachWatch();
+assert.equal(watchCallsUi.length, 0, 'rien à suivre → aucun appel');
+
 console.log('updates-center-ui.mjs : tout est vert (ucPillClass 8 clés, ucJobPillClass '
     + '12 états + inconnu, ucPillHtml échappé, ucVerLine, ucAppCounters, '
-    + 'scroll préservé, re-rendus coalescés Hub+Apps)');
+    + 'scroll préservé, re-rendus coalescés Hub+Apps, carte « Plan en attente '
+    + 'd\'approbation » verbatim, historique « Refusé »/« Annulée », repli des '
+    + 'refus (d-none, zéro animation), showPendingPlan vue mappée, '
+    + 'ré-accrochage silencieux du suivi)');
