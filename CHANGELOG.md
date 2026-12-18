@@ -1,3 +1,18 @@
+## [3.137.2] - 19 décembre 2026
+
+### 🔧 Hygiène : checksum snapshot + fragment callback (C2/C4-bis)
+
+- **snapshot_engine** : le manifest du snapshot porte désormais
+  `checksums.pg_dump` (sha256 du dump complet, chunked hors event loop) —
+  consommé par `hubctl vault verify` (0.35.4) ; snapshots anciens sans
+  checksum → étape `skipped` côté verify.
+- **pendingCallback** : les tokens du callback SSO sont injectés dans la
+  query **avant** tout `#fragment` (le fragment est ré-attaché en fin) —
+  un callback à fragment ne masque plus les tokens. Corrigé aussi dans
+  `openApp` (dashboard).
+- CHANGELOG : dédoublonnage de 7 paires de séparateurs `---` (zone 3.9x).
+
+---
 ## [3.137.1] - 17 décembre 2026
 
 ### 📚 Docs : test de restaurabilité automatisé (`hubctl vault verify`)
@@ -166,6 +181,9 @@
   badge « État inconnu » et re-check dans ce cas ; jamais de badge ni de
   bouton vers une cible antérieure (source tag/release) ; `source=engine`
   fait foi sur le verdict git.
+
+---
+
 
 ---
 
