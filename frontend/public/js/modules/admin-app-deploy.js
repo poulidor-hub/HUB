@@ -27,7 +27,7 @@
 
 const JOB_POLL_MS = 5000;
 
-let _jobWatch = null; // { jobId, slug, startedAt, timer, lastState, lastStep, logStep, planOpened, onChange, onFinish, resolve }
+let _jobWatch = null; // { jobId, slug, startedAt, timer, lastState, lastStep, logStep, planOpened, onChange, onFinish, resolve, lastJob, lastRenderKey }
 
 function _badgeHtml(badge) {
     return '<span class="badge ' + badge.cls + '">' + escapeHtml(badge.label) + '</span>';
@@ -63,12 +63,38 @@ function _ensureJobModal() {
             </div>`;
         document.body.appendChild(modalEl);
         // PAS de stop du polling à la fermeture : le suivi continue en fond.
+        // Réouverture (shown.bs.modal) : rendu FORCÉ à la dernière vue
+        // connue du job (w.lastJob — maintenue même quand la modale est
+        // cachée), clé de rendu remise à null pour que la zone d'actions
+        // suive aussi un état/étape changés pendant la fermeture
+        // (Review Focus 5 : ré-ouverture à jour depuis le centre).
+        modalEl.addEventListener('shown.bs.modal', () => {
+            const w = _jobWatch;
+            if (w && w.lastJob) {
+                w.lastRenderKey = null;
+                _renderJobModal(w.lastJob);
+            }
+        });
     }
     return modalEl;
 }
 
 function _renderJobModal(job) {
     const modalEl = _ensureJobModal();
+    const w = _jobWatch;
+    // Clé de rendu : état + étape. La zone d'actions n'est réécrite QUE
+    // si la clé change (boutons et listeners survivent aux ticks
+    // identiques — plus de perte de disabled/focus au poll 5 s).
+    const key = job.state + '|' + (job.step || '');
+    // Modale CACHÉE : ZÉRO écriture DOM (Review Focus 4 — la saisie dans
+    // les Réglages de la fiche n'est jamais perturbée par le poll 5 s).
+    // La vue est seulement gardée : la réouverture (shown.bs.modal)
+    // forcera un rendu à jour avec w.lastJob.
+    if (!modalEl.classList.contains('show')) {
+        w.lastJob = job;
+        return;
+    }
+    w.lastJob = job;
     modalEl.querySelector('#jobWatchTitle').textContent =
         (job.mode === 'install' ? 'Installation de ' : 'Mise à jour de ') + (job.subject || '');
     const step = stepLabel(job.step);
@@ -77,6 +103,10 @@ function _renderJobModal(job) {
         + (step ? '<span class="text-muted small">' + escapeHtml(step) + '</span>' : '');
 
     // Actions contextuelles : remède d'étape hôte, reprise d'interruption.
+    // Réécrites seulement si la clé de rendu a changé depuis le dernier
+    // rendu VISIBLE (sinon on garde les boutons existants et leurs
+    // listeners — disabled et focus intacts pendant le poll).
+    if (key === w.lastRenderKey) return;
     let actions = '';
     if (job.state === 'blocked_host_step') {
         actions = '<div class="alert alert-warning mb-2">'
@@ -90,6 +120,7 @@ function _renderJobModal(job) {
     }
     const box = modalEl.querySelector('#jobWatchActions');
     box.innerHTML = actions;
+    w.lastRenderKey = key;
     const recheckBtn = box.querySelector('#jobRecheckBtn');
     if (recheckBtn) {
         recheckBtn.addEventListener('click', async () => {
@@ -351,6 +382,9 @@ async function _jobTick() {
     // ces lignes, les redonder ici faisait deux fois le même texte
     // (fix mineurs 09/12a ; les événements ne servent qu'aux changements
     // d'état, portés par la vue du job ci-dessous).
+    // Dernière vue connue, même si le rendu ci-dessous est écarté (modale
+    // cachée) : la réouverture forcera un rendu à jour (shown.bs.modal).
+    w.lastJob = job;
     _renderJobModal(job);
     await _pollJobLog(w, job);
     if (job.state !== w.lastState || job.step !== w.lastStep) {
