@@ -242,7 +242,9 @@ def verdict_notification(job_row, origin_view) -> Optional[dict]:
     - blocked_host_step → warning, avec l'étape à lancer à la main sur la
       station (`remedy` de la vue, `sudo ./install.sh` à défaut) ;
     - awaiting_approval → warning (plans d'approbation), avec les versions
-      du plan et un lien FIXE vers le centre de mises à jour (sans
+      du plan, le soumetteur quand il est connu (« Soumis par
+      {triggered_by}. » — absent d'une ligne CLI, où triggered_by est
+      None) et un lien FIXE vers le centre de mises à jour (sans
       `_action_for` : c'est là qu'on approuve ou refuse, quel que soit le
       sujet).
     Le vocabulaire des messages n'a pas de « success » (VALID_PRIORITIES =
@@ -330,6 +332,9 @@ def verdict_notification(job_row, origin_view) -> Optional[dict]:
         version_from = versions.get("from") if isinstance(versions, dict) else None
         body = (f"Versions {version_from} → {version_to}. "
                 if version_from and version_to else "")
+        triggered = getattr(job_row, "triggered_by", None)
+        if triggered:
+            body += f"Soumis par {triggered}. "
         body += "Ouvrez Mises à jour pour voir le plan, puis approuvez ou refusez."
         priority = PRIORITY_WARNING
         action_url = "/admin-hub#admin/updates"

@@ -841,10 +841,19 @@ async def test_verdict_notified_after_approval_notified(async_session):
 async def test_approval_notification_payload(async_session):
     """Vue job hub awaiting_approval (versions {"from": "0.50.7",
     "to": "0.50.8"}) → titre « Plan de mise à jour du Hub en attente
-    d'approbation », body avec les deux versions et la consigne, priorité
+    d'approbation », body avec les deux versions, le soumetteur connu
+    (« Soumis par admin. » — job soumis depuis l'UI, triggered_by seedé
+    comme les tests voisins) et la consigne, dans CET ORDRE, priorité
     warning, lien fixe vers le centre de mises à jour (rédactions
     VERBATIM — épinglées par ce test)."""
     await _admin(async_session, "admin")
+    # Job soumis depuis l'UI : la ligne existe déjà avec son triggered_by
+    # (le miroir ne l'écrase jamais — pattern
+    # test_mirror_keeps_ui_origin_for_submitted_job).
+    async_session.add(UpdateJob(
+        id=JOB_ID, kind="hub", subject="hub", state="queued",
+        origin="ui", triggered_by="admin"))
+    await async_session.commit()
     hub_waiting = _view(kind="hub", subject="hub", state="awaiting_approval",
                         step=None, switch_started=False, verdict=None,
                         versions={"from": "0.50.7", "to": "0.50.8"})
@@ -859,6 +868,10 @@ async def test_approval_notification_payload(async_session):
     assert msg.title == "Plan de mise à jour du Hub en attente d'approbation"
     assert "0.50.7" in msg.body
     assert "0.50.8" in msg.body
+    assert "Soumis par admin" in msg.body
+    # Ordre de rédaction : versions, puis soumetteur, puis l'invitation.
+    assert msg.body.index("0.50.8") < msg.body.index("Soumis par admin") \
+        < msg.body.index("Ouvrez Mises à jour")
     assert "approuvez ou refusez" in msg.body
     assert msg.action_url == "/admin-hub#admin/updates"
     assert msg.action_label == "Voir les mises à jour"
