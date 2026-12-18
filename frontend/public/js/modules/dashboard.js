@@ -687,11 +687,18 @@ async function openApp(slug) {
         // 4. Naviguer vers l'URL d'entrée de l'app, callback_url en priorité côté API.
         // Le refresh_token de session permet à l'app de renouveler son accès
         // sans repasser par le portail (les apps du template le consomment déjà).
-        const separator = launch.launch_url.includes('?') ? '&' : '?';
+        // launch_url peut porter un #fragment (deep-link SPA) : les params
+        // appendés après le fragment sont invisibles au parsing de query de
+        // l'app — on sépare base/fragment, on appende à la base, fragment
+        // ré-attaché en fin (miroir redirectPendingCallback, auth-navigation.js).
+        const hashIndex = launch.launch_url.indexOf('#');
+        const launchBase = hashIndex === -1 ? launch.launch_url : launch.launch_url.slice(0, hashIndex);
+        const launchFragment = hashIndex === -1 ? '' : launch.launch_url.slice(hashIndex);
+        const separator = launchBase.includes('?') ? '&' : '?';
         const refreshParam = launch.refresh_token
             ? `&refresh_token=${encodeURIComponent(launch.refresh_token)}`
             : '';
-        appWindow.location.href = `${launch.launch_url}${separator}access_token=${encodeURIComponent(launch.access_token)}${refreshParam}`;
+        appWindow.location.href = `${launchBase}${separator}access_token=${encodeURIComponent(launch.access_token)}${refreshParam}${launchFragment}`;
         console.log(`Application ${slug} ouverte dans l'onglet ${windowName}`);
     } catch (e) {
         // En cas d'échec du lancement, garder une page explicite au lieu de fermer brutalement l'onglet

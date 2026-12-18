@@ -189,6 +189,37 @@ check('mint via createAppLaunch (même chemin qu\'openApp)', () =>
 check('le helper ne consomme pas le callback (clear reste au site d\'appel)', () =>
     assert.equal(clearedCallbacks, 0, 'redirectPendingCallback ne consomme pas (clear au site d\'appel)'));
 
+// ===== Cas 1b : callback avec #fragment → tokens dans la QUERY, fragment en fin =====
+//
+// Un deep-link SPA peut porter un fragment (#section/rapports) : des tokens
+// appendés bêtement APRÈS le fragment sont invisibles au parsing de query de
+// l'app (tout ce qui suit # n'est pas une query). Le fix sépare base/fragment,
+// appende les tokens à la base, puis ré-attache le fragment en fin.
+
+reset();
+globalThis.dashboardApps = [{ slug: 'appx', callback_url: 'http://appx.local:8201/callback', frontend_url: null }];
+const cbFrag = 'http://appx.local:8201/callback#section/rapports';
+await redirectPendingCallback(cbFrag);
+
+check('fragment : redirection effectuée (une seule)', () => assert.equal(redirects.length, 1));
+check('fragment : tokens DÉDIÉS dans la QUERY (avant le #)', () => {
+    const url = redirects[0];
+    const hashIndex = url.indexOf('#');
+    const queryPart = hashIndex === -1 ? url : url.slice(0, hashIndex);
+    const fragmentPart = hashIndex === -1 ? '' : url.slice(hashIndex + 1);
+    assert.equal(fragmentPart, 'section/rapports', 'fragment préservé à l\'identique : ' + url);
+    assert.ok(queryPart.includes(`access_token=${DEDICATED_ACCESS}`), 'access_token dédié dans la query : ' + url);
+    assert.ok(queryPart.includes(`refresh_token=${encodeURIComponent(DEDICATED_REFRESH)}`), 'refresh_token dédié dans la query : ' + url);
+    assert.ok(!fragmentPart.includes('access_token='), 'AUCUN token après le fragment (inobservable par l\'app) : ' + url);
+});
+check('fragment : base sans query → séparateur ?, fragment ré-attaché en fin', () => {
+    const url = redirects[0];
+    assert.ok(url.startsWith('http://appx.local:8201/callback?access_token='), 'params appendés à la base (pas après #) : ' + url);
+    assert.ok(url.endsWith('#section/rapports'), 'fragment ré-attaché en tout dernier : ' + url);
+});
+check('fragment : le JWT de session ne fuit pas', () =>
+    assert.ok(!redirects[0].includes(SESSION_TOKEN), 'la redirectUrl ne doit JAMAIS porter le JWT de session'));
+
 // ===== Cas 2 : branche « déjà connecté » — tryRefreshToken AVANT redirection =====
 
 reset();
@@ -253,6 +284,24 @@ check('mint refusé → fallback access_token de session seul', () => {
     const url = redirects[0];
     assert.ok(url.includes(`access_token=${SESSION_TOKEN}`), url);
     assert.ok(!url.includes('refresh_token='), url);
+});
+
+// ===== Cas 3c : fallback avec #fragment → access_token dans la QUERY =====
+
+reset();
+globalThis.dashboardApps = undefined; // cache vide → relecture API (apps sans correspondance)
+const cbUnknownFrag = 'http://inconnu.local:9999/entree#deep/link';
+await redirectPendingCallback(cbUnknownFrag);
+
+check('fallback fragment : access_token de session dans la QUERY, fragment en fin', () => {
+    const url = redirects[0];
+    assert.ok(
+        url.startsWith('http://inconnu.local:9999/entree?access_token=' + SESSION_TOKEN),
+        'params appendés à la base (pas après #) : ' + url,
+    );
+    assert.ok(url.endsWith('#deep/link'), 'fragment préservé en fin : ' + url);
+    const hashIndex = url.indexOf('#');
+    assert.ok(!url.slice(hashIndex + 1).includes('access_token='), 'aucun token après le fragment : ' + url);
 });
 
 if (failures) {
