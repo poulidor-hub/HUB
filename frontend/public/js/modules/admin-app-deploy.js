@@ -349,6 +349,15 @@ async function _jobTick() {
     if (job.state !== w.lastState || job.step !== w.lastStep) {
         const step = stepLabel(job.step);
         if (step && !job.terminal) showToast(w.slug, step, 'info');
+        // Sortie des états exemptés (attente/étape hôte) : la fenêtre de
+        // suivi repart — le cap 2 h ne doit pas tuer le suivi du
+        // soumetteur juste quand l'exécution démarre (scénario incident
+        // 17/12). La condition compare l'ANCIEN état (w.lastState) au
+        // nouveau : elle doit s'exécuter AVANT l'écrasement ci-dessous.
+        if (['awaiting_approval', 'blocked_host_step'].indexOf(w.lastState) >= 0
+                && ['awaiting_approval', 'blocked_host_step'].indexOf(job.state) < 0) {
+            w.startedAt = Date.now();
+        }
         w.lastState = job.state;
         w.lastStep = job.step;
         if (typeof w.onChange === 'function') {

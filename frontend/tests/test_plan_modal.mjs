@@ -28,7 +28,11 @@
  *    pollShouldRun (3 args — plafond 2 h levé pendant l'attente) ; sans
  *    silent : flux historique intact (show(), planOpened false) ;
  * 6. _showPlanModal deux fois de suite → UN seul #updatePlanModal dans
- *    le DOM, contenu REMPLACÉ (rafraîchi, jamais doublé).
+ *    le DOM, contenu REMPLACÉ (rafraîchi, jamais doublé) ;
+ * 7. sortie de l'attente (awaiting_approval → running) : la fenêtre de
+ *    suivi est RÉ-ARMÉE — pollShouldRun reçoit un elapsedMs petit au
+ *    tick suivant et le suivi du soumetteur n'est PAS abandonné par le
+ *    cap 2 h juste quand l'exécution démarre (incident 17/12).
  *
  * Pattern des autres scripts .mjs : chargement par eval indirect des
  * modules à globales, stub DOM minimal (registry getElementById,
@@ -471,10 +475,57 @@ _showPlanModal(mappedView('job-7',
     assert.equal(p.instance.shown, true);
 }
 
+// ===== 7. Sortie de l'attente : fenêtre de suivi RÉ-ARMÉE (incident 17/12)
+
+resetState();
+{
+    // Watch silencieux posé sur un job en attente, fenêtre (> 2 h) déjà
+    // consommée : le seed décale startedAt APRÈS le premier tick (pendant
+    // l'attente le plafond est levé — le temps y passe sans tuer le suivi,
+    // mais il ne doit pas non plus le tuer à la SORTIE de l'attente).
+    const raw = rawView('job-8');
+    queues.listJobs.push({ jobs: [raw] });
+    watchJob(mapJobView(raw), { silent: true });
+    await flush();
+    const watchTimer = intervalSeq; // l'intervalle du watch courant
+    assert.equal(intervals.get(watchTimer).cleared, false, 'watch armé');
+    __getWatch().startedAt = Date.now() - 3 * 60 * 60 * 1000; // > cap 2 h
+
+    // Tick 2 : le job SORT de l'attente (approuvé → running). Ce tick
+    // consomme légitimement l'ANCIENNE fenêtre (pollShouldRun est appelé
+    // avant le mapping, l'état y est encore l'attente : plafond levé) —
+    // le RÉ-ARMEMENT se lit au tick suivant.
+    queues.listJobs.push({ jobs: [rawView('job-8',
+        { state: 'running', step: 'switch' })] });
+    intervals.get(watchTimer).fn(); // tick manuel (timers muets du harnais)
+    await flush();
+    assert.equal(isWatchActive(), true,
+        'suivi toujours actif à la sortie de l\'attente');
+    assert.equal(__getWatch().lastState, 'running',
+        'la transition d\'état est enregistrée');
+
+    // Tick 3 : la fenêtre doit avoir REPARTI à la sortie de l'attente —
+    // sinon le cap 2 h tue le suivi du soumetteur juste quand l'exécution
+    // démarre (scénario incident 17/12).
+    pollCalls.length = 0;
+    queues.listJobs.push({ jobs: [rawView('job-8',
+        { state: 'running', step: 'switch' })] });
+    intervals.get(watchTimer).fn();
+    await flush();
+    assert.equal(pollCalls.length, 1, 'pollShouldRun a laissé passer ce tick');
+    assert.ok(pollCalls[0][1] < 60 * 1000,
+        'elapsedMs PETIT — fenêtre ré-armée (reçu : ' + pollCalls[0][1] + ' ms)');
+    assert.equal(isWatchActive(), true,
+        'le suivi du soumetteur n\'est PAS abandonné à l\'approbation');
+    assert.equal(toasts.filter((t) => t.title === 'Suivi arrêté').length, 0,
+        'aucun toast d\'abandon « Suivi arrêté »');
+}
+
 console.log('test_plan_modal.mjs : tout est vert (Fermer en tête de footer — '
     + 'jamais de cul-de-sac ; approuvé → hide() une fois + toast success ; '
     + '409 + job terminal → hide() + centre rafraîchi + toast info ; erreur '
     + 'transitoire → modale ouverte + toast danger + bouton réactivé ; '
     + 'watchJob silencieux sans aucun show() avec isWatchActive et '
     + 'planOpened vrai, flux historique intact, état passé à pollShouldRun ; '
-    + 'modale de plan unique et rafraîchie à la réouverture)');
+    + 'modale de plan unique et rafraîchie à la réouverture ; sortie de '
+    + 'l\'attente → fenêtre de suivi ré-armée, suivi jamais abandonné)');
