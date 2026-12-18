@@ -931,20 +931,19 @@ function ucFinishWatch(job) {
 
 /**
  * Ré-accroche le suivi d'un job actif déjà lancé ailleurs (autre admin,
- * autre onglet, rechargement de page) : première vue awaiting_approval,
- * sinon blocked_host_step, de la fenêtre active du miroir. SILENCIEUX
- * (watchJob {silent:true} — AUCUNE modale au chargement : le job est déjà
- * montré par la carte « Plan en attente » et la carte Hub ; Review Focus 5 :
- * jamais de modale surgissante). Un suivi en cours n'est jamais doublé
- * (isWatchActive) ; aucun candidat → aucun appel.
+ * autre onglet, rechargement de page) : candidat = TOUT job actif de la
+ * fenêtre du miroir, priorité aux attentes d'action humaine
+ * (awaiting_approval, puis blocked_host_step — pickReattachCandidate) :
+ * le verdict est capté même si le job a déjà quitté l'attente (plan
+ * 2026-12-18, Task 3). SILENCIEUX (watchJob {silent:true} — AUCUNE
+ * modale au chargement : le job est déjà montré par la carte « Plan en
+ * attente » et la carte Hub ; Review Focus 5 : jamais de modale
+ * surgissante). Un suivi en cours n'est jamais doublé (isWatchActive) ;
+ * aucun candidat → aucun appel.
  */
 function ucReattachWatch() {
     if (typeof isWatchActive === 'function' && isWatchActive()) return;
-    const candidate = ucActiveJobs.find(function (j) {
-        return j && j.state === 'awaiting_approval';
-    }) || ucActiveJobs.find(function (j) {
-        return j && j.state === 'blocked_host_step';
-    });
+    const candidate = pickReattachCandidate(ucActiveJobs);
     if (!candidate) return;
     watchJob(mapJobView(candidate), { // vue mappée : badge correct d'emblée
         silent: true,

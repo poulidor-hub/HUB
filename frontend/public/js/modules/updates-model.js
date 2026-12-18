@@ -559,6 +559,30 @@ function planActionError(job, error) {
     return { close: !!(job && job.terminal === true && error && error.status === 409) };
 }
 
+// ===== Ré-attachement du suivi (fenêtre ACTIVE du miroir) =====
+
+/**
+ * Le candidat au ré-attachement silencieux du suivi (ucReattachWatch,
+ * updates-center.js) parmi les vues BRUTES de la fenêtre ACTIVE du
+ * miroir (peut contenir null) — PURE, testée par
+ * frontend/tests/updates-center.mjs. Priorité aux attentes d'action
+ * humaine : premier `awaiting_approval` (plan à approuver), sinon
+ * premier `blocked_host_step` (étape hôte), sinon le PREMIER job actif
+ * quelconque — le verdict du job est capté même s'il a déjà quitté
+ * l'attente (plan 2026-12-18, Task 3). Rien d'éligible (liste vide,
+ * entrées nulles, non array) → null ; jamais de levée.
+ */
+function pickReattachCandidate(activeJobs) {
+    const list = Array.isArray(activeJobs) ? activeJobs : [];
+    return list.find(function (j) {
+        return j && j.state === 'awaiting_approval';
+    }) || list.find(function (j) {
+        return j && j.state === 'blocked_host_step';
+    }) || list.find(function (j) {
+        return j && !j.terminal;
+    }) || null;
+}
+
 // ===== Durées par étape (spec §15) =====
 
 /**

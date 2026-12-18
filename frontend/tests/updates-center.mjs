@@ -35,7 +35,11 @@ const modulePath = join(
 ;globalThis.__updatesCenterTest = { rollbackConfirmText, mapRollbackStatus,
     jobKindLabel, appUpdateRows, historyRows, jobVerdictMessage,
     mapJobView, pollShouldRun, stepTimings, semverGt, checkStale,
-    pendingRows, refusedRows, planActionError };`
+    pendingRows, refusedRows, planActionError,
+    // Rouge (avant implémentation) : typeof → undefined, jamais une
+    // ReferenceError au chargement du shim (plan 2026-12-18, Task 3).
+    pickReattachCandidate: (typeof pickReattachCandidate !== 'undefined')
+        ? pickReattachCandidate : undefined };`
 );
 const t = globalThis.__updatesCenterTest;
 for (const [name, fn] of Object.entries(t)) {
@@ -602,8 +606,36 @@ assert.equal(ucLagChipHtml('ok', '1.16.2', null), '');               // sonde mu
 assert.equal(ucLagChipHtml('update', '1.16.2', '1.16.1'), '');       // jamais hors state ok
 assert.equal(ucLagChipHtml('ok', '1.16.2', '1.16.1').includes('hub-badge-warning'), true);
 
+// ===== pickReattachCandidate : ré-attachement du suivi élargi =====
+//
+// (plan 2026-12-18, Task 3) Candidat au ré-attachement silencieux
+// (ucReattachWatch) parmi les vues BRUTES de la fenêtre ACTIVE du
+// miroir (peut contenir null) : priorité aux attentes d'action humaine
+// (awaiting_approval, puis blocked_host_step), sinon TOUT job actif
+// quelconque — le verdict du job est capté même s'il a déjà quitté
+// l'attente. Rien d'éligible → null ; jamais de levée.
+
+assert.equal(t.pickReattachCandidate(
+    [{ state: 'running' }, { state: 'awaiting_approval' }, null]).state,
+    'awaiting_approval',
+    'attente d\'approbation prioritaire (action humaine attendue)');
+assert.equal(t.pickReattachCandidate(
+    [{ id: 'r1', state: 'running' }, { id: 'a1', state: 'awaiting_approval' }, null]).id,
+    'a1', 'vue BRUTE : l\'objet awaiting_approval lui-même est renvoyé');
+assert.equal(t.pickReattachCandidate(
+    [{ state: 'running' }, { state: 'blocked_host_step' }]).state,
+    'blocked_host_step',
+    'étape hôte requise : 2ᵉ priorité (action humaine aussi)');
+assert.equal(t.pickReattachCandidate(
+    [{ state: 'running' }, { state: 'building' }]).state, 'running',
+    'aucune attente humaine → premier job actif quelconque (verdict capté)');
+assert.equal(t.pickReattachCandidate([]), null, 'aucun actif → null');
+assert.equal(t.pickReattachCandidate([null]), null, 'entrées nulles écartées');
+assert.equal(t.pickReattachCandidate(null), null, 'entrée non array → null');
+
 console.log('updates-center.mjs : tout est vert (rollbackConfirmText exact §13, mapRollbackStatus, '
     + 'jobKindLabel, appUpdateRows, historyRows, pendingRows/refusedRows/planActionError, '
     + 'jobVerdictMessage, stepTimings §15, '
     + 'semverGt + checkStale — gardes downgrade/périmé, engine fait foi, '
-    + 'loadUpdatesCenter → Promise sur tous les chemins)');
+    + 'loadUpdatesCenter → Promise sur tous les chemins, '
+    + 'pickReattachCandidate — ré-attachement élargi à tout job actif)');
