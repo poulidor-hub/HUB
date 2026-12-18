@@ -62,6 +62,10 @@ globalThis.parseUTCDate = isoString => {
     appDetailVersionBadgeHtml, appDetailUsersBadgeHtml, appDetailDeployBadgeHtml,
     formatAppDetailFrNumber, formatAppDetailRate,
     appDetailPushPoint, appDetailSparkPoints,
+    // Task 5 (fiche en onglets) : typeof ternaire → rouge propre
+    // (« doit être une fonction ») tant que les fonctions n'existent pas.
+    appDetailAllowedTabs: (typeof appDetailAllowedTabs !== 'undefined') ? appDetailAllowedTabs : undefined,
+    normalizeAppDetailTab: (typeof normalizeAppDetailTab !== 'undefined') ? normalizeAppDetailTab : undefined,
 };`
 );
 const t = globalThis.__appDetailTest;
@@ -265,13 +269,44 @@ assert.equal(t.appDetailSparkPoints([3, 3, 3]).split(' ').length, 3, 'palier con
     }
 }
 
-// Squelette statique v6 : zones du mini-cockpit + grille présentes dans index.html
+// Squelette statique v6 : zones du mini-cockpit présentes dans index.html
 assert.ok(indexSource.includes('id="appDetailMiniMonitor"'), 'mini-cockpit dans le squelette');
 assert.ok(indexSource.includes('id="appDetailCpuSpark"') && indexSource.includes('id="appDetailNetSpark"'),
     'sparklines CPU/Réseau statiques dans le squelette');
-assert.ok(indexSource.includes('class="fgrid mb-3" id="appDetailGrid"'), 'grille 2 colonnes v6');
-assert.ok(indexSource.includes('id="appDetailColLeft"') && indexSource.includes('id="appDetailColRight"'),
-    'colonnes indépendantes gauche/droite');
+
+// Fiche en onglets (Task 5) : barre + 3 panneaux présents, chaque zone
+// critique UNE seule fois et DANS le bon panneau (cartes déplacées telles
+// quelles — aucun id interne ne change).
+assert.ok(indexSource.includes('id="appDetailTabs"'), 'barre d\'onglets dans le squelette');
+assert.equal((indexSource.match(/data-action="switchAppDetailTab"/g) || []).length, 3,
+    '3 boutons d\'onglet branchés (délégation switchAppDetailTab)');
+assert.ok(!indexSource.includes('id="appDetailGrid"'), 'ancienne grille 2 colonnes supprimée');
+for (const panelId of ['appDetailTabOverview', 'appDetailTabConfig', 'appDetailTabLogs']) {
+    assert.ok(indexSource.includes('id="' + panelId + '"'), 'panneau #' + panelId + ' dans le squelette');
+}
+// Zones : positions triées des panneaux (ordre DOM libre), bornées par
+// #appDetailReducedPane qui suit les panneaux dans le squelette.
+const reducedAt = indexSource.indexOf('id="appDetailReducedPane"');
+assert.notEqual(reducedAt, -1, '#appDetailReducedPane présent (squelette inchangé)');
+const panelMarks = ['appDetailTabOverview', 'appDetailTabConfig', 'appDetailTabLogs']
+    .map(pid => ({ pid, at: indexSource.indexOf('id="' + pid + '"') }))
+    .sort((a, b) => a.at - b.at);
+function assertInPanel(critId, panelId) {
+    const critAt = indexSource.indexOf('id="' + critId + '"');
+    assert.notEqual(critAt, -1, '#' + critId + ' présent dans index.html');
+    assert.equal(indexSource.split('id="' + critId + '"').length - 1, 1,
+        '#' + critId + ' unique dans index.html');
+    const mark = panelMarks.find(m => m.pid === panelId);
+    const next = panelMarks.find(m => m.at > mark.at);
+    const zoneEnd = next === undefined ? reducedAt : next.at;
+    assert.ok(critAt > mark.at && critAt < zoneEnd,
+        '#' + critId + ' situé dans le panneau #' + panelId);
+}
+assertInPanel('appDetailDeployments', 'appDetailTabOverview');
+assertInPanel('appDetailDockerBody', 'appDetailTabOverview');
+assertInPanel('appDetailSettingsCard', 'appDetailTabConfig');
+assertInPanel('appForm', 'appDetailTabConfig');
+assertInPanel('appDetailLogsPre', 'appDetailTabLogs');
 assert.ok(detailSource.includes('APP_DETAIL_COCKPIT_MAX_POINTS = 30'), 'buffer 30 points déclaré');
 assert.ok(detailSource.includes('APP_DETAIL_COCKPIT_POLL_MS = 10000'), 'poll cockpit 10 s déclaré');
 
@@ -310,5 +345,20 @@ assert.ok(hubSource.includes("route.slug === 'new'"), "routing hash #admin/apps/
 assert.ok(hubSource.includes('typeof openAppDetailCreate'), 'garde openAppDetailCreate dans le routing');
 assert.ok(detailSource.includes("slug === 'new' || slug === '__new__'"), "openAppDetail délègue 'new'/'__new__' vers openAppDetailCreate");
 assert.ok(indexSource.includes('data-action="openAppDetailCreate"'), 'toolbar « Ajouter » → fiche création');
+
+// ===== Onglets de la fiche (Task 5) : fonctions pures de la barre =====
+
+// Onglets autorisés selon le mode de la fiche.
+assert.deepEqual(t.appDetailAllowedTabs('view'), ['overview', 'config', 'logs'],
+    'mode view → les 3 onglets');
+assert.deepEqual(t.appDetailAllowedTabs('create'), ['config'],
+    'mode création → Configuration seul');
+assert.deepEqual(t.appDetailAllowedTabs('approval'), [],
+    'mode approval → aucun onglet (fiche réduite, barre masquée)');
+
+// Normalisation : inconnu/vide → Aperçu, reconnu → inchangé.
+assert.equal(t.normalizeAppDetailTab(''), 'overview', 'onglet vide → Aperçu');
+assert.equal(t.normalizeAppDetailTab('nawak'), 'overview', 'onglet inconnue → Aperçu');
+assert.equal(t.normalizeAppDetailTab('logs'), 'logs', 'onglet reconnue → inchangée');
 
 console.log('OK — test_app_detail_render : toutes les assertions passent.');

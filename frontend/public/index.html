@@ -1162,14 +1162,15 @@
                         <!-- Table loaded dynamically -->
                     </div>
                     </div><!-- /appsListWrap -->
-                    <!-- Fiche application v6 (maquette « fiche-grid-v6 ») :
+                    <!-- Fiche application v6 (maquette « fiche-onglets ») :
                          SQUELETTE STATIQUE — en-tête (tuile, identité,
                          mini-cockpit 4 chips, Ouvrir), rangée de badges
-                         d'état, grille flex 2 colonnes indépendantes
-                         (.fgrid/.fcol, 1 colonne < 900 px) dont les zones
-                         identifiées sont remplies par admin-app-detail.js.
-                         Aucun innerHTML global : les listeners posés au
-                         chargement (init.js) survivent aux ouvertures. -->
+                         d'état, puis barre d'onglets (Aperçu / Configuration
+                         / Journaux) commutant 3 panneaux d-none dont les
+                         zones identifiées sont remplies par
+                         admin-app-detail.js. Aucun innerHTML global : les
+                         listeners posés au chargement (init.js) survivent
+                         aux ouvertures. -->
                     <div id="appDetailPane" class="d-none">
                         <!-- Retour liste -->
                         <div class="mb-3">
@@ -1233,11 +1234,34 @@
                             </div>
                         </div>
 
-                        <!-- Grille 2 colonnes indépendantes (flex, gap 14px,
-                             1 colonne < 900 px via style.css) -->
-                        <div class="fgrid mb-3" id="appDetailGrid">
-                            <!-- Colonne gauche -->
-                            <div class="fcol" id="appDetailColLeft">
+                        <!-- Barre d'onglets de la fiche (Aperçu / Configuration
+                             / Journaux) : commutation par délégation de
+                             l'action switchAppDetailTab (admin-app-detail.js),
+                             aucune animation. Mode création : barre masquée,
+                             panneau Configuration seul ; fiche réduite
+                             (workflow) : barre et panneaux masqués. -->
+                        <div id="appDetailTabs" class="app-detail-tabs mb-3" role="tablist" aria-label="Sections de la fiche application">
+                            <button type="button" class="app-detail-tab active" role="tab" aria-selected="true" data-action="switchAppDetailTab" data-arg1="overview" title="Déploiements, changelog, Docker">
+                                <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-eye"></use></svg>
+                                <span>Aperçu</span>
+                            </button>
+                            <button type="button" class="app-detail-tab" role="tab" aria-selected="false" data-action="switchAppDetailTab" data-arg1="config" title="Réglages de l'application">
+                                <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-wrench"></use></svg>
+                                <span>Configuration</span>
+                            </button>
+                            <button type="button" class="app-detail-tab" role="tab" aria-selected="false" data-action="switchAppDetailTab" data-arg1="logs" title="Journaux du conteneur">
+                                <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-terminal"></use></svg>
+                                <span>Journaux</span>
+                            </button>
+                        </div>
+
+                        <!-- Panneau Configuration (seul visible en mode
+                             création) : carte Réglages de l'ancienne colonne
+                             gauche, déplacée TELLE QUELLE — mêmes IDs de
+                             champs (app*), flux save/préfill/icon-picker et
+                             data-action inchangés ; aucun poll n'écrit dans
+                             ce panneau (cockpit suspendu onglet actif). -->
+                        <div id="appDetailTabConfig" class="fcol mb-3 d-none">
                                 <!-- Réglages inline (v6) : l'ancienne modale
                                      appFormModal a migré ICI — mêmes IDs de
                                      champs (app*), tout le flux existant
@@ -1410,6 +1434,12 @@
                                     </div>
                                 </div>
 
+                        </div><!-- /appDetailTabConfig -->
+
+                        <!-- Panneau Journaux : chargement lazy au premier
+                             affichage de l'onglet (une fois par fiche),
+                             rechargement ensuite manuel (bouton Actualiser). -->
+                        <div id="appDetailTabLogs" class="fcol mb-3 d-none">
                                 <!-- Logs -->
                                 <div class="card border-0 shadow-sm" id="appDetailLogsCard">
                                     <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">
@@ -1438,10 +1468,14 @@
                                         <pre id="appDetailLogsPre" class="bg-light border rounded p-2 font-monospace" style="max-height:16rem;overflow:auto;font-size:.8rem;margin-bottom:0">Chargement…</pre>
                                     </div>
                                 </div>
-                            </div><!-- /appDetailColLeft -->
+                        </div><!-- /appDetailTabLogs -->
 
-                            <!-- Colonne droite -->
-                            <div class="fcol" id="appDetailColRight">
+                        <!-- Panneau Aperçu (onglet par défaut) :
+                             consultation / monitoring — cartes Mises à jour,
+                             Changelog et Docker de l'ancienne colonne droite,
+                             déplacées TELLES QUELLES (ids internes et
+                             collapse Bootstrap inchangés). -->
+                        <div id="appDetailTabOverview" class="fcol mb-3">
                                 <!-- Mises à jour -->
                                 <div class="card border-0 shadow-sm">
                                     <div class="card-header py-2 d-flex align-items-center">
@@ -1493,8 +1527,7 @@
                                         <div class="card-body py-3 small" id="appDetailDockerBody"><span class="text-muted">Chargement…</span></div>
                                     </div>
                                 </div>
-                            </div><!-- /appDetailColRight -->
-                        </div><!-- /appDetailGrid -->
+                        </div><!-- /appDetailTabOverview -->
 
                         <!-- Fiche réduite pending/rejected (workflow uniquement) :
                              remplie par renderAppDetailApprovalBlock, le squelette

@@ -363,7 +363,9 @@ function updateAppHealthStatusInTable(slug, healthStatus) {
  * is_active=false et absence d'URL sont relus depuis le cache dashboardApps
  * pour ne pas dégriser une carte grisée pour une autre raison.
  * Couvre la grille ET la modale de groupe (cartes data-app-slug identiques),
- * puis recalcule les badges « X/Y indisponibles » des tuiles de groupe.
+ * puis recalcule les badges « X/Y indisponibles » des tuiles de groupe —
+ * y compris en vue groupée où l'app d'un groupe n'a PAS de carte individuelle
+ * (le recalcul des badges n'est jamais conditionné à l'existence d'une carte).
  * @param {string} slug - Slug de l'application
  * @param {string|null} dockerStatus - Statut Docker ('running', 'exited', …) ou null
  * @param {string|null} healthStatus - Statut santé ('healthy', 'unhealthy', 'stopped') ou null
@@ -371,25 +373,33 @@ function updateAppHealthStatusInTable(slug, healthStatus) {
 function updateAppCardStatus(slug, dockerStatus, healthStatus) {
     if (!slug) return;
 
-    const cards = document.querySelectorAll(`.app-card[data-app-slug="${slug}"]`);
-    if (cards.length === 0) return;
-
     const app = (typeof dashboardApps !== 'undefined' && Array.isArray(dashboardApps))
         ? dashboardApps.find(a => a.slug === slug)
         : null;
 
-    let reason = null;
-    if (app && app.is_active === false) {
-        reason = 'inactive';
-    } else if (healthStatus && healthStatus !== 'healthy') {
-        reason = healthStatus === 'stopped' ? 'stopped' : 'unhealthy';
-    } else if (dockerStatus && dockerStatus !== 'running') {
-        reason = 'stopped';
-    } else if (app && !appHasLaunchUrl(app)) {
-        reason = 'no-url';
+    const cards = document.querySelectorAll(`.app-card[data-app-slug="${slug}"]`);
+
+    // Grisage : seulement s'il existe des cartes (grille ou modale de groupe).
+    // En vue groupée, l'app d'un groupe n'a pas de carte individuelle
+    // (cards=[]) : rien à griser, mais le badge de la tuile doit suivre.
+    if (cards.length > 0) {
+        let reason = null;
+        if (app && app.is_active === false) {
+            reason = 'inactive';
+        } else if (healthStatus && healthStatus !== 'healthy') {
+            reason = healthStatus === 'stopped' ? 'stopped' : 'unhealthy';
+        } else if (dockerStatus && dockerStatus !== 'running') {
+            reason = 'stopped';
+        } else if (app && !appHasLaunchUrl(app)) {
+            reason = 'no-url';
+        }
+
+        cards.forEach(card => applyAppCardUnavailableState(card, reason));
     }
 
-    cards.forEach(card => applyAppCardUnavailableState(card, reason));
+    // Recalcul des badges groupe INCONDITIONNEL (hors slug falsy) : une app
+    // membre d'un groupe sans carte individuelle doit quand même faire
+    // évoluer le badge « X/Y indisponibles » de sa tuile (SSE temps réel).
     if (typeof refreshGroupBadges === 'function') refreshGroupBadges();
 }
 

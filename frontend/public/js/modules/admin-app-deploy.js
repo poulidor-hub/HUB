@@ -27,7 +27,7 @@
 
 const JOB_POLL_MS = 5000;
 
-let _jobWatch = null; // { jobId, slug, startedAt, timer, lastState, lastStep, logStep, planOpened, onChange, onFinish, resolve }
+let _jobWatch = null; // { jobId, slug, startedAt, timer, lastState, lastStep, logStep, planOpened, onChange, onFinish, resolve, lastJob, lastRenderKey }
 
 function _badgeHtml(badge) {
     return '<span class="badge ' + badge.cls + '">' + escapeHtml(badge.label) + '</span>';
@@ -63,12 +63,38 @@ function _ensureJobModal() {
             </div>`;
         document.body.appendChild(modalEl);
         // PAS de stop du polling à la fermeture : le suivi continue en fond.
+        // Réouverture (shown.bs.modal) : rendu FORCÉ à la dernière vue
+        // connue du job (w.lastJob — maintenue même quand la modale est
+        // cachée), clé de rendu remise à null pour que la zone d'actions
+        // suive aussi un état/étape changés pendant la fermeture
+        // (Review Focus 5 : ré-ouverture à jour depuis le centre).
+        modalEl.addEventListener('shown.bs.modal', () => {
+            const w = _jobWatch;
+            if (w && w.lastJob) {
+                w.lastRenderKey = null;
+                _renderJobModal(w.lastJob);
+            }
+        });
     }
     return modalEl;
 }
 
 function _renderJobModal(job) {
     const modalEl = _ensureJobModal();
+    const w = _jobWatch;
+    // Clé de rendu : état + étape. La zone d'actions n'est réécrite QUE
+    // si la clé change (boutons et listeners survivent aux ticks
+    // identiques — plus de perte de disabled/focus au poll 5 s).
+    const key = job.state + '|' + (job.step || '');
+    // Modale CACHÉE : ZÉRO écriture DOM (Review Focus 4 — la saisie dans
+    // les Réglages de la fiche n'est jamais perturbée par le poll 5 s).
+    // La vue est seulement gardée : la réouverture (shown.bs.modal)
+    // forcera un rendu à jour avec w.lastJob.
+    if (!modalEl.classList.contains('show')) {
+        w.lastJob = job;
+        return;
+    }
+    w.lastJob = job;
     modalEl.querySelector('#jobWatchTitle').textContent =
         (job.mode === 'install' ? 'Installation de ' : 'Mise à jour de ') + (job.subject || '');
     const step = stepLabel(job.step);
@@ -77,6 +103,10 @@ function _renderJobModal(job) {
         + (step ? '<span class="text-muted small">' + escapeHtml(step) + '</span>' : '');
 
     // Actions contextuelles : remède d'étape hôte, reprise d'interruption.
+    // Réécrites seulement si la clé de rendu a changé depuis le dernier
+    // rendu VISIBLE (sinon on garde les boutons existants et leurs
+    // listeners — disabled et focus intacts pendant le poll).
+    if (key === w.lastRenderKey) return;
     let actions = '';
     if (job.state === 'blocked_host_step') {
         actions = '<div class="alert alert-warning mb-2">'
@@ -90,6 +120,7 @@ function _renderJobModal(job) {
     }
     const box = modalEl.querySelector('#jobWatchActions');
     box.innerHTML = actions;
+    w.lastRenderKey = key;
     const recheckBtn = box.querySelector('#jobRecheckBtn');
     if (recheckBtn) {
         recheckBtn.addEventListener('click', async () => {
@@ -197,6 +228,10 @@ function _showPlanModal(job) {
             await api.approveUpdateJob(job.id, values);
             bootstrap.Modal.getOrCreateInstance(modalEl).hide();
             showToast('Mise à jour', 'Plan approuvé — le moteur poursuit le job.', 'success');
+            // Décision prise : la carte « Plan en attente » du centre sort
+            // immédiatement (Review Focus 1), même centre fermé — no-op
+            // sûr si le DOM du centre est absent.
+            if (typeof refreshCenterPending === 'function') refreshCenterPending();
         } catch (e) {
             approveBtn.disabled = false;
             // 409 + job déjà décidé : _planActionFailure ferme la modale
@@ -213,6 +248,9 @@ function _showPlanModal(job) {
             await api.cancelUpdateJob(job.id);
             bootstrap.Modal.getOrCreateInstance(modalEl).hide();
             showToast('Mise à jour', 'Annulation demandée — le moteur arrête le job.', 'info');
+            // Même refresh que l'approbation : le plan refusé sort de la
+            // carte du centre dès la décision (Review Focus 1).
+            if (typeof refreshCenterPending === 'function') refreshCenterPending();
         } catch (e) {
             cancelBtn.disabled = false;
             // Même sortie de cul-de-sac que l'approbation (cf. ci-dessus).
@@ -344,6 +382,9 @@ async function _jobTick() {
     // ces lignes, les redonder ici faisait deux fois le même texte
     // (fix mineurs 09/12a ; les événements ne servent qu'aux changements
     // d'état, portés par la vue du job ci-dessous).
+    // Dernière vue connue, même si le rendu ci-dessous est écarté (modale
+    // cachée) : la réouverture forcera un rendu à jour (shown.bs.modal).
+    w.lastJob = job;
     _renderJobModal(job);
     await _pollJobLog(w, job);
     if (job.state !== w.lastState || job.step !== w.lastStep) {
@@ -389,6 +430,27 @@ async function _jobTick() {
 }
 
 /**
+ * Pont verdict → centre de mises à jour : les lancements HORS centre
+ * (triggerDeploy/triggerInstall — tableau admin, fiche) n'ont pas de
+ * onFinish ; au verdict, le suivi doit recharger les caches du centre
+ * (ucFinishWatch — carte « Plan en attente », checks, badge navbar) même
+ * si le job n'a pas été lancé depuis le centre (Review Focus 2). Les opts
+ * portant DÉJÀ un onFinish fonction (suivis DU centre — watchCenterJob,
+ * ré-attachement) sont rendus TEL QUEL : jamais de double ucFinishWatch.
+ */
+function withCenterFinishBridge(opts) {
+    const o = opts || {};
+    if (typeof o.onFinish === 'function') return o;
+    return Object.assign({}, o, {
+        onFinish: function (job) {
+            if (job && job.terminal && typeof ucFinishWatch === 'function') {
+                ucFinishWatch(job); // rechargement du centre au verdict
+            }
+        },
+    });
+}
+
+/**
  * Suit un job soumis (poll du miroir 5 s, pause onglet caché, plafond 2 h
  * levé pendant l'attente d'approbation ou une étape hôte requise).
  * opts : {onChange(job), onFinish(job), silent} — onChange/onFinish :
@@ -401,7 +463,7 @@ async function _jobTick() {
  * session refusée).
  */
 function watchJob(view, opts) {
-    opts = opts || {};
+    opts = withCenterFinishBridge(opts); // pont verdict→centre si aucun onFinish
     const silent = opts.silent === true;
     // Un seul suivi à la fois : le nouveau remplace l'ancien (qui continue
     // côté moteur — le verdict de l'ancien ne sera plus toasté).

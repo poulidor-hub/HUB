@@ -12,12 +12,13 @@
  * (#admin/apps/<slug>) géré par admin-hub.js : refresh / lien direct /
  * back-forward rouvrent la fiche ; #admin/apps remet la liste.
  *
- * v6 (grille 2 colonnes) : le SQUELETTE de la fiche est statique dans
+ * v6 (fiche en onglets) : le SQUELETTE de la fiche est statique dans
  * index.html (#appDetailPane) — en-tête (tuile, nom + badges, slug/URL,
- * mini-cockpit, Ouvrir), rangée de badges d'état, grille flex 2 colonnes
- * indépendantes (.fgrid/.fcol) dont les zones identifiées sont remplies par
- * ce module. Aucun innerHTML global : les listeners posés au DOMContentLoaded
- * (init.js) survivent aux ouvertures/fermetures de la fiche.
+ * mini-cockpit, Ouvrir), rangée de badges d'état, puis barre d'onglets
+ * (Aperçu / Configuration / Journaux) commutant 3 panneaux d-none dont les
+ * zones identifiées sont remplies par ce module. Aucun innerHTML global :
+ * les listeners posés au DOMContentLoaded (init.js) survivent aux
+ * ouvertures/fermetures de la fiche.
  *
  * Mini-cockpit de l'en-tête : 4 chips (CPU %, RAM Mo, Réseau ↓/↑, Latence
  * ms) avec micro-sparklines SVG — buffer de 30 points max par métrique,
@@ -59,6 +60,17 @@ let _appDetailStatusFetchStarted = false;
 // Séquence des fetchs de logs : la dernière demande gagne (les réponses
 // périmées — service/tail changés entre-temps — sont jetées).
 let _appDetailLogFetchSeq = 0;
+// Mode courant de la fiche ('view' | 'create' | 'approval') : garde de la
+// barre d'onglets (switchAppDetailTab). Tenu à jour par setAppDetailMode.
+let _appDetailMode = 'view';
+// Onglet actif ('overview' | 'config' | 'logs') : mémoire pour la garde
+// cockpit du tick (Configuration actif → skip du fetch) et l'état des
+// boutons/panneaux.
+let _appDetailActiveTab = 'overview';
+// Slug dont les logs ont déjà été chargés au premier affichage de l'onglet
+// Journaux (lazy) : remis à null à la fermeture → rechargement à la
+// réouverture d'une fiche, pas à chaque bascule d'onglet.
+let _appDetailLogsLoadedFor = null;
 
 // ===== État du mini-cockpit =====
 
@@ -359,6 +371,10 @@ async function openAppDetail(slugArg) {
     }
 
     renderAppDetailPane();
+    // Onglet par défaut (Aperçu) posé après le rendu — no-op si
+    // setAppDetailMode l'a déjà appliqué, et no-op garanti en mode approval
+    // (garde appDetailAllowedTabs : aucun onglet autorisé).
+    switchAppDetailTab('overview');
 }
 
 /**
@@ -416,6 +432,15 @@ function hideAppDetailPane() {
     resetAppDetailCockpit();
     _appDetailSlug = null;
     _appDetailApp = null;
+    // Reset onglets : la prochaine ouverture repart sur Aperçu, les logs
+    // seront re-chargés (lazy) au premier affichage des Journaux, et le
+    // squelette est laissé cohérent. Aucun poll résiduel :
+    // stopAppDetailPolling ci-dessus couvre le cockpit même quand on
+    // ferme depuis l'onglet Configuration (déjà suspendu — idempotent).
+    _appDetailMode = 'view';
+    _appDetailActiveTab = 'overview';
+    _appDetailLogsLoadedFor = null;
+    applyAppDetailTabDom('overview');
     const pane = document.getElementById('appDetailPane');
     if (pane) pane.classList.add('d-none');
     const list = document.getElementById('appsListWrap');
@@ -544,15 +569,93 @@ function fillAppDetailIdentity(app) {
         : '';
 }
 
+// ===== Onglets de la fiche (Aperçu / Configuration / Journaux) =====
+
+/**
+ * Onglets autorisés selon le mode de la fiche (fonction pure) :
+ * 'view' → les 3 onglets ; 'create' → Configuration seul ; 'approval' →
+ * aucun (fiche réduite, barre et panneaux masqués).
+ */
+function appDetailAllowedTabs(mode) {
+    if (mode === 'view') return ['overview', 'config', 'logs'];
+    if (mode === 'create') return ['config'];
+    return [];
+}
+
+/**
+ * Normalise un identifiant d'onglet (fonction pure) : vide/inconnu →
+ * 'overview' (onglet par défaut), valeur reconnue → inchangée.
+ */
+function normalizeAppDetailTab(tab) {
+    return ['overview', 'config', 'logs'].includes(tab) ? tab : 'overview';
+}
+
+/**
+ * Applique l'état DOM d'un onglet : d-none des 3 panneaux + .active /
+ * aria-selected des 3 boutons (idempotent — appelé par switchAppDetailTab
+ * et setAppDetailMode ; le squelette n'est jamais détruit).
+ */
+function applyAppDetailTabDom(tab) {
+    const panels = {
+        overview: 'appDetailTabOverview',
+        config: 'appDetailTabConfig',
+        logs: 'appDetailTabLogs',
+    };
+    for (const name of Object.keys(panels)) {
+        const panel = document.getElementById(panels[name]);
+        if (panel) panel.classList.toggle('d-none', name !== tab);
+        const button = document.querySelector('#appDetailTabs [data-arg1="' + name + '"]');
+        if (button) {
+            button.classList.toggle('active', name === tab);
+            button.setAttribute('aria-selected', name === tab ? 'true' : 'false');
+        }
+    }
+}
+
+/**
+ * Bascule l'onglet actif de la fiche (délégation
+ * data-action="switchAppDetailTab" data-arg1="<tab>") :
+ * - normalisation + garde appDetailAllowedTabs(_appDetailMode) : tab
+ *   inconnue ou mode sans onglets (approval) → no-op silencieux ;
+ * - toggle d-none des 3 panneaux + .active des boutons ;
+ * - Configuration active → cockpit suspendu (stopAppDetailCockpitPoll :
+ *   aucun fetch n'écrit près de la zone éditable pendant la saisie) ; en
+ *   quittant Configuration → redémarré pour le slug courant ;
+ * - premier affichage des Journaux d'une fiche → loadAppDetailLogs() (lazy,
+ *   une fois par fiche ; rechargement ensuite manuel via le bouton).
+ */
+function switchAppDetailTab(tab) {
+    const target = normalizeAppDetailTab(tab);
+    if (!appDetailAllowedTabs(_appDetailMode).includes(target)) return;
+    const previous = _appDetailActiveTab;
+    _appDetailActiveTab = target;
+    applyAppDetailTabDom(target);
+    if (target === 'config') {
+        // Filet de sécurité édition : plus aucun fetch cockpit pendant la
+        // saisie (le tick du poll garde aussi une garde _appDetailActiveTab).
+        stopAppDetailCockpitPoll();
+    } else if (previous === 'config' && _appDetailSlug && _appDetailSlug !== '__new__') {
+        // Quitter Configuration : le mini-cockpit reprend (10 s).
+        startAppDetailCockpitPoll(_appDetailSlug);
+    }
+    if (target === 'logs' && _appDetailLogsLoadedFor !== _appDetailSlug) {
+        _appDetailLogsLoadedFor = _appDetailSlug;
+        loadAppDetailLogs();
+    }
+}
+
 /**
  * Bascule les zones du squelette selon le mode :
- * - 'view'     : fiche complète (mini-cockpit, badges, grille 2 colonnes) ;
- * - 'create'   : création — Réglages seul (colonne droite + Logs masqués),
- *                encart « Nouvelle application » à la place des badges ;
+ * - 'view'     : fiche complète (mini-cockpit, badges, barre d'onglets +
+ *                panneaux Aperçu/Configuration/Journaux) ;
+ * - 'create'   : création — barre d'onglets masquée, panneau Configuration
+ *                seul visible, encart « Nouvelle application » à la place
+ *                des badges ;
  * - 'approval' : fiche réduite pending/rejected (en-tête + bloc workflow,
- *                grille et mini-cockpit masqués).
+ *                barre d'onglets et panneaux masqués).
  */
 function setAppDetailMode(mode) {
+    _appDetailMode = mode;
     const show = (id, visible) => {
         const el = document.getElementById(id);
         if (el) el.classList.toggle('d-none', !visible);
@@ -564,11 +667,26 @@ function setAppDetailMode(mode) {
     show('appDetailStatusBadges', isView);
     show('appDetailUptimeNote', isView);
     show('appDetailCreateNote', isCreate);
-    show('appDetailGrid', mode !== 'approval');
-    show('appDetailColRight', isView);
-    show('appDetailLogsCard', isView);
+    show('appDetailTabs', isView);
     show('appDetailSettingsCard', mode !== 'approval');
     show('appDetailReducedPane', mode === 'approval');
+    if (isView) {
+        // (Ré)affichage complet : reset à l'onglet par défaut (Aperçu) —
+        // panneaux et boutons recalés ; le cockpit est (re)démarré par
+        // loadAppDetailSections, appelé juste après.
+        _appDetailActiveTab = 'overview';
+        applyAppDetailTabDom('overview');
+    } else if (isCreate) {
+        // Création : barre masquée, panneau Configuration seul visible
+        // (équivalent de l'ancienne fiche « Réglages seul »).
+        _appDetailActiveTab = 'config';
+        applyAppDetailTabDom('config');
+    } else {
+        // Approval : ni barre ni panneaux (fiche réduite uniquement).
+        show('appDetailTabOverview', false);
+        show('appDetailTabConfig', false);
+        show('appDetailTabLogs', false);
+    }
     if (!isView) {
         const note = document.getElementById('appDetailUptimeNote');
         if (note) note.textContent = '';
@@ -604,6 +722,10 @@ function startAppDetailCockpitPoll(slug) {
             stopAppDetailCockpitPoll();
             return;
         }
+        // Onglet Configuration actif : fetch skippé, TIMER CONSERVÉ — second
+        // filet après stopAppDetailCockpitPoll (switchAppDetailTab) : aucun
+        // appel réseau n'écrit près de la zone éditable pendant la saisie.
+        if (_appDetailActiveTab === 'config') return;
         loadAppDetailCockpit();
     }, APP_DETAIL_COCKPIT_POLL_MS);
 }
@@ -839,9 +961,10 @@ function ensureAppDetailStatusFetched(slug) {
 
 /**
  * Lance les chargements de la fiche active (badges d'état, update-check,
- * déploiements, changelog, logs, docker, mini-cockpit). Chaque consommateur
+ * déploiements, changelog, docker, mini-cockpit). Chaque consommateur
  * re-vérifie _appDetailSlug : changer de fiche/outil en cours de route ne
- * rend rien.
+ * rend rien. (Les logs ne sont PAS ici : chargement lazy au premier
+ * affichage de l'onglet Journaux — switchAppDetailTab.)
  */
 function loadAppDetailSections() {
     const slug = _appDetailSlug;
@@ -852,7 +975,6 @@ function loadAppDetailSections() {
     updateAppDetailStatusBadges();
     refreshAppDetailDeployments();
     loadAppDetailChangelog(slug);
-    loadAppDetailLogs();
     startAppDetailCockpitPoll(slug);
 
     // Docker : état de chargement explicite puis fetch (le body n'est rendu
