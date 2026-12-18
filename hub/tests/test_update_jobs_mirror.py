@@ -780,3 +780,13 @@ def test_poll_delay_active_and_idle(settings):
     soumis au CLI)."""
     assert poll_delay(True, settings) == settings.update_engine_poll_active_s
     assert poll_delay(False, settings) == settings.update_engine_poll_idle_s
+
+
+# ── Schéma du miroir (migration 080) ────────────────────────────────────────
+
+
+def test_update_job_approval_columns_at_table_end():
+    """Migration 080 : les colonnes d'approbation naissent en BOUT de table
+    (ALTER SQLite) — l'ordre create_all doit égaler l'ordre des ALTER."""
+    names = list(UpdateJob.__table__.columns.keys())
+    assert names[-3:] == ["approval_notified", "refused", "awaiting_since"]
