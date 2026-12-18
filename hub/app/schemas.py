@@ -2532,8 +2532,10 @@ class UpdateJobView(BaseModel):
     origin: Optional[str] = None  # ui | cli | legacy
     triggered_by: Optional[str] = None
     switch_started: bool = False
+    refused: bool = False  # refus de la mise à jour (dérivé par le miroir)
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+    awaiting_since: Optional[datetime] = None  # entrée en attente d'approbation
     finished_at: Optional[datetime] = None
     remedy: Optional[str] = None
     terminal: bool = False
@@ -2551,7 +2553,9 @@ class UpdateJobView(BaseModel):
             versions=row.versions, timings=row.timings, mode=row.mode,
             origin=row.origin, triggered_by=row.triggered_by,
             switch_started=bool(row.switch_started),
+            refused=bool(row.refused),
             created_at=row.created_at, updated_at=row.updated_at,
+            awaiting_since=row.awaiting_since,
             finished_at=row.finished_at, remedy=remedy,
             terminal=row.state in TERMINAL_STATES)
 
