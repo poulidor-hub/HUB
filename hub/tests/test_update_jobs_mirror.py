@@ -40,6 +40,7 @@ from app import database as db_module
 from app.models import AuditLog, UpdateJob, User, UserMessage
 from app.update_engine import EngineClient
 from app.update_jobs_mirror import (
+    _approval_transition,
     _notifying_transition,
     job_from_view,
     poll_delay,
@@ -771,6 +772,222 @@ async def test_sse_failure_keeps_messages_persisted(async_session, monkeypatch):
     assert len(await _messages(async_session)) == 1
 
 
+# ── Notifications d'attente d'approbation (plans d'approbation) ─────────────
+
+
+def test_approval_transitions():
+    """Entrée en attente notifiable : depuis tout état ≠ awaiting_approval
+    (y compris job inconnu du miroir, prev=None) ; rester en attente ou la
+    quitter vers un verdict ne l'est pas."""
+    # Ruling du contrôleur (18/12/2026, Task 2) : le plan source portait
+    # « running → awaiting_approval is False », contredit par cette docstring
+    # et par l'implémentation prescrite (2 artefacts sur 3). La ligne suit la
+    # docstring : un job OBSERVÉ en attente depuis `running` est notifié
+    # (robustesse face aux vues moteur incohérentes — sinon jamais notifié),
+    # l'unicité restant garantie par le drapeau `approval_notified`.
+    assert _approval_transition("queued", "awaiting_approval") is True
+    assert _approval_transition(None, "awaiting_approval") is True
+    assert _approval_transition("awaiting_approval", "awaiting_approval") is False
+    assert _approval_transition("running", "awaiting_approval") is True
+    assert _approval_transition("awaiting_approval", "cancelled") is False
+
+
+async def test_approval_notification_emitted_once(async_session):
+    """queued → awaiting_approval : UNE notification par admin actif —
+    drapeau dédié `approval_notified`, jamais de doublon au poll suivant ;
+    le drapeau `notified` du verdict reste libre (même mécanique que le
+    verdict, pattern test_verdict_notification_emitted_once)."""
+    admin = await _admin(async_session, "admin")
+    waiting = _view(state="awaiting_approval", step=None,
+                    switch_started=False, verdict=None)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [waiting])
+        await sync_once(_client(), async_session)
+    msgs = await _messages(async_session)
+    assert len(msgs) == 1
+    assert msgs[0].target_user_id == admin.id
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.approval_notified is True
+    assert row.notified is False
+
+    # Poll suivant, même vue : aucune notification de plus.
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [waiting])
+        await sync_once(_client(), async_session)
+    assert len(await _messages(async_session)) == 1
+
+
+async def test_verdict_notified_after_approval_notified(async_session):
+    """queued → awaiting_approval → succeeded : DEUX UserMessage (l'attente
+    puis le verdict) — les drapeaux sont indépendants (Review Focus 2)."""
+    await _admin(async_session, "admin")
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="succeeded", step=None,
+                                verdict={"reason": "bascule réussie"},
+                                updated_at=ISO_T2)])
+        result = await sync_once(_client(), async_session)
+    assert result == {"upserted": 1, "finished": [JOB_ID]}
+    msgs = await _messages(async_session)
+    assert [m.priority for m in msgs] == ["warning", "info"]
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.notified is True
+    assert row.approval_notified is True
+
+
+async def test_approval_notification_payload(async_session):
+    """Vue job hub awaiting_approval (versions {"from": "0.50.7",
+    "to": "0.50.8"}) → titre « Plan de mise à jour du Hub en attente
+    d'approbation », body avec les deux versions, le soumetteur connu
+    (« Soumis par admin. » — job soumis depuis l'UI, triggered_by seedé
+    comme les tests voisins) et la consigne, dans CET ORDRE, priorité
+    warning, lien fixe vers le centre de mises à jour (rédactions
+    VERBATIM — épinglées par ce test)."""
+    await _admin(async_session, "admin")
+    # Job soumis depuis l'UI : la ligne existe déjà avec son triggered_by
+    # (le miroir ne l'écrase jamais — pattern
+    # test_mirror_keeps_ui_origin_for_submitted_job).
+    async_session.add(UpdateJob(
+        id=JOB_ID, kind="hub", subject="hub", state="queued",
+        origin="ui", triggered_by="admin"))
+    await async_session.commit()
+    hub_waiting = _view(kind="hub", subject="hub", state="awaiting_approval",
+                        step=None, switch_started=False, verdict=None,
+                        versions={"from": "0.50.7", "to": "0.50.8"})
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [hub_waiting])
+        await sync_once(_client(), async_session)
+    msgs = await _messages(async_session)
+    assert len(msgs) == 1
+    msg = msgs[0]
+    assert msg.sender_type == "system"
+    assert msg.priority == "warning"
+    assert msg.title == "Plan de mise à jour du Hub en attente d'approbation"
+    assert "0.50.7" in msg.body
+    assert "0.50.8" in msg.body
+    assert "Soumis par admin" in msg.body
+    # Ordre de rédaction : versions, puis soumetteur, puis l'invitation.
+    assert msg.body.index("0.50.8") < msg.body.index("Soumis par admin") \
+        < msg.body.index("Ouvrez Mises à jour")
+    assert "approuvez ou refusez" in msg.body
+    assert msg.action_url == "/admin-hub#admin/updates"
+    assert msg.action_label == "Voir les mises à jour"
+
+
+async def test_cli_job_discovered_awaiting_notifies(async_session):
+    """Première vue du miroir = awaiting_approval (job soumis hors UI :
+    hubctl direct) : notifiée dès la découverte (prev=None) ; `triggered_by`
+    absent d'une ligne CLI — le body ne dit jamais « soumis par »."""
+    await _admin(async_session, "admin")
+    cli_view = _view(id="20261218-090000-app-cli-job-c001",
+                     state="awaiting_approval", step=None,
+                     switch_started=False, verdict=None)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [cli_view])
+        await sync_once(_client(), async_session)
+    msgs = await _messages(async_session)
+    assert len(msgs) == 1
+    row = await async_session.get(UpdateJob, "20261218-090000-app-cli-job-c001")
+    assert row.origin == "cli"
+    assert row.triggered_by is None
+    assert row.approval_notified is True
+    assert "soumis par" not in msgs[0].body
+    assert msgs[0].title == "Plan de mise à jour de « exemple-app » en attente d'approbation"
+
+
+# ── Refus dérivé + horodatage d'attente (plans d'approbation) ───────────────
+
+
+async def test_refused_marked_on_manual_cancel(async_session):
+    """queued → awaiting_approval → cancelled (vue error="annulé") :
+    `refused` True — un cancel humain pendant l'attente est un refus."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="queued", step=None,
+                                switch_started=False)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                error="annulé", updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is True
+
+
+async def test_expired_not_refused(async_session):
+    """awaiting_approval → cancelled avec error="expiré après 24 h
+    d'attente" : `refused` False (Review Focus 3) — l'expiration du délai
+    d'attente n'est pas un refus, seul le cancel humain l'est."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                error="expiré après 24 h d'attente",
+                                updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is False
+
+
+async def test_refused_without_error_field(async_session):
+    """awaiting_approval → cancelled SANS champ error (moteur ancien) :
+    `refused` True — sans marque lisible dans le journal, le cancel est
+    tenu pour humain."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is True
+
+
+async def test_cancel_before_plan_not_refused(async_session):
+    """queued → cancelled (error="annulé") : `refused` False — le refus ne
+    se dérive que d'un cancel PENDANT l'attente d'approbation, jamais d'une
+    annulation encore en file."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="queued", step=None,
+                                switch_started=False)])
+        await sync_once(_client(), async_session)
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="cancelled", step=None, verdict=None,
+                                error="annulé", updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.refused is False
+
+
+async def test_awaiting_since_captured_from_engine_view(async_session):
+    """Vue awaiting_approval portant updated_at=T1 : `awaiting_since` == T1
+    — l'updated_at de la vue qui bascule (le gel du journal pendant
+    l'attente en fait la date d'entrée). Une vue suivante (running, T2) ne
+    l'écrase pas : posé UNE fois, à l'entrée."""
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                switch_started=False, verdict=None,
+                                updated_at=ISO_T1)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.awaiting_since == T1
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(updated_at=ISO_T2)])
+        await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.awaiting_since == T1
+
+
 # ── Cadence ─────────────────────────────────────────────────────────────────
 
 
@@ -780,3 +997,13 @@ def test_poll_delay_active_and_idle(settings):
     soumis au CLI)."""
     assert poll_delay(True, settings) == settings.update_engine_poll_active_s
     assert poll_delay(False, settings) == settings.update_engine_poll_idle_s
+
+
+# ── Schéma du miroir (migration 080) ────────────────────────────────────────
+
+
+def test_update_job_approval_columns_at_table_end():
+    """Migration 080 : les colonnes d'approbation naissent en BOUT de table
+    (ALTER SQLite) — l'ordre create_all doit égaler l'ordre des ALTER."""
+    names = list(UpdateJob.__table__.columns.keys())
+    assert names[-3:] == ["approval_notified", "refused", "awaiting_since"]

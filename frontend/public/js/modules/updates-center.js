@@ -5,10 +5,13 @@
  * Hub Application — Centre de mises à jour (livraison 4, tâche 6).
  *
  * Vue « Mises à jour » de la page admin : carte Hub (version → cible,
- * badges d'état git, mise à jour du Hub via le moteur), liste des apps
+ * badges d'état git, mise à jour du Hub via le moteur), carte des plans
+ * en attente d'approbation (fenêtre active du miroir — ré-ouverture de la
+ * modale consultable, repli « Historique des refus »), liste des apps
  * (version → cible, badges, mise à jour, retour manuel), bandeau de suivi
  * partagé (alimenté par watchJob — modale, journal `<pre>`, durées par
- * étape quand le moteur les rend, poll 5 s, pause onglet caché),
+ * étape quand le moteur les rend, poll 5 s, pause onglet caché,
+ * ré-accroche silencieuse d'un job actif au chargement),
  * historique (jobs terminaux du miroir, journal consultable) et badge navbar « mise à jour disponible » (porté par la
  * route STRICTE du centre — seule définition depuis le retrait du
  * module legacy system-update, livraison 4).
@@ -56,6 +59,9 @@ let ucChecksInFlight = false;
 let ucRollbackInFlight = false;
 let ucWatchJob = null;      // dernière vue de job suivie (bandeau de suivi)
 let ucRenderQueued = false; // coalescing des re-rendus des sweeps (Hub + Apps)
+let ucActiveJobs = [];      // fenêtre ACTIVE du miroir ({active: 1}) — ré-accrochage du suivi
+let ucPendingJobs = [];     // vues BRUTES awaiting_approval de cette fenêtre (carte dédiée)
+let ucRefusedOpen = false;  // repli « Historique des refus » ouvert ? (d-none, zéro animation)
 
 // Point du badge navbar : token local (style.css --vpn-amber), fallback
 // orange fixe. Aucune animation — pastille statique.
@@ -82,6 +88,7 @@ async function loadUpdatesCenter(force, statusRefresh) {
         api.getAllApps('all'),
         api.listUpdateJobs({ limit: 30 }),
         api.getAppUpdateInfo('hub'),
+        api.listUpdateJobs({ active: 1, limit: 20 }),
     ]);
     // Statut STRICT : 503 verbalisé → erreur sobre sur la carte Hub, les
     // autres sections (miroir + fiche) restent servies.
@@ -104,7 +111,19 @@ async function loadUpdatesCenter(force, statusRefresh) {
     } else {
         delete ucRollback.hub; // pas d'indice fiable → pas de bouton
     }
+    // Fenêtre ACTIVE du miroir (jobs non terminaux, plafond 20) : vues
+    // BRUTES conservées — pendingRows est appliqué au rendu (jamais un
+    // double mapping). Échec : les deux caches sont conservés (pattern
+    // ucApps — jamais de liste vide inventée).
+    if (results[4].status === 'fulfilled' && results[4].value
+            && Array.isArray(results[4].value.jobs)) {
+        ucActiveJobs = results[4].value.jobs;
+        ucPendingJobs = ucActiveJobs.filter(function (j) {
+            return j && j.state === 'awaiting_approval';
+        });
+    }
     renderUpdatesCenter();
+    ucReattachWatch();
     ucLoadInFlight = false;
     // Compléments non bloquants : indices de retour par app, checks GitHub.
     sweepUpdatesCenterRollback();
@@ -121,6 +140,7 @@ function checkUpdatesCenterNow() {
 
 function renderUpdatesCenter() {
     renderCenterHub();
+    renderCenterPending();
     renderCenterApps();
     renderCenterHistory();
 }
@@ -590,6 +610,11 @@ function renderCenterHistory() {
         if (r.durationSec !== null && r.durationSec !== undefined) {
             segments.push(escapeHtml(ucDuration(r.durationSec)));
         }
+        // Refus (drapeau du modèle, tâche 4) : un refus de confirmation
+        // est un verdict HUMAIN — « Refusé » sur pilule err, jamais
+        // « Annulée » (réservé aux annulations sans refus).
+        const label = r.refused ? 'Refusé' : r.stateLabel;
+        const pillCls = r.refused ? 'err' : ucJobPillClass(r.state);
         return '<div class="hub-row uc-row">'
             + hubIcon('history', 'hub-row-icon')
             + '<div class="hub-main flex-grow-1">'
@@ -597,8 +622,8 @@ function renderCenterHistory() {
             + '<div class="hub-desc">'
             + (segments.join(' · ') || '—') + '</div>'
             + '</div>'
-            + '<span class="hub-status-badge ' + ucJobPillClass(r.state) + '">'
-            + escapeHtml(r.stateLabel) + '</span>'
+            + '<span class="hub-status-badge ' + pillCls + '">'
+            + escapeHtml(label) + '</span>'
             + '<button type="button" class="uc-btn sm ghost"'
             + ' data-action="showCenterJournal" data-args="' + escapeAttr(r.id) + '">'
             + 'Journal</button>'
@@ -611,6 +636,130 @@ function renderCenterHistory() {
         + ' derniers jobs</span></div>'
         + '<div class="uc-scroll">' + body + '</div>'
         + '</div>';
+}
+
+// ===== Carte « Plan en attente d'approbation » + historique des refus =====
+//
+// Colonne de gauche, sous le cockpit : les plans awaiting_approval de la
+// fenêtre ACTIVE du miroir — l'admin voit QUI a soumis, QUOI, depuis
+// QUAND — et ouvre depuis la carte la modale de plan (_showPlanModal,
+// tâche 6) : elle est COMPLÈTE (Approuver / Annuler le job / Fermer) et
+// TOUT admin peut décider ici — la seule chose « en attente » est la
+// décision elle-même, pas l'action. Sous les lignes, le repli
+// « Historique des refus » (refusedRows — un refus est un verdict de
+// CONFIRMATION, pas un échec moteur) : replié par défaut, bascule d-none
+// SANS animation. Aucune donnée (ni attente ni refus) → carte absente
+// (innerHTML vide + d-none).
+
+/**
+ * Carte des plans en attente d'approbation (colonne de gauche) + repli
+ * des refus. Les labels viennent TOUJOURS du modèle pur (jobBadge,
+ * pendingRows, refusedRows) — jamais en dur dans le rendu, hors les
+ * libellés de structure de la carte.
+ */
+function renderCenterPending() {
+    const box = document.getElementById('updatesCenterPending');
+    if (!box) return;
+    const rows = pendingRows(ucPendingJobs);
+    const refused = refusedRows(ucJobs);
+    if (!rows.length && !refused.length) {
+        box.innerHTML = '';
+        box.classList.add('d-none');
+        return;
+    }
+    box.classList.remove('d-none');
+    // Pilule d'attente : teinte du helper cockpit + label du MODÈLE
+    // (« À approuver » — jobBadge('awaiting_approval').label).
+    const pill = '<span class="hub-status-badge '
+        + ucJobPillClass('awaiting_approval') + '">'
+        + escapeHtml(jobBadge('awaiting_approval').label) + '</span>';
+    const body = rows.map(function (r) {
+        // Segments absents omis (versions, auteur, horodatage) — pattern
+        // de l'historique : jamais de « — » en cascade.
+        const segments = [];
+        if (r.fromVersion || r.toVersion) {
+            segments.push(ucVerLine(r.fromVersion || '?', r.toVersion));
+        }
+        if (r.triggeredBy) {
+            segments.push('soumis par ' + escapeHtml(String(r.triggeredBy)));
+        }
+        const since = ucDate(r.awaitingSince);
+        if (since) segments.push('en attente depuis ' + escapeHtml(since));
+        return '<div class="hub-row uc-row">'
+            + hubIcon('hourglass', 'hub-row-icon')
+            + '<div class="hub-main flex-grow-1">'
+            + '<div class="hub-name">' + escapeHtml(r.kindLabel)
+            + (r.subject ? ' · ' + escapeHtml(r.subject) : '') + '</div>'
+            + '<div class="hub-desc">'
+            + (segments.join(' · ') || '—') + '</div>'
+            + '</div>'
+            + pill
+            + '<button type="button" class="uc-btn sm"'
+            + ' data-action="showPendingPlan" data-args="' + escapeAttr(r.id)
+            + '">Voir le plan</button>'
+            + '</div>';
+    }).join('');
+
+    // Repli refus : bouton-titre + liste d-none tant que ucRefusedOpen
+    // est false — la bascule re-rend (aucune animation, charte du parc).
+    let refusedHtml = '';
+    if (refused.length) {
+        const refusedList = refused.map(function (r) {
+            const when = ucDate(r.finishedAt);
+            return '<div class="hub-row uc-row">'
+                + hubIcon('history', 'hub-row-icon')
+                + '<div class="hub-main flex-grow-1">'
+                + '<div class="hub-name">' + escapeHtml(r.kindLabel)
+                + (r.subject ? ' · ' + escapeHtml(r.subject) : '') + '</div>'
+                + (when ? '<div class="hub-desc">' + escapeHtml(when) + '</div>' : '')
+                + '</div>'
+                + '<span class="hub-status-badge err">Refusé</span>'
+                + '</div>';
+        }).join('');
+        refusedHtml = '<div class="uc-actions bordered">'
+            + '<button type="button" class="uc-btn sm ghost"'
+            + ' data-action="ucToggleRefusedHistory">Historique des refus ('
+            + escapeHtml(String(refused.length)) + ')</button></div>'
+            + '<div class="uc-refused-list' + (ucRefusedOpen ? '' : ' d-none')
+            + '">' + refusedList
+            + '<div class="uc-meta">Historique complet : colonne de droite</div>'
+            + '</div>';
+    }
+
+    box.innerHTML = '<div class="card border-0 shadow-sm hub-card">'
+        + '<div class="hub-card-head">' + hubIcon('hourglass')
+        + 'Plan en attente d\'approbation'
+        + '<span class="hub-status-badge warn ms-auto">'
+        + escapeHtml(String(rows.length)) + ' en attente</span></div>'
+        + '<div class="uc-scroll">' + body + refusedHtml + '</div>'
+        + '</div>';
+}
+
+/** data-action du repli : bascule ouverte/fermé — re-render sobre (d-none,
+ * zéro animation, charte du parc). */
+function ucToggleRefusedHistory() {
+    ucRefusedOpen = !ucRefusedOpen;
+    renderCenterPending();
+}
+
+/**
+ * data-action « Voir le plan » d'une ligne en attente : re-lit la vue
+ * FRAÎCHE du job (le job peut avoir changé de mains depuis le rendu de la
+ * carte) puis ouvre la modale consultable (_showPlanModal — lecture
+ * seule) avec la vue MAPPÉE : stateLabel pré-calqué, le badge d'en-tête
+ * est correct dès l'ouverture. Échec de re-lecture → toast verbalisé,
+ * jamais de modale ouverte sur une vue absente.
+ */
+async function showPendingPlan(jobId) {
+    let view;
+    try {
+        view = await api.getUpdateJob(jobId);
+    } catch (error) {
+        showToast('Mise à jour', (error && error.message) || 'Erreur inconnue', 'danger');
+        return;
+    }
+    const mapped = mapJobView(view);
+    if (mapped && mapped.id) _showPlanModal(mapped);
 }
 
 // ===== Bandeau de suivi partagé =====
@@ -754,6 +903,30 @@ function ucFinishWatch(job) {
             if (ucStatus) applySystemUpdateBadge(ucStatus);
         })
         .catch(function () { /* rendu courant conservé */ });
+}
+
+/**
+ * Ré-accroche le suivi d'un job actif déjà lancé ailleurs (autre admin,
+ * autre onglet, rechargement de page) : première vue awaiting_approval,
+ * sinon blocked_host_step, de la fenêtre active du miroir. SILENCIEUX
+ * (watchJob {silent:true} — AUCUNE modale au chargement : le job est déjà
+ * montré par la carte « Plan en attente » et la carte Hub ; Review Focus 5 :
+ * jamais de modale surgissante). Un suivi en cours n'est jamais doublé
+ * (isWatchActive) ; aucun candidat → aucun appel.
+ */
+function ucReattachWatch() {
+    if (typeof isWatchActive === 'function' && isWatchActive()) return;
+    const candidate = ucActiveJobs.find(function (j) {
+        return j && j.state === 'awaiting_approval';
+    }) || ucActiveJobs.find(function (j) {
+        return j && j.state === 'blocked_host_step';
+    });
+    if (!candidate) return;
+    watchJob(mapJobView(candidate), { // vue mappée : badge correct d'emblée
+        silent: true,
+        onChange: function (job) { ucShowWatch(job); },
+        onFinish: function (job) { ucFinishWatch(job); },
+    });
 }
 
 // ===== Actions : mise à jour du Hub et des apps =====

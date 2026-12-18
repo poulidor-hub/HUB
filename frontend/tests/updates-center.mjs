@@ -10,9 +10,11 @@
  * manuel, spec §13), mapRollbackStatus (can_rollback/rollback_target),
  * jobKindLabel (libellé kind/mode), appUpdateRows (construction des lignes
  * de la liste des apps + mapping badge/état), historyRows (historique du
- * miroir), jobVerdictMessage (verdict → message/ton du panneau de suivi),
+ * miroir), pendingRows/refusedRows (plans en attente d'approbation,
+ * refus), planActionError (erreur d'action 409 + terminal),
+ * jobVerdictMessage (verdict → message/ton du panneau de suivi),
  * stepTimings (durées par étape du JSON timings, spec §15) + mapJobView
- * (timings/versions portés vers le bandeau).
+ * (timings/versions/refused/awaiting_since portés vers le bandeau).
  *
  * Usage : node frontend/tests/updates-center.mjs
  */
@@ -32,7 +34,8 @@ const modulePath = join(
     + `
 ;globalThis.__updatesCenterTest = { rollbackConfirmText, mapRollbackStatus,
     jobKindLabel, appUpdateRows, historyRows, jobVerdictMessage,
-    mapJobView, pollShouldRun, stepTimings, semverGt, checkStale };`
+    mapJobView, pollShouldRun, stepTimings, semverGt, checkStale,
+    pendingRows, refusedRows, planActionError };`
 );
 const t = globalThis.__updatesCenterTest;
 for (const [name, fn] of Object.entries(t)) {
@@ -295,6 +298,29 @@ assert.equal(hist[3].durationSec, null);
 assert.deepEqual(t.historyRows([]), []);
 assert.deepEqual(t.historyRows(null), []);
 assert.deepEqual(t.historyRows([{ id: 'z', state: null, terminal: true }]).length, 1);
+
+// ===== pendingRows / refusedRows / planActionError (approbation humaine) =====
+// Les plans en attente d'approbation et les refus du miroir → lignes du
+// centre ; décision de fermeture de modale sur erreur d'action (409).
+
+assert.deepEqual(t.pendingRows([{state:'awaiting_approval', id:'J1', kind:'hub',
+    subject:'hub', verdict:{}, versions:{from:'0.50.7',to:'0.50.8'},
+    awaiting_since:'2026-12-18T10:00:00', triggered_by:'admin'}]),
+    [{id:'J1', kindLabel:'Mise à jour du Hub', subject:'hub', fromVersion:'0.50.7',
+      toVersion:'0.50.8', triggeredBy:'admin', awaitingSince:'2026-12-18T10:00:00'}]);
+assert.deepEqual(t.pendingRows([{state:'running', id:'J2'}]), []);           // filtre
+assert.equal(t.pendingRows([{state:'awaiting_approval', id:'J3'}])[0].awaitingSince, null);
+assert.deepEqual(t.refusedRows([{terminal:true, refused:true, id:'J4', kind:'app',
+    subject:'exemple-app', finished_at:'2026-12-18T11:00:00'},
+    {terminal:true, refused:false, id:'J5'}]).map(r => r.id), ['J4']);
+assert.deepEqual(t.planActionError({terminal:true}, {status:409}), {close:true});
+assert.deepEqual(t.planActionError({terminal:false}, {status:409}), {close:false});
+assert.deepEqual(t.planActionError(null, {status:409}), {close:false});
+assert.deepEqual(t.planActionError({terminal:true}, {status:500}), {close:false});
+// mapJobView : refused/awaiting_since passés tels quels, défauts sûrs
+assert.equal(t.mapJobView({state:'cancelled', refused:true}).refused, true);
+assert.equal(t.mapJobView({state:'cancelled'}).refused, false);
+assert.equal(t.mapJobView({state:'awaiting_approval', awaiting_since:'T'}).awaiting_since, 'T');
 
 // ===== stepTimings : durées par étape du JSON timings (spec §15) =====
 // « les six étapes avec état et durée » — UpdateJobView expose le JSON du
@@ -577,6 +603,7 @@ assert.equal(ucLagChipHtml('update', '1.16.2', '1.16.1'), '');       // jamais h
 assert.equal(ucLagChipHtml('ok', '1.16.2', '1.16.1').includes('hub-badge-warning'), true);
 
 console.log('updates-center.mjs : tout est vert (rollbackConfirmText exact §13, mapRollbackStatus, '
-    + 'jobKindLabel, appUpdateRows, historyRows, jobVerdictMessage, stepTimings §15, '
+    + 'jobKindLabel, appUpdateRows, historyRows, pendingRows/refusedRows/planActionError, '
+    + 'jobVerdictMessage, stepTimings §15, '
     + 'semverGt + checkStale — gardes downgrade/périmé, engine fait foi, '
     + 'loadUpdatesCenter → Promise sur tous les chemins)');

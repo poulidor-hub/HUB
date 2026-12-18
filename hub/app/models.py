@@ -1212,6 +1212,20 @@ class UpdateJob(Base):
     # rend ; le retour manuel (tâche 3) le lit.
     restore_point = Column(Text, nullable=True)
     rollback_tags = Column(JSON, nullable=True)  # étiquettes des images conservées
+    # Plans d'approbation (tâche 1) — posées en bout de modèle car ajoutées
+    # par ALTER (migration 080) : SQLite n'insère une colonne qu'en bout de
+    # table, une base migrée et une base neuve (`create_all`) doivent être
+    # ordonnées pareil.
+    # `approval_notified` : drapeau dédié de la notification d'attente
+    # d'approbation — une seule par job (distinct du verdict notifié).
+    # Défaut côté serveur (même motif que switch_started) : identique que la
+    # table vienne de create_all ou de la migration 080.
+    approval_notified = Column(Boolean, nullable=False, default=False, server_default="false")
+    # `refused` : refus de la mise à jour, dérivé par le miroir.
+    refused = Column(Boolean, nullable=False, default=False, server_default="false")
+    # `awaiting_since` : horodatage moteur de l'entrée en attente
+    # d'approbation.
+    awaiting_since = Column(DateTime, nullable=True)
 
     def __repr__(self):
         return f"<UpdateJob {self.id} state='{self.state}'>"

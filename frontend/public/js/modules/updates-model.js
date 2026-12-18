@@ -16,7 +16,8 @@
  * awaiting_approval, blocked_host_step, running, rolling_back,
  * interrupted) et 14 étapes. Règle front : plan puis confirmation (pas
  * d'auto-approbation), polling 2 s suspendu quand l'onglet est caché,
- * plafond de suivi 2 h.
+ * plafond de suivi 2 h levé quand le job attend une action humaine
+ * (awaiting_approval, blocked_host_step).
  */
 
 // ===== Étapes du moteur (14) =====
@@ -119,12 +120,17 @@ const POLL_MAX_WAIT_MS = 2 * 60 * 60 * 1000;
 /**
  * Le tick de polling doit-il interroger le Hub ? Pur.
  * - Onglet caché → faux (le suivi est suspendu, pas arrêté) ;
- * - suivi plus vieux que le plafond (2 h) → faux (abandon, toast) ;
- * - sinon vrai. Toute visibilité inconnue → faux (par défaut prudent).
+ * - état `awaiting_approval`/`blocked_host_step` (3ᵉ paramètre
+ *   optionnel) → vrai quoi qu'il en soit du plafond : le job attend une
+ *   action humaine, le suivi ne doit pas abandonner après 2 h ;
+ * - sinon, suivi plus vieux que le plafond (2 h) → faux (abandon, toast) ;
+ *   sinon vrai. Toute visibilité inconnue → faux (par défaut prudent).
+ *   Sans état (appel 2-args historique), comportement inchangé.
  */
-function pollShouldRun(visibility, elapsedMs) {
+function pollShouldRun(visibility, elapsedMs, state) {
     if (visibility !== 'visible') return false;
     if (typeof elapsedMs !== 'number') return false;
+    if (state === 'awaiting_approval' || state === 'blocked_host_step') return true;
     return elapsedMs <= POLL_MAX_WAIT_MS;
 }
 
@@ -135,8 +141,10 @@ const TERMINAL_STATES = ['succeeded', 'failed', 'rolled_back', 'rollback_failed'
 /**
  * Traduit une vue UpdateJobView du Hub en modèle front : identité, état,
  * badge pré-calqué (stateLabel/stateClass), draperies booléennes
- * (isAwaitingApproval, isActive, isSuccess, isFailure), remedy tel quel.
- * Vue absente ou non objet → {} (les appelants testent avant d'afficher).
+ * (isAwaitingApproval, isActive, isSuccess, isFailure), remedy tel quel,
+ * refus (refused === true, défaut sûr) et horodatage d'attente
+ * (awaiting_since : string non vide sinon null). Vue absente ou non
+ * objet → {} (les appelants testent avant d'afficher).
  */
 function mapJobView(view) {
     if (!view || typeof view !== 'object') return {};
@@ -160,7 +168,10 @@ function mapJobView(view) {
         created_at: view.created_at || null,
         updated_at: view.updated_at || null,
         finished_at: view.finished_at || null,
+        awaiting_since: (typeof view.awaiting_since === 'string' && view.awaiting_since)
+            ? view.awaiting_since : null,
         terminal: terminal,
+        refused: view.refused === true,
         isAwaitingApproval: state === 'awaiting_approval',
         isActive: !terminal,
         isSuccess: state === 'succeeded',
@@ -434,8 +445,10 @@ function appUpdateRows(apps, jobs, checks, rollback) {
  * L'historique du centre : les jobs TERMINAUX du miroir (l'ordre reçu est
  * conservé — le plus récent d'abord côté backend). Chaque ligne porte le
  * badge pré-calqué, le libellé kind/mode, les versions from→to (verdict
- * puis champ versions) et la durée (finished − created, en secondes ;
- * null si les horodatages manquent ou ne se parsent pas).
+ * puis champ versions), la durée (finished − created, en secondes ;
+ * null si les horodatages manquent ou ne se parsent pas) et le drapeau
+ * `refused` (tâche 4 — un refus de confirmation est un verdict humain :
+ * le rendu le surcharge en « Refusé », cf. renderCenterHistory).
  */
 function historyRows(jobs) {
     const jobList = Array.isArray(jobs) ? jobs : [];
@@ -462,6 +475,7 @@ function historyRows(jobs) {
             stateLabel: badge.label,
             stateClass: badge.cls,
             state: job.state || '',
+            refused: job.refused === true,
             fromVersion: (typeof from === 'string' && from) ? from : null,
             toVersion: (typeof to === 'string' && to) ? to : null,
             durationSec: durationSec,
@@ -469,6 +483,80 @@ function historyRows(jobs) {
         });
     });
     return rows;
+}
+
+// ===== Plans en attente d'approbation et refus =====
+
+/**
+ * Les lignes du panneau « en attente d'approbation » du centre : les
+ * jobs du miroir à l'état `awaiting_approval` (ordre reçu conservé — le
+ * plus récent d'abord côté backend). Chaque ligne porte le libellé
+ * kind/mode, les versions from→to (verdict puis champ versions —
+ * pattern historyRows), l'auteur (triggered_by) et l'horodatage
+ * d'attente (awaiting_since, repli updated_at — le miroir remplit la
+ * colonne à l'entrée en attente, tâche 1). Pur ; jobs non concernés ou
+ * entrées dégénérées écartés, jamais de levée.
+ */
+function pendingRows(jobs) {
+    const jobList = Array.isArray(jobs) ? jobs : [];
+    const rows = [];
+    jobList.forEach(function (job) {
+        if (!job || job.state !== 'awaiting_approval') return;
+        const verdict = (job.verdict && typeof job.verdict === 'object') ? job.verdict : {};
+        const versions = (job.versions && typeof job.versions === 'object') ? job.versions : {};
+        const from = verdict.from_version || versions.from || null;
+        const to = verdict.to_version || versions.to || null;
+        rows.push({
+            id: job.id,
+            kindLabel: jobKindLabel(job.kind, job.mode),
+            subject: job.subject || '',
+            fromVersion: (typeof from === 'string' && from) ? from : null,
+            toVersion: (typeof to === 'string' && to) ? to : null,
+            triggeredBy: job.triggered_by || null,
+            awaitingSince: job.awaiting_since || job.updated_at || null,
+        });
+    });
+    return rows;
+}
+
+/**
+ * Les lignes des refus du centre : les jobs TERMINAUX du miroir dont le
+ * drapeau `refused` (tâche 4) vaut true — un refus est un verdict de
+ * confirmation, pas un échec moteur. Chaque ligne porte le libellé
+ * kind/mode, les versions from→to (verdict puis champ versions) et
+ * finished_at (moment du refus). Pur ; entrées dégénérées écartées,
+ * jamais de levée.
+ */
+function refusedRows(jobs) {
+    const jobList = Array.isArray(jobs) ? jobs : [];
+    const rows = [];
+    jobList.forEach(function (job) {
+        if (!job || !job.id || job.terminal !== true || job.refused !== true) return;
+        const verdict = (job.verdict && typeof job.verdict === 'object') ? job.verdict : {};
+        const versions = (job.versions && typeof job.versions === 'object') ? job.versions : {};
+        const from = verdict.from_version || versions.from || null;
+        const to = verdict.to_version || versions.to || null;
+        rows.push({
+            id: job.id,
+            kindLabel: jobKindLabel(job.kind, job.mode),
+            subject: job.subject || '',
+            fromVersion: (typeof from === 'string' && from) ? from : null,
+            toVersion: (typeof to === 'string' && to) ? to : null,
+            finishedAt: job.finished_at || null,
+        });
+    });
+    return rows;
+}
+
+/**
+ * Décision après une erreur d'action sur un plan (approuver / refuser)
+ * → {close} : on ne ferme la modale QUE si le Hub a répondu 409 (le job
+ * a changé sous nos pieds — déjà traité par un autre admin) ET que le
+ * job affiché est rendu terminal par la vue fraîche : tout autre cas
+ * (erreur réseau, 5xx, job encore actif) garde la modale ouverte. Pur.
+ */
+function planActionError(job, error) {
+    return { close: !!(job && job.terminal === true && error && error.status === 409) };
 }
 
 // ===== Durées par étape (spec §15) =====

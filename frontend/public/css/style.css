@@ -552,6 +552,23 @@ body {
     max-width: 380px;
 }
 
+/* Colonne de gauche du cockpit (tâche 7) : la carte Hub et la carte
+ * « Plan en attente d'approbation » empilées — la carte garde sa largeur
+ * de cockpit sans se compresser dans la colonne (flex fixe). */
+.admin-hub-cockpit-col {
+    flex: 1 1 300px;
+    min-width: 290px;
+    max-width: 380px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.admin-hub-cockpit-col > .admin-hub-cockpit {
+    flex: 0 0 auto;
+    max-width: none;
+}
+
 .admin-hub-menu {
     flex: 2 1 420px;
     min-width: 320px;

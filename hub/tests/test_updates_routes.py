@@ -317,6 +317,36 @@ async def test_get_job_detail_reads_mirror(client, admin_token,
     assert not mock.routes  # aucun appel moteur pour une lecture miroir
 
 
+async def test_job_view_exposes_refusal_fields(client, admin_token,
+                                               async_session):
+    """GET /jobs et /jobs/{id} portent `refused` et `awaiting_since` du
+    miroir : True/T pour un refus daté, False/None à défaut."""
+    await _seed_job(async_session, job_id="20261209-073500-app-refus-ab12",
+                    state="cancelled",
+                    finished_at=datetime(2026, 12, 9, 7, 35, 0),
+                    refused=True,
+                    awaiting_since=datetime(2026, 12, 9, 7, 33, 0))
+    await _seed_job(async_session, job_id="20261209-073600-app-sans-cd34")
+    headers = get_auth_header(admin_token)
+    r = await client.get(f"{PREFIX}/jobs", headers=headers)
+    assert r.status_code == 200
+    jobs = {j["id"]: j for j in r.json()["jobs"]}
+    # Refus daté : les deux champs du miroir exposés tels quels.
+    refused = jobs["20261209-073500-app-refus-ab12"]
+    assert refused["refused"] is True
+    assert refused["awaiting_since"] == "2026-12-09T07:33:00"
+    # Ligne sans refus : défauts de la vue.
+    plain = jobs["20261209-073600-app-sans-cd34"]
+    assert plain["refused"] is False
+    assert plain["awaiting_since"] is None
+    # Détail : même exposition.
+    r = await client.get(f"{PREFIX}/jobs/20261209-073500-app-refus-ab12",
+                         headers=headers)
+    assert r.status_code == 200
+    assert r.json()["refused"] is True
+    assert r.json()["awaiting_since"] == "2026-12-09T07:33:00"
+
+
 # ── Passthrough moteur (suivi temps réel) ───────────────────────────────────
 
 
