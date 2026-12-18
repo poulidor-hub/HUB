@@ -882,6 +882,7 @@ async def test_cli_job_discovered_awaiting_notifies(async_session):
     assert row.triggered_by is None
     assert row.approval_notified is True
     assert "soumis par" not in msgs[0].body
+    assert msgs[0].title == "Plan de mise à jour de « exemple-app » en attente d'approbation"
 
 
 # ── Cadence ─────────────────────────────────────────────────────────────────
