@@ -208,18 +208,173 @@ var WORKSHOP_STEPS = {
         { key: 'cleanup', label: 'Suppression de la config' }
     ]
 };
-var WORKSHOP_POLL_MS = 2000;
-var WORKSHOP_MAX_WAIT_MS = 20 * 60 * 1000;
+// Temps réel (Task 4, plan 19/12/2026) : le poll 2 s×20 min est SUPPRIMÉ.
+// La progression arrive par `sse:workshop_op_changed` (ciblé admins, émis à
+// chaque transition par workshop_service — contrat : routes/events.py). Le
+// handler refetch le statut (la donnée de l'event ne sert qu'à déclencher,
+// pattern Task 3) et met à jour la modale + le bandeau AppHealthActivity via
+// les chemins existants. Reste un poll de SECOURS 30 s, armé SEULEMENT tant
+// qu'une opération est connue active (fallback Review Focus 1 : un event
+// manqué — reconnexion SSE — est rattrapé par la boucle de secours, qui
+// constate l'absence d'opération active au refetch et termine proprement).
+var WORKSHOP_FALLBACK_POLL_MS = 30000;
+var WORKSHOP_REFRESH_DEBOUNCE_MS = 250;
 var WORKSHOP_POLL_MAX_ERRORS = 5;
 var WORKSHOP_LABELS = {
     create: 'Création de l\'atelier', update: 'Mise à jour de l\'atelier',
     ship: 'Déploiement en production', remove: 'Suppression de l\'atelier'
 };
-var _workshopPollTimer = null;
+var _workshopFallbackTimer = null;
+var _workshopRefreshTimer = null;
 var _workshopPollErrors = 0;
-// Slug de l'opération atelier suivie — closeWorkshopModal lève l'activité
-// App Santé correspondante même si le timer a déjà été arrêté (succès/échec).
-var _workshopPollSlug = null;
+// Opération atelier suivie — closeWorkshopModal lève l'activité App Santé
+// correspondante même si les timers ont déjà été arrêtés (succès/échec).
+var _workshopFollowSlug = null;
+var _workshopFollowOperation = null;
+
+function _stopWorkshopFollow() {
+    // Arrêt complet du suivi : secours + slug/opération (le debounce est
+    // annulé séparément via _clearWorkshopRefresh).
+    if (_workshopFallbackTimer) {
+        clearInterval(_workshopFallbackTimer);
+        _workshopFallbackTimer = null;
+    }
+    _workshopFollowSlug = null;
+    _workshopFollowOperation = null;
+}
+
+function _clearWorkshopRefresh() {
+    if (_workshopRefreshTimer) {
+        clearTimeout(_workshopRefreshTimer);
+        _workshopRefreshTimer = null;
+    }
+}
+
+function _startWorkshopFallback() {
+    // UN seul timer de secours, actif seulement tant qu'une opération est
+    // connue active (event started/running ou déclenchement local).
+    if (_workshopFallbackTimer) return;
+    _workshopFallbackTimer = setInterval(function() {
+        if (!_workshopFollowSlug) { _stopWorkshopFollow(); return; }
+        _workshopTick(_workshopFollowSlug, _workshopFollowOperation, false);
+    }, WORKSHOP_FALLBACK_POLL_MS);
+}
+
+function _scheduleWorkshopRefresh() {
+    // Debounce court : started + running (et souvent la 1re étape) arrivent
+    // rapprochés à la création → un seul refetch.
+    _clearWorkshopRefresh();
+    _workshopRefreshTimer = setTimeout(function() {
+        _workshopRefreshTimer = null;
+        if (!_workshopFollowSlug) return;
+        _workshopTick(_workshopFollowSlug, _workshopFollowOperation, false);
+    }, WORKSHOP_REFRESH_DEBOUNCE_MS);
+}
+
+// Pose le bandeau d'activité de la vignette App Santé (même progression que
+// la modale : étape courante → « n/total » + barre ; étape inconnue → sans
+// step/total). Les échelons viennent du REFETCH (payload /workshop/status),
+// pas du payload SSE.
+function _setWorkshopActivity(slug, operation, cur) {
+    if (typeof window.AppHealthActivity !== 'object') return;
+    var steps = WORKSHOP_STEPS[operation] || [];
+    var idx = -1;
+    for (var i = 0; i < steps.length; i++) {
+        if (steps[i].key === cur.current_step) { idx = i; break; }
+    }
+    var act = { label: (WORKSHOP_LABELS[operation] || 'Atelier') + '…' };
+    if (idx >= 0) {
+        act.detail = steps[idx].label;
+        act.step = idx + 1;
+        act.total = steps.length;
+    } else if (cur.current_step) {
+        act.detail = cur.current_step;
+    }
+    window.AppHealthActivity.set(slug, act);
+}
+
+// Refetch du statut + rendu : la modale (si ouverte), le bandeau, et la
+// détection de fin (event done|failed, verdict vu au refetch, ou opération
+// devenue inconnue = event manqué rattrapé par le secours).
+async function _workshopTick(slug, operation, isFinalEvent) {
+    if (!slug) return;
+    try {
+        var payload = await api.getWorkshopStatus(slug);
+        _workshopPollErrors = 0;
+        var cur = payload && payload.current;
+        var modal = document.getElementById('appsHealthModal');
+        if (modal) {
+            var body = _renderWorkshopBody(slug, operation, payload);
+            var bodyEl = modal.querySelector('.modal-body');
+            if (bodyEl) bodyEl.innerHTML = body + '<button class="btn btn-sm btn-secondary" data-action="closeWorkshopModal">Fermer</button>';
+        }
+        var finished = isFinalEvent || !cur
+            || cur.status === 'success' || cur.status === 'failed';
+        if (!finished && cur) {
+            _setWorkshopActivity(slug, operation, cur);
+            return;
+        }
+        // Fin : lève le bandeau, arrête le suivi (secours compris), et
+        // rafraîchit la vue santé (chip atelier après create/ship/remove…).
+        if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
+        _stopWorkshopFollow();
+        if (typeof loadAppsHealth === 'function') loadAppsHealth();
+        if (cur) {
+            var ok = cur.status === 'success';
+            showToast('Atelier', (WORKSHOP_LABELS[operation] || 'Atelier')
+                + (ok ? ' : succès' : ' : échec'), ok ? 'success' : 'danger');
+        }
+    } catch (e) {
+        if (e && e.status === 403) {
+            // 403 : session refusée — suivi arrêté.
+            _clearWorkshopRefresh();
+            _stopWorkshopFollow();
+            if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
+            console.warn('Atelier : accès refusé (403) — suivi arrêté.');
+            return;
+        }
+        _workshopPollErrors++;
+        if (_workshopPollErrors >= WORKSHOP_POLL_MAX_ERRORS) {
+            _clearWorkshopRefresh();
+            _stopWorkshopFollow();
+            // Suivi arrêté faute de réponses : lève le bandeau.
+            if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
+            showToast('Atelier', 'Erreur de suivi : ' + e.message, 'danger');
+        }
+    }
+}
+
+// Handler `sse:workshop_op_changed` — la donnée (payload SSE) ne sert qu'à
+// déclencher : le rendu vient du refetch du statut (jamais de patch DOM
+// depuis le payload). Le backend sérialise les opérations (lock global) :
+// une seule opération atelier est active à la fois, le suivi suit la dernière
+// transition connue.
+function _onWorkshopOpChanged(data) {
+    if (!data || !data.slug) return;
+    if (data.status === 'done' || data.status === 'failed') {
+        _clearWorkshopRefresh();
+        if (_workshopFollowSlug === data.slug) {
+            // Suivi actif sur cette opération : dernier refetch pour l'état
+            // final de la modale (fin complète dans _workshopTick).
+            _workshopTick(data.slug, _workshopFollowOperation, true);
+        } else {
+            // Opération d'un autre admin / hubctl : lève le bandeau si posé
+            // et rafraîchit la vue santé (le chip atelier a pu disparaître).
+            if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(data.slug);
+            if (typeof loadAppsHealth === 'function') loadAppsHealth();
+        }
+        return;
+    }
+    // started|running : opération (re)connue active → secours armé + refresh.
+    _workshopFollowSlug = data.slug;
+    if (data.operation) _workshopFollowOperation = data.operation;
+    _startWorkshopFallback();
+    _scheduleWorkshopRefresh();
+}
+
+// hub-events.js est chargé avant workshop-ui.js (cf. index.html) :
+// l'abonnement top-level est garanti (pattern apps-health.js / Task 1).
+HubEvents.on('sse:workshop_op_changed', _onWorkshopOpChanged);
 
 function _renderWorkshopSteps(steps, current, status) {
     var idx = -1;
@@ -257,98 +412,29 @@ function _renderWorkshopBody(slug, operation, payload) {
 }
 
 function closeWorkshopModal() {
-    if (_workshopPollTimer) { clearInterval(_workshopPollTimer); _workshopPollTimer = null; }
+    _clearWorkshopRefresh();
     // Fermer le modal est un chemin de sortie de l'opération : lève le bandeau
-    // d'activité de la vignette (apps-health.js) quoi qu'il arrive.
-    if (_workshopPollSlug && typeof window.AppHealthActivity === 'object') {
-        window.AppHealthActivity.clear(_workshopPollSlug);
-        _workshopPollSlug = null;
+    // d'activité de la vignette (apps-health.js) et ARRÊTE le suivi (secours
+    // compris) quoi qu'il arrive. Un event started/running ultérieur ré-armerait
+    // le suivi (self-healing).
+    if (_workshopFollowSlug && typeof window.AppHealthActivity === 'object') {
+        window.AppHealthActivity.clear(_workshopFollowSlug);
     }
+    _stopWorkshopFollow();
     var m = document.getElementById('appsHealthModal');
     if (m) m.remove();
 }
 
 function openWorkshopModal(slug, operation, operationId) {
     var title = WORKSHOP_LABELS[operation] || 'Atelier';
-    var modal = _showModal(title, '<div class="text-center"><span class="spinner-border"></span></div>');
-    var startedAt = Date.now();
-    if (_workshopPollTimer) clearInterval(_workshopPollTimer);
+    _showModal(title, '<div class="text-center"><span class="spinner-border"></span></div>');
+    // Suivi par events + secours 30 s (plus de poll 2 s) : premier refetch
+    // immédiat (debounce court), puis chaque transition via HubEvents.
     _workshopPollErrors = 0;
-    // Suivi du slug pour closeWorkshopModal (levée du bandeau App Santé).
-    _workshopPollSlug = slug;
-    _workshopPollTimer = setInterval(async function() {
-        if (!document.getElementById('appsHealthModal')) {
-            clearInterval(_workshopPollTimer);
-            _workshopPollTimer = null;
-            // Modal disparu (fermé autrement) : la vignette ne doit pas
-            // garder un bandeau d'activité orphelin.
-            if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
-            return;
-        }
-        try {
-            var payload = await api.getWorkshopStatus(slug);
-            _workshopPollErrors = 0;
-            var cur = payload && payload.current;
-            var body = _renderWorkshopBody(slug, operation, payload);
-            var bodyEl = modal.querySelector('.modal-body');
-            if (bodyEl) bodyEl.innerHTML = body + '<button class="btn btn-sm btn-secondary" data-action="closeWorkshopModal">Fermer</button>';
-            if (cur && (cur.status === 'success' || cur.status === 'failed')) {
-                clearInterval(_workshopPollTimer); _workshopPollTimer = null;
-                // Fin de l'opération : lève le bandeau d'activité de la vignette.
-                if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
-                if (typeof loadAppsHealth === 'function') loadAppsHealth();
-                if (cur.status === 'success') {
-                    showToast('Atelier', WORKSHOP_LABELS[operation] + ' : succès', 'success');
-                } else {
-                    showToast('Atelier', WORKSHOP_LABELS[operation] + ' : échec', 'danger');
-                }
-            } else if (cur) {
-                // Opération en cours : le bandeau d'activité de la vignette App
-                // Santé suit la même progression que le modal (étape courante →
-                // « n/total » + barre ; étape inconnue → sans step/total).
-                if (typeof window.AppHealthActivity === 'object') {
-                    var steps = WORKSHOP_STEPS[operation] || [];
-                    var idx = -1;
-                    for (var i = 0; i < steps.length; i++) {
-                        if (steps[i].key === cur.current_step) { idx = i; break; }
-                    }
-                    var act = { label: (WORKSHOP_LABELS[operation] || 'Atelier') + '…' };
-                    if (idx >= 0) {
-                        act.detail = steps[idx].label;
-                        act.step = idx + 1;
-                        act.total = steps.length;
-                    } else if (cur.current_step) {
-                        act.detail = cur.current_step;
-                    }
-                    window.AppHealthActivity.set(slug, act);
-                }
-            }
-            if (Date.now() - startedAt > WORKSHOP_MAX_WAIT_MS) {
-                clearInterval(_workshopPollTimer); _workshopPollTimer = null;
-                // Suivi abandonné : lève le bandeau (l'opération continue côté
-                // backend mais n'est plus suivie ici).
-                if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
-                showToast('Atelier', 'Suivi interrompu après 20 min — vérifiez le statut manuellement.', 'warning');
-            }
-        } catch (e) {
-            if (e && e.status === 403) {
-                // 403 : session refusée — poll arrêté.
-                clearInterval(_workshopPollTimer);
-                _workshopPollTimer = null;
-                if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
-                console.warn('Atelier : accès refusé (403) — suivi arrêté.');
-                return;
-            }
-            _workshopPollErrors++;
-            if (_workshopPollErrors >= WORKSHOP_POLL_MAX_ERRORS) {
-                clearInterval(_workshopPollTimer);
-                _workshopPollTimer = null;
-                // Suivi arrêté faute de réponses : lève le bandeau.
-                if (typeof window.AppHealthActivity === 'object') window.AppHealthActivity.clear(slug);
-                showToast('Atelier', 'Erreur de suivi : ' + e.message, 'danger');
-            }
-        }
-    }, WORKSHOP_POLL_MS);
+    _workshopFollowSlug = slug;
+    _workshopFollowOperation = operation;
+    _startWorkshopFallback();
+    _scheduleWorkshopRefresh();
 }
 
 // ─── Configuration du dépôt git (modale) ──────────────────────────────

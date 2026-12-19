@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor)
 
-"""Routes atelier — cycle create/update/ship/remove piloté depuis la vue santé."""
+"""Routes atelier — cycle create/update/ship/remove piloté depuis la vue santé.
+
+Temps réel (Task 4, plan 19/12/2026) : chaque opération démarrée ici via
+`start_workshop_operation` émet `workshop_op_changed` à chaque transition
+(started/running/étape/verdict, ciblé admins) — émission dans le service,
+CONTRAT documenté dans routes/events.py (section ciblés admins). Le front
+s'abonne via HubEvents.on('sse:workshop_op_changed') (workshop-ui.js),
+le poll 2 s est supprimé (secours 30 s tant qu'une opération est active).
+"""
 import logging
 import time
 

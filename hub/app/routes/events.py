@@ -519,7 +519,17 @@ async def event_stream(request: Request):
     - `vpn_changed` : mutation VPN WireGuard (action: toggled|peer_added|
       peer_deleted|peer_toggled — MUTATIONS uniquement, les lectures
       n'émettent pas ; le poll métriques 10 s du front reste en secours ;
-      émetteur : routes/vpn.py).
+      émetteur : routes/vpn.py) ;
+    - `workshop_op_changed` : progression d'une opération atelier
+      (slug, operation: create|update|ship|remove|recreate,
+      status: started|running|done|failed, current_step) — émis par
+      workshop_service à CHAQUE transition observable : création de
+      l'opération (`started`), prise en charge du dispatch (`running`),
+      changement d'étape (`running` + step), verdict (`done`|`failed`,
+      annulation comprise). Remplace le poll 2 s×20 min du front
+      (supprimé) ; un poll de secours 30 s reste armé tant qu'une
+      opération est connue active. Émetteur : app/workshop_service.py
+      (import local, pattern health_checker.py:466).
 
     **Supprimés (zéro émission restante) :** `audit_updated`,
     `active_users_changed`, `stats_updated`, `snapshot_*`, `profiles_updated`,
