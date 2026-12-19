@@ -272,7 +272,9 @@ async function createSnapshot() {
         const data = await api.request('/admin/snapshots/', { method: 'POST' });
         showToast('Snapshot', 'Snapshot declenche !', 'success');
         loadSnapshots();
-        startProgressPolling();
+        // Premier refetch du statut (l'émission « running » du moteur
+        // confirmera) : arme le secours 10 s dès qu'un snapshot est vu en cours.
+        refetchSnapshotProgress();
     } catch (e) {
         showToast('Erreur', e.message || 'Echec creation snapshot', 'danger');
     }
@@ -476,38 +478,71 @@ async function saveSnapshotConfig() {
     }
 }
 
-let _progressPollTimer = null;
+// ─── Progression snapshot : event SSE `snapshot_progress` + secours 10 s ──
+// La progression arrive par `snapshot_progress` (ciblé admins — émis par
+// snapshot_engine.py après chaque commit de progression, throttle ≥ 2 s).
+// Chaque event → refetch du statut in-progress : le GET /admin/snapshots/
+// in-progress reste la source de vérité (la donnée de l'event ne patche
+// pas le DOM). Le poll 2 s historique est supprimé ; un secours 10 s
+// reste armé SEULEMENT tant qu'un snapshot est connu en cours (event
+// manqué — reconnexion SSE — rattrapé par le secours, miroir du pattern
+// workshop de workshop-ui.js).
 
-function startProgressPolling() {
+const SNAPSHOT_FALLBACK_POLL_MS = 10000;
+let _progressPollTimer = null;
+let _snapshotInProgress = false;
+
+function _armProgressFallback() {
     if (_progressPollTimer) return;
-    _progressPollTimer = setInterval(async () => {
-        try {
-            const data = await api.request('/admin/snapshots/in-progress');
-            const container = document.getElementById('snapshotProgressContainer');
-            const bar = document.getElementById('snapshotProgressBar');
-            const label = document.getElementById('snapshotProgressLabel');
-            if (data.status === 'idle') {
-                if (container) container.classList.add('d-none');
-                if (bar) bar.style.width = '0%';
-                if (label) label.textContent = '';
-                clearInterval(_progressPollTimer);
-                _progressPollTimer = null;
-                if (typeof loadSnapshots === 'function') loadSnapshots();
-            } else {
-                if (container) container.classList.remove('d-none');
-                if (bar) bar.style.width = `${data.progress_percent}%`;
-                if (label) label.textContent = `${SNAPSHOT_STEP_LABELS[data.progress_step] || data.progress_step} (${data.progress_percent}%)`;
-            }
-        } catch (e) {
-            if (e && e.status === 403) {
-                // 403 : session refusée — poll arrêté.
-                clearInterval(_progressPollTimer);
-                _progressPollTimer = null;
-                console.warn('Snapshots : accès refusé (403) — polling arrêté.');
-            }
-        }
-    }, 2000);
+    _progressPollTimer = setInterval(refetchSnapshotProgress, SNAPSHOT_FALLBACK_POLL_MS);
 }
+
+function _stopProgressFallback() {
+    if (_progressPollTimer) {
+        clearInterval(_progressPollTimer);
+        _progressPollTimer = null;
+    }
+}
+
+function applySnapshotProgress(data) {
+    const container = document.getElementById('snapshotProgressContainer');
+    const bar = document.getElementById('snapshotProgressBar');
+    const label = document.getElementById('snapshotProgressLabel');
+    if (data.status === 'idle') {
+        // Plus rien en cours : fin du suivi (secours compris) + liste à jour.
+        _snapshotInProgress = false;
+        _stopProgressFallback();
+        if (container) container.classList.add('d-none');
+        if (bar) bar.style.width = '0%';
+        if (label) label.textContent = '';
+        if (typeof loadSnapshots === 'function') loadSnapshots();
+    } else {
+        // Snapshot (re)connu actif → secours armé + barre à jour.
+        _snapshotInProgress = true;
+        _armProgressFallback();
+        if (container) container.classList.remove('d-none');
+        if (bar) bar.style.width = `${data.progress_percent}%`;
+        if (label) label.textContent = `${SNAPSHOT_STEP_LABELS[data.progress_step] || data.progress_step} (${data.progress_percent}%)`;
+    }
+}
+
+async function refetchSnapshotProgress() {
+    try {
+        const data = await api.request('/admin/snapshots/in-progress');
+        applySnapshotProgress(data);
+    } catch (e) {
+        if (e && e.status === 403) {
+            // 403 : session refusée — suivi arrêté.
+            _snapshotInProgress = false;
+            _stopProgressFallback();
+            console.warn('Snapshots : accès refusé (403) — rafraîchissement arrêté.');
+        }
+    }
+}
+
+// hub-events.js est chargé avant admin-snapshots.js (cf. index.html) :
+// l'abonnement top-level est garanti (pattern apps-health.js).
+HubEvents.on('sse:snapshot_progress', refetchSnapshotProgress);
 
 function escapeHtml(str) {
     if (!str) return '';
@@ -525,5 +560,6 @@ function formatDate(dateStr) {
 
 
 // Ne pas utiliser DOMContentLoaded — le chargement est gere par showPage()
-// Les fonctions loadSnapshots(), loadSnapshotConfig(), startProgressPolling()
+// Les fonctions loadSnapshots(), loadSnapshotConfig(), refetchSnapshotProgress()
 // sont globales et appelees par auth-navigation.js au moment du showPage('snapshots')
+// et par app-backups.js à l'ouverture de l'atelier backups (onglet snapshots).

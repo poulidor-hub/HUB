@@ -914,6 +914,20 @@ async def _log_error_to_db(
             )
             db.add(error_log)
             await db.commit()
+            # audit_updated aux admins (Task 6 temps réel Hub, ciblé admins —
+            # Review Focus 2) : de nouvelles entrées d'erreurs viennent
+            # d'être committées. L'ACQUITTEMENT n'émet PAS ici : il a déjà
+            # son event errors_acknowledged (routes/audit.py). Import local
+            # (pattern health_checker.py:466), best-effort : une panne SSE
+            # ne fait jamais échouer la journalisation.
+            try:
+                from app.routes.events import send_to_admins
+                await send_to_admins("audit_updated", {
+                    "action": "new_errors",
+                    "count": 1,
+                })
+            except Exception as sse_error:
+                logger.warning(f"⚠️ Notification audit_updated non délivrée: {sse_error}")
             logger.debug(f"📝 Erreur {error_code} loggée: {request.url.path}")
     except Exception as log_error:
         logger.warning(f"⚠️ Erreur lors du logging d'erreur: {log_error}")

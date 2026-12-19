@@ -1266,6 +1266,29 @@ async function loadAuditPageUptime() {
     }
 }
 
+// ─── SSE audit_updated : refresh de l'onglet audit visible ───────────
+// `audit_updated` (ciblé admins — émis à l'écriture de nouvelles entrées
+// d'erreurs, _log_error_to_db dans hub/app/main.py) : rafraîchit la vue
+// d'ensemble + l'onglet audit visible via loadAuditPageData(). Hors page
+// audit : no-op — l'ouverture de la page refetch déjà (fallback Review
+// Focus 1). Debounce 250 ms : les rafales d'erreurs ne déclenchent qu'un
+// refresh (miroir du pattern admin-routing.js). hub-events.js est chargé
+// avant audit-page.js (cf. index.html) : l'abonnement top-level est
+// garanti.
+let _auditSseTimer = null;
+
+function onSSEAuditUpdated() {
+    if (currentPage !== 'audit') return; // no-op hors page audit
+    if (_auditSseTimer) clearTimeout(_auditSseTimer);
+    _auditSseTimer = setTimeout(async () => {
+        _auditSseTimer = null;
+        await loadAuditPageData();
+    }, 250);
+}
+
+// hub-events.js est chargé avant audit-page.js (cf. index.html).
+HubEvents.on('sse:audit_updated', onSSEAuditUpdated);
+
 // Dispose des graphiques quand leur onglet est quitté (anti-fuite)
 document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('#auditPageTabs [data-bs-toggle="tab"]').forEach(btn => {
@@ -1282,14 +1305,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const target = e.target.getAttribute('data-bs-target');
             if (target === '#auditPageUptime') {
                 if (uptimePollTimer) clearInterval(uptimePollTimer);
-                // Secours si le SSE audit_updated est down : rafraîchissement minute
+                // Secours si un audit_updated est manqué (reconnexion SSE) :
+                // rafraîchissement minute de l'onglet uptime.
                 uptimePollTimer = setInterval(loadAuditPageUptime, 60000);
             }
             // Re-render à l'affichage : les graphiques de ces onglets sont
-            // disposés au hidden ; un re-render effectué pendant l'onglet
-            // caché (SSE audit_updated) produit un canvas à largeur ~0
-            // (graphique « écrasé »). En re-rendant ICI, le conteneur est
-            // visible → dimensions correctes.
+            // disposés au hidden ; un re-render effectué pendant que
+            // l'onglet est caché (refresh audit_updated d'un autre onglet
+            // actif, loadAuditPageData rafraîchissant toujours la vue
+            // d'ensemble) produit un canvas à largeur ~0 (graphique
+            // « écrasé »). En re-rendant ICI, le conteneur est visible →
+            // dimensions correctes.
             if (target === '#auditPageOverview') loadAuditPageOverview();
             if (target === '#auditPageApps') loadAuditPageApps();
         });

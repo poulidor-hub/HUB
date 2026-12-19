@@ -530,6 +530,29 @@ async def event_stream(request: Request):
       (supprimé) ; un poll de secours 30 s reste armé tant qu'une
       opération est connue active. Émetteur : app/workshop_service.py
       (import local, pattern health_checker.py:466).
+    - `snapshot_progress` : progression d'un snapshot complet du Hub
+      (status: idle|running|done|failed, progress_percent,
+      duration_human — durée créée→terminée, format « 42s » / « 5m 12s » /
+      « 1h 02m »). Émis par snapshot_engine après CHAQUE commit de
+      progression : démarrage (running), chaque étape (pg_dump→upload),
+      verdict (done|failed, toujours émis — le throttle ne s'applique
+      qu'aux étapes). Throttle ≥ 2 s : les changements de progression
+      rapprochés sont ABANDONNÉS (jamais de martèlement — le refetch front
+      et son secours rattrapent l'état réel). `idle` n'est jamais émis :
+      c'est le « rien en cours » du GET /api/admin/snapshots/in-progress,
+      la source de vérité que le front refetch à chaque event. Remplace le
+      poll 2 s de progression du front (supprimé) : un secours 10 s reste
+      armé tant qu'un snapshot est connu en cours. Émetteur :
+      app/snapshot_engine.py (import local, pattern health_checker.py:466).
+    - `audit_updated` : de nouvelles entrées d'erreurs ont été écrites
+      (action: new_errors, count — entrées portées par cet event, 1 par
+      écriture) — émis par _log_error_to_db (site unique d'insertion
+      ErrorLog) après le commit de la ligne : toute erreur HTTP ≥ 400
+      loguée (hors exclusions 404 non-API et 401 du flux SSE). Ne couvre
+      PAS l'acquittement : `errors_acknowledged` (ci-dessus) existe déjà.
+      Le front rafraîchit l'onglet audit visible (debounce 250 ms, no-op
+      hors page audit) ; le poll minute de l'onglet uptime reste en
+      secours. Émetteur : app/main.py (import local).
 
     **Ciblés soumetteur + admins (send_to_user du soumetteur résolu du
     `triggered_by` du miroir + fan-out send_to_admins) :**
@@ -561,9 +584,11 @@ async def event_stream(request: Request):
       garde d'idempotence sur les doublons (même (job_id, state) dans
       une fenêtre courte).
 
-    **Supprimés (zéro émission restante) :** `audit_updated`,
-    `active_users_changed`, `stats_updated`, `snapshot_*`, `profiles_updated`,
-    `users_updated`, `account_request_form_config_updated` (zéro consommateur).
+    **Supprimés (zéro émission restante) :** `active_users_changed`,
+    `stats_updated`, `profiles_updated`, `users_updated`,
+    `account_request_form_config_updated` (zéro consommateur).
+    (`audit_updated` et `snapshot_progress`, historiquement listés ici,
+    sont de retour — cf. section ciblés admins ci-dessus.)
 
     Transport (trois types, toujours présents) :
     - `connected` : envoyé en tête de flux, dès l'établissement de la connexion

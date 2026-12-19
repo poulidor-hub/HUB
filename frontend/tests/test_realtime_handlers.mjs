@@ -40,6 +40,13 @@
  *     inchangés, verdict → traitement centre UNE fois (garde
  *     d'idempotence sur les doublons), verdict d'un job NON watché →
  *     2ᵉ jambe du pont (le centre se rafraîchit quand même).
+ *  G. snapshot_progress + audit_updated (Task 6) : abonnements
+ *     admin-snapshots.js / audit-page.js, event snapshot → refetch du
+ *     statut in-progress (poll 2 s SUPPRIMÉ, secours 10 s armé seulement
+ *     tant qu'un snapshot est connu en cours — miroir du pattern workshop),
+ *     event audit → refresh de l'onglet audit visible (no-op hors page,
+ *     60 s de l'onglet uptime CONSERVÉ en fallback), commentaire mort
+ *     « SSE audit_updated supprimé » remplacé.
  *
  * Usage : node frontend/tests/test_realtime_handlers.mjs
  */
@@ -246,6 +253,13 @@ globalThis.applySystemUpdateBadge = () => {};
 (0, eval)(src('updates-model.js'));
 (0, eval)(src('admin-app-deploy.js'));
 (0, eval)(src('updates-center.js'));
+// Task 6 : modules porteurs de snapshot_progress + audit_updated (ordre
+// index.html : hub-events → … → audit-page → admin-snapshots, tous APRÈS
+// hub-events.js → abonnements top-level garantis). Les espions
+// loadSnapshots / loadAuditPageData sont posés APRÈS chargement (les
+// appels des handlers résolvent les globales à l'exécution).
+(0, eval)(src('audit-page.js'));
+(0, eval)(src('admin-snapshots.js'));
 
 let failures = 0;
 const check = (label, fn) => {
@@ -269,8 +283,10 @@ const EXPECTED_EVENTS = [
     'sse:vpn_changed',
     'sse:workshop_op_changed',
     'sse:update_job_changed',
+    'sse:snapshot_progress',
+    'sse:audit_updated',
 ];
-check('A : les 6 abonnements HubEvents.on sont enregistrés par les modules porteurs', () => {
+check('A : les 9 abonnements HubEvents.on sont enregistrés par les modules porteurs', () => {
     for (const ev of EXPECTED_EVENTS) {
         assert.ok(
             bus.subscriptions.some((s) => s.event === ev),
@@ -696,6 +712,164 @@ await sleep(40);
 check('F6b : doublon verdict non watché → garde d’idempotence', () => {
     assert.equal(calls.updatesStatus, beforeCli.status + 1, 'toujours UN SEUL traitement');
     assert.equal(calls.getJob.length, beforeCli.getJob + 1, 'pas de second fetch de vue');
+});
+
+await sleep(300); // laisse les micro-tâches résiduelles retomber sans exception
+
+// ===== G. snapshot_progress + audit_updated (Task 6) =====
+
+// Espions posés APRÈS chargement : les handlers résolvent ces globales au
+// moment de l'appel — le harnais observe SANS exécuter les vrais loaders
+// (leurs API/renders sont couverts par les tests de rendu dédiés).
+let loadSnapshotsCalls = 0;
+globalThis.loadSnapshots = () => { loadSnapshotsCalls++; };
+let auditRefreshes = 0;
+globalThis.loadAuditPageData = () => { auditRefreshes++; return Promise.resolve(); };
+
+// Éléments de la barre de progression snapshot (recordés pour les asserts)
+const containerState = { hidden: 0, shown: 0 };
+const snapshotProgressEls = {
+    container: {
+        classList: {
+            add: (cls) => { if (cls === 'd-none') containerState.hidden++; },
+            remove: (cls) => { if (cls === 'd-none') containerState.shown++; },
+            toggle() {},
+            contains: () => false,
+        },
+    },
+    bar: { style: {} },
+    label: { textContent: '' },
+};
+const prevGetElementById = globalThis.document.getElementById;
+globalThis.document.getElementById = (id) => {
+    if (id === 'snapshotProgressContainer') return snapshotProgressEls.container;
+    if (id === 'snapshotProgressBar') return snapshotProgressEls.bar;
+    if (id === 'snapshotProgressLabel') return snapshotProgressEls.label;
+    return prevGetElementById(id);
+};
+
+// Stub du refetch du statut in-progress (la vue du BACKEND fait foi : le
+// handler décide du refetch depuis l'event, mais rend depuis la réponse).
+let snapshotInProgressReply = { status: 'idle', progress_percent: 0 };
+let snapProgressFetches = 0;
+const prevApiRequest = globalThis.api.request;
+globalThis.api.request = async (path) => {
+    if (String(path).includes('/admin/snapshots/in-progress')) {
+        snapProgressFetches++;
+        return snapshotInProgressReply;
+    }
+    return prevApiRequest(path);
+};
+
+const snapshotsSrc = src('admin-snapshots.js');
+const auditPageSrc = src('audit-page.js');
+const active10s = () => timers.created.filter(
+    (t) => t.ms === 10000 && !timers.cleared.includes(t.id));
+
+check('G1 : admin-snapshots ET audit-page s’abonnent via HubEvents.on', () => {
+    assert.ok(snapshotsSrc.includes("HubEvents.on('sse:snapshot_progress'"),
+        'abonnement top-level sse:snapshot_progress manquant dans admin-snapshots.js');
+    assert.ok(auditPageSrc.includes("HubEvents.on('sse:audit_updated'"),
+        'abonnement top-level sse:audit_updated manquant dans audit-page.js');
+    assert.ok(
+        bus.subscriptions.some((s) => s.event === 'sse:snapshot_progress'),
+        'admin-snapshots.js non enregistré sur le bus');
+    assert.ok(
+        bus.subscriptions.some((s) => s.event === 'sse:audit_updated'),
+        'audit-page.js non enregistré sur le bus');
+});
+
+check('G2a : statique — poll 2 s de progression SUPPRIMÉ, secours 10 s conditionnel', () => {
+    assert.ok(!snapshotsSrc.includes('startProgressPolling'),
+        'startProgressPolling résiduel (poll 2 s)');
+    assert.ok(snapshotsSrc.includes('setInterval(refetchSnapshotProgress, SNAPSHOT_FALLBACK_POLL_MS)'),
+        'le secours doit armer refetchSnapshotProgress (10 s)');
+    assert.ok(snapshotsSrc.includes('SNAPSHOT_FALLBACK_POLL_MS = 10000'),
+        'secours 10 s manquant (miroir du pattern workshop)');
+    // Le poll 2 s d'attente post-RESTAURATION (health check reboot) reste,
+    // lui, légitime (poll « attente reboot » exempté par le plan).
+    assert.ok(snapshotsSrc.includes("/api/health"),
+        'le poll d’attente post-restauration doit rester');
+    assert.ok(!src('app-backups.js').includes('startProgressPolling'),
+        'app-backups.js appelle encore startProgressPolling');
+});
+
+check('G2b : aucun secours tant qu’aucun snapshot n’est connu en cours', () => {
+    assert.deepEqual(active10s(), [],
+        'secours 10 s créé sans snapshot connu en cours');
+});
+
+// Event « running » d’un snapshot lancé (par un autre admin ou le
+// scheduler) : le refetch porte l’état réel → barre rendue + secours armé.
+snapshotInProgressReply = { status: 'running', progress_percent: 45, progress_step: 'app_backups' };
+const beforeG2 = snapProgressFetches;
+emit('snapshot_progress', { status: 'running', progress_percent: 45, duration_human: '1m 12s' });
+await sleep(20);
+
+check('G2c : event snapshot → refetch in-progress (barre rendue), secours 10 s armé', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(snapProgressFetches, beforeG2 + 1,
+        'le refetch /in-progress doit être déclenché par l’event');
+    assert.equal(snapshotProgressEls.bar.style.width, '45%',
+        'barre rendue depuis le refetch (la vue fait foi)');
+    assert.ok(snapshotProgressEls.label.textContent.includes('Backups applicatifs'),
+        'étape courante libellée');
+    assert.ok(containerState.shown >= 1, 'conteneur de progression montré');
+    assert.equal(active10s().length, 1, 'UN secours 10 s (snapshot connu en cours)');
+    assert.ok(timers.created.every((t) => t.ms >= 10000),
+        'aucun interval < 10 s sur tout le scénario (poll 2 s banni)');
+});
+
+// Rattrapage d’un verdict manqué : le refetch renvoie « idle » (le GET
+// /in-progress ne voit plus de snapshot actif) → secours arrêté + reload.
+snapshotInProgressReply = { status: 'idle', progress_percent: 0 };
+const loadSnapsBefore = loadSnapshotsCalls;
+emit('snapshot_progress', { status: 'done', progress_percent: 100, duration_human: '2m 03s' });
+emit('snapshot_progress', { status: 'idle', progress_percent: 0, duration_human: '' });
+await sleep(20);
+
+check('G2d : refetch « idle » → secours arrêté + reload de la liste', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(snapProgressFetches, beforeG2 + 3,
+        'un refetch par event (le throttle backend ≥ 2 s borne la cadence)');
+    assert.ok(containerState.hidden >= 1, 'conteneur de progression caché');
+    assert.deepEqual(active10s(), [], 'secours arrêté : plus rien en cours');
+    assert.ok(loadSnapshotsCalls > loadSnapsBefore, 'loadSnapshots de fin (liste à jour)');
+});
+
+check('G3a : statique — 60 s de l’onglet uptime CONSERVÉ en fallback', () => {
+    assert.ok(auditPageSrc.includes('setInterval(loadAuditPageUptime, 60000)'),
+        'le poll minute (fallback) de l’onglet uptime doit rester');
+});
+
+const prevPage = globalThis.currentPage;
+const auditRefreshBefore = auditRefreshes;
+globalThis.currentPage = 'dashboard';
+emit('audit_updated', { action: 'new_errors', count: 1 });
+await sleep(300); // > debounce 250 ms
+
+check('G3b : event audit hors page audit → no-op (l’ouverture refetch déjà)', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(auditRefreshes, auditRefreshBefore, 'aucun refresh hors page audit');
+});
+
+globalThis.currentPage = 'audit';
+emit('audit_updated', { action: 'new_errors', count: 1 });
+emit('audit_updated', { action: 'new_errors', count: 3 });
+await sleep(300); // > debounce 250 ms
+
+check('G3c : event audit page ouverte → UN SEUL refresh (debounce des rafales)', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(auditRefreshes, auditRefreshBefore + 1,
+        'loadAuditPageData UNE fois — 2 events rapprochés débouncés');
+});
+globalThis.currentPage = prevPage;
+
+check('G4 : le commentaire mort « SSE audit_updated supprimé » est remplacé', () => {
+    assert.ok(!auditPageSrc.includes('si le SSE audit_updated est down'),
+        'ancien commentaire mort toujours présent (invoque un event « supprimé »)');
+    assert.ok(auditPageSrc.includes('Secours si un audit_updated est manqué'),
+        'commentaire à jour absent');
 });
 
 await sleep(300); // laisse les micro-tâches résiduelles retomber sans exception
