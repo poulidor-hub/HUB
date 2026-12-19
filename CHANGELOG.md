@@ -1,3 +1,27 @@
+## [3.140.0] - 19 décembre 2026
+
+### 🆕 Vue dépendances : recherche à badges + fraîcheur honnête
+
+- **Recherche « Trouvé dans »** : barre de recherche sur la liste des
+  dépendances (app source, cible + registre, note, fraîcheur, dernière
+  synchro) ; badges cliquables pour exclure un champ de résultat (barré),
+  invariant multi-champs (une ligne trouvée par 2 champs reste tant qu'un
+  champ actif la couvre), « Tout réactiver », compteur X / Y, surlignage
+  du terme ; le filtre survit à « Actualiser ». Filtrage client sur le
+  cache complet — aucune requête supplémentaire.
+- **Fraîcheur honnête, 4 états partout** (graphe, matrice, tableau,
+  légende) : Récent ≤ 7 j (vert), À resynchroniser 7–30 j (orange),
+  Périmé > 30 j (rouge), **Jamais signalé = neutre (gris)** — fini le
+  tout-rouge qui signifiait surtout « aucune donnée ».
+- **Fix fuseau** : timestamps naïfs UTC désormais parsés en UTC (ajout de
+  `Z`) — fin du biais ±2 h sur « Dernière synchro ».
+- **Refetch** : l'onglet Dépendances recharge à chaque ouverture
+  (le cache module figeait la fraîcheur) ; bouton Actualiser conservé.
+- Tests : harnais `test_deps_view.mjs` (états, UTC, matching, exclusion,
+  XSS-safe) ; smoke navigateur end-to-end 19/19 sur image buildée.
+
+---
+
 ## [3.139.0] - 18 décembre 2026
 
 ### 🆕 Fiche app en onglets + fiabilisation temps réel
