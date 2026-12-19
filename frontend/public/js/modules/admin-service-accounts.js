@@ -280,3 +280,31 @@ function copyToClipboard(elementId) {
     document.execCommand('copy');
     showToast('Copié', 'Valeur copiée dans le presse-papier', 'success');
 }
+
+// ─── SSE m2m_heal : toast discret aux admins ─────────────────────────
+// `m2m_heal` est émis par hub/app/m2m_heal.py (ciblé admins) à chaque
+// changement d'état d'une réparation M2M automatique : `pushed`
+// (identifiants régénérés et poussés dans .hub_credentials), `adopted`
+// (l'app a adopté son nouveau secret), `refused` (garde propriétaire /
+// cadence — reason porte le motif), `failed` (échec, detail journalisable).
+// Jusqu'ici émis et JAMAIS consommé (ménage Task 7 du plan temps réel) :
+// consommation sobre = un toast d'information, SANS refetch (la liste des
+// service accounts n'en dépend pas ; son état se rafraîchit par ses
+// propres actions). hub-events.js est chargé avant ce module
+// (cf. index.html) : l'abonnement top-level est garanti (pattern
+// apps-health.js). Payload sans secret (docstring m2m_heal.py).
+function onSSEM2MHeal(payload) {
+    const slug = payload?.slug || 'app';
+    const status = payload?.status;
+    if (status === 'pushed') {
+        showToast('M2M', `Identifiants régénérés et poussés pour ${slug} — en attente d'adoption`, 'info');
+    } else if (status === 'adopted') {
+        showToast('M2M', `${slug} a adopté son nouveau secret`, 'info');
+    } else if (status === 'refused') {
+        showToast('M2M', `Réparation refusée pour ${slug} (${payload?.reason || 'motif non précisé'})`, 'warning');
+    } else if (status === 'failed') {
+        showToast('M2M', `Réparation M2M échouée pour ${slug} (${payload?.reason || 'motif non précisé'})`, 'warning');
+    }
+}
+
+HubEvents.on('sse:m2m_heal', onSSEM2MHeal);

@@ -297,7 +297,7 @@ async function _planActionFailure(job, error) {
     return false;
 }
 
-// ── Suivi (poll miroir) ─────────────────────────────────────────────────────
+// ── Suivi de job (tick miroir : event `update_job_changed` + secours 15 s) ──
 
 function _toastVerdict(slug, job, isInstall) {
     const action = isInstall ? 'Installation' : 'Mise à jour';
@@ -367,7 +367,8 @@ async function _jobTick() {
     try {
         const data = await api.listUpdateJobs({ subject: w.slug, limit: 25 });
         const mine = ((data && data.jobs) || []).find(j => j && j.id === w.jobId);
-        // Le job a quitté les actifs (verdict entre deux polls) : vue complète.
+        // Le job a quitté les actifs (verdict arrivé entre deux ticks :
+        // event manqué ou secours) : vue complète.
         job = mapJobView(mine || await api.getUpdateJob(w.jobId));
     } catch (e) {
         // 403 (contrat d'erreur enrichi api.js) : session refusée — arrêt

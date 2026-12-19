@@ -189,9 +189,9 @@ var AHC2_BODY_MIN_HEIGHT = '51px';
 var AHC2_CARD_MIN_HEIGHT = '143px';
 
 // Helper global : l'activité est posée/levée par les fonctions déclencheuses
-// (runAppAction, deployBranch) et par le polling du modal atelier
-// (workshop-ui.js, chargé APRÈS ce fichier). Chaque écriture re-rend le
-// bandeau de la carte concernée.
+// (runAppAction, deployBranch) et par le suivi temps réel du modal atelier
+// (workshop-ui.js — events `workshop_op_changed` + secours 30 s, chargé
+// APRÈS ce fichier). Chaque écriture re-rend le bandeau de la carte concernée.
 window.AppHealthActivity = {
     // Pose l'activité d'un slug (act = {label, detail?, step?, total?}).
     set: function (slug, act) {
@@ -612,8 +612,9 @@ async function deployBranch(slug) {
             : await api.createWorkshop(slug, ref);
         var panel = document.getElementById('branch-panel-' + slug);
         if (panel) panel.style.display = 'none';
-        // Le polling du modal atelier prend le relais de l'activité
-        // (workshop-ui.js) — on lève la nôtre AVANT l'ouverture du modal.
+        // Le suivi temps réel du modal atelier prend le relais de
+        // l'activité (workshop-ui.js) — on lève la nôtre AVANT l'ouverture
+        // du modal.
         AppHealthActivity.clear(slug);
         openWorkshopModal(slug, operation, result.operation_id);
     } catch (e) {

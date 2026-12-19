@@ -553,6 +553,14 @@ async def event_stream(request: Request):
       Le front rafraîchit l'onglet audit visible (debounce 250 ms, no-op
       hors page audit) ; le poll minute de l'onglet uptime reste en
       secours. Émetteur : app/main.py (import local).
+    - `m2m_heal` : progression d'une réparation M2M automatique d'une app
+      (slug, status: pushed|adopted|refused|failed, reason?, remedy?,
+      detail? — le secret ne voyage JAMAIS dans le payload, cf. docstring
+      m2m_heal.py) — émis à chaque changement d'état de la réparation
+      (rotation du secret, poussée .hub_credentials, adoption, refus de
+      la garde propriétaire, échec). Consommé côté front par un toast
+      discret (admin-service-accounts.js) ; aucun refetch associé.
+      Émetteur : app/m2m_heal.py (_notify_admins, import local).
 
     **Ciblés soumetteur + admins (send_to_user du soumetteur résolu du
     `triggered_by` du miroir + fan-out send_to_admins) :**

@@ -47,6 +47,11 @@
  *     event audit → refresh de l'onglet audit visible (no-op hors page,
  *     60 s de l'onglet uptime CONSERVÉ en fallback), commentaire mort
  *     « SSE audit_updated supprimé » remplacé.
+ *  H. m2m_heal (Task 7 — ménage) : l'event émis par m2m_heal.py mais
+ *     jamais consommé l'est désormais par admin-service-accounts.js —
+ *     toast discret (info pour poussée/adoption, warning pour
+ *     refus/échec), AUCUN refetch (la liste des service accounts n'en
+ *     dépend pas).
  *
  * Usage : node frontend/tests/test_realtime_handlers.mjs
  */
@@ -260,6 +265,11 @@ globalThis.applySystemUpdateBadge = () => {};
 // appels des handlers résolvent les globales à l'exécution).
 (0, eval)(src('audit-page.js'));
 (0, eval)(src('admin-snapshots.js'));
+// Task 7 (ménage) : consommation de `m2m_heal` (émis par m2m_heal.py,
+// jamais consommé jusqu'ici) — module porteur : admin-service-accounts.js
+// (domaine credentials M2M). Aucun top-level risqué : function declarations
+// + HubEvents.on uniquement.
+(0, eval)(src('admin-service-accounts.js'));
 
 let failures = 0;
 const check = (label, fn) => {
@@ -285,8 +295,9 @@ const EXPECTED_EVENTS = [
     'sse:update_job_changed',
     'sse:snapshot_progress',
     'sse:audit_updated',
+    'sse:m2m_heal',
 ];
-check('A : les 9 abonnements HubEvents.on sont enregistrés par les modules porteurs', () => {
+check('A : les 10 abonnements HubEvents.on sont enregistrés par les modules porteurs', () => {
     for (const ev of EXPECTED_EVENTS) {
         assert.ok(
             bus.subscriptions.some((s) => s.event === ev),
@@ -870,6 +881,50 @@ check('G4 : le commentaire mort « SSE audit_updated supprimé » est remplacé'
         'ancien commentaire mort toujours présent (invoque un event « supprimé »)');
     assert.ok(auditPageSrc.includes('Secours si un audit_updated est manqué'),
         'commentaire à jour absent');
+});
+
+// ===== H. m2m_heal — consommation du toast discret (Task 7) =====
+
+const serviceAccountsSrc = src('admin-service-accounts.js');
+check('H1 : admin-service-accounts s’abonne à sse:m2m_heal', () => {
+    assert.ok(serviceAccountsSrc.includes("HubEvents.on('sse:m2m_heal'"),
+        'abonnement top-level sse:m2m_heal manquant (event émis, jamais consommé)');
+    assert.ok(bus.subscriptions.some((s) => s.event === 'sse:m2m_heal'),
+        'admin-service-accounts.js non enregistré sur le bus');
+});
+
+const toastsBeforeH = toasts.length;
+emit('m2m_heal', { slug: 'monapp', status: 'pushed', reason: null });
+emit('m2m_heal', { slug: 'autreapp', status: 'adopted', reason: null });
+await sleep(20);
+
+check('H2 : pushed/adopted → un toast INFO discret par event', () => {
+    assert.deepEqual(exceptions, []);
+    const healToasts = toasts.slice(toastsBeforeH);
+    assert.equal(healToasts.length, 2, 'un toast par event m2m_heal');
+    assert.ok(healToasts.every((t) => t.kind === 'info'),
+        `toasts info attendus : ${JSON.stringify(healToasts.map((t) => t.kind))}`);
+    assert.ok(healToasts.some((t) => t.msg.includes('monapp')),
+        'le slug doit être porté par le message');
+});
+
+const refsBeforeH = { snap: snapProgressFetches, audit: auditRefreshes };
+emit('m2m_heal', { slug: 'appref', status: 'refused', reason: 'owner_missing', remedy: 'tourner le secret à la main' });
+emit('m2m_heal', { slug: 'appko', status: 'failed', reason: 'container_missing' });
+await sleep(20);
+
+check('H3 : refused/failed → toast WARNING (sobre), AUCUN refetch associé', () => {
+    assert.deepEqual(exceptions, []);
+    const healToasts = toasts.slice(toastsBeforeH + 2);
+    assert.equal(healToasts.length, 2, 'un toast par event m2m_heal');
+    assert.ok(healToasts.every((t) => t.kind === 'warning'),
+        `toasts warning attendus : ${JSON.stringify(healToasts.map((t) => t.kind))}`);
+    assert.ok(healToasts.some((t) => t.msg.includes('owner_missing')),
+        'la raison du refus est affichée (aucun secret dans le payload)');
+    assert.equal(snapProgressFetches, refsBeforeH.snap,
+        'aucun refetch snapshots (la consommation est un toast, rien d’autre)');
+    assert.equal(auditRefreshes, refsBeforeH.audit,
+        'aucun refetch audit (la consommation est un toast, rien d’autre)');
 });
 
 await sleep(300); // laisse les micro-tâches résiduelles retomber sans exception

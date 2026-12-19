@@ -794,7 +794,8 @@ async function showPendingPlan(jobId) {
 // remède. Rendu UNIQUEMENT aux événements réels du job (ucShowWatch à
 // chaque onChange de watchJob) : PAS de tick périodique — la durée
 // écoulée n'avance plus en continu, elle se met à jour à chaque
-// événement du job (~5 s pendant un job actif, poll du suivi). La modale
+// événement du job (event `update_job_changed`, secours 15 s tant qu'un
+// watch existe — Task 5). La modale
 // partagée reste le lieu du journal en direct et des actions
 // (recontrôler, reprendre) ; les toasts de verdict restent ceux de
 // watchJob (aucune duplication).
