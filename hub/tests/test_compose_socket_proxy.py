@@ -63,6 +63,11 @@ def _service_blocks(text: str) -> dict[str, str]:
             if re.match(r"^[A-Za-z#]", line):
                 services[current] = "\n".join(buf)
                 current = None
+            elif line.lstrip().startswith("#"):
+                # Commentaire YAML : jamais du config. Le garde juge des CLÉS ;
+                # un mot comme « group_add » dans un commentaire d'intention
+                # (ex. mécanisme d'entrée point partagé) n'est pas une violation.
+                pass
             else:
                 buf.append(line)
     if current is not None:
