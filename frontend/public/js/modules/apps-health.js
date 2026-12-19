@@ -898,6 +898,64 @@ function updateAppsHealthCard(slug, healthItem) {
     if (typeof _applyHealthFilters === 'function') _applyHealthFilters();
 }
 
+// ─── SSE : abonnement au bus HubEvents (app_health_changed) ───────────
+// Case 'app_health_changed' migré depuis le switch de sse.js — pattern :
+// « case supprimé du switch ⇔ HubEvents.on('sse:<type>', fn) dans le module
+// porteur des helpers qu'il appelait » (documenté en tête de sse.js). Corps
+// déplacé tel quel : maj du cache dashboardApps, badge du tableau admin,
+// carte dashboard, carte de la vue Santé, toasts de transition. Le payload
+// SSE arrive en argument direct (anciennement data.data dans le switch).
+
+function onSSEAppHealthChanged(payload) {
+    const healthAppSlug = payload?.slug;
+    const healthAppName = payload?.name;
+    const newHealthStatus = payload?.health_status;
+    const previousStatus = payload?.previous_status;
+    
+    console.log(`🏥 Health status changed: ${healthAppSlug} -> ${newHealthStatus}`);
+    
+    // Mettre à jour la copie en mémoire des apps (cache loadApps) :
+    // la modale de groupe est rendue à l'ouverture depuis dashboardApps
+    // et doit donc porter le bon health_status ; refreshGroupBadges
+    // recalcule aussi les badges « X/Y indisponibles » depuis cette copie.
+    if (healthAppSlug && typeof dashboardApps !== 'undefined' && Array.isArray(dashboardApps)) {
+        const memApp = dashboardApps.find(a => a.slug === healthAppSlug);
+        if (memApp) memApp.health_status = newHealthStatus ?? null;
+    }
+    
+    // Mettre à jour le badge dans le tableau admin
+    if (currentPage === 'apps-admin') {
+        updateAppHealthStatusInTable(healthAppSlug, newHealthStatus);
+    }
+    
+    // Mettre à jour la carte sur le dashboard
+    updateAppCardStatus(healthAppSlug, null, newHealthStatus);
+    
+    // Vue « Santé des applications » : mise à jour ciblée de la carte
+    // (pastille + statut + corps) sans re-render de la grille — payload
+    // {slug, name, health_status, previous_status, error}, cf.
+    // hub/app/health_checker.py. Ignore silencieusement si la vue
+    // n'est pas visible ou si l'app n'y figure pas.
+    if (typeof updateAppsHealthCard === 'function') {
+        updateAppsHealthCard(healthAppSlug, payload);
+    }
+    
+    // Notification — UNIQUEMENT les transitions impliquant « unhealthy » :
+    // toute transition vers « stopped » (app volontairement arrêtée) est
+    // silencieuse, et « stopped → healthy » aussi (retour à l'état
+    // attendu — ni erreur à l'arrêt, ni toast de reprise).
+    if (newHealthStatus === 'unhealthy') {
+        showToast('⚠️ Application hors ligne', `${healthAppName || healthAppSlug} ne répond plus`, 'warning');
+    } else if (previousStatus === 'unhealthy' && newHealthStatus === 'healthy') {
+        showToast('✅ Application en ligne', `${healthAppName || healthAppSlug} est de nouveau accessible`, 'success');
+    }
+}
+
+// hub-events.js est chargé avant apps-health.js (cf. index.html) : l'abonnement
+// top-level est garanti. Retiré du switch de sse.js dans le même commit
+// (aucun événement perdu, aucun double traitement — cf. test_hub_events_dispatch.mjs).
+HubEvents.on('sse:app_health_changed', onSSEAppHealthChanged);
+
 // ─── Filtres (client-side, instantanés) ───────────────────────────────
 
 var _healthFilterText = '';
