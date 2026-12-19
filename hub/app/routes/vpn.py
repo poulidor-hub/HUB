@@ -637,6 +637,13 @@ async def toggle_vpn(
     except Exception:
         pass
 
+    # SSE `vpn_changed` (CIBLÉ admins — mutations uniquement) : le front VPN
+    # refetch peers/statut ; le poll métriques 10 s reste en secours. Import
+    # local (pattern health_checker) ; contrat dans routes/events.py.
+    from app.routes.events import send_to_admins
+
+    await send_to_admins("vpn_changed", {"action": "toggled"})
+
     return {"vpn_enabled": payload.enabled}
 
 
@@ -842,6 +849,11 @@ async def create_peer(
     except Exception:
         pass
 
+    # SSE `vpn_changed` (ciblé admins) — cf. toggle_vpn.
+    from app.routes.events import send_to_admins
+
+    await send_to_admins("vpn_changed", {"action": "peer_added"})
+
     return {
         "id": peer.id,
         "name": peer.name,
@@ -876,6 +888,11 @@ async def delete_peer(
 
     logger.info(f"Peer VPN supprimé par {current_admin.username}: {username}/{peer_name}")
 
+    # SSE `vpn_changed` (ciblé admins) — cf. toggle_vpn.
+    from app.routes.events import send_to_admins
+
+    await send_to_admins("vpn_changed", {"action": "peer_deleted"})
+
     return {"status": "deleted"}
 
 
@@ -900,6 +917,11 @@ async def toggle_peer(
         listen_port_str = await _get_setting(db, VPN_LISTEN_PORT) or "51820"
         subnet = await _get_setting(db, VPN_SUBNET) or "10.8.0.0/24"
         await _regenerate_and_sync(db, server_privkey, int(listen_port_str), subnet)
+
+    # SSE `vpn_changed` (ciblé admins) — cf. toggle_vpn.
+    from app.routes.events import send_to_admins
+
+    await send_to_admins("vpn_changed", {"action": "peer_toggled"})
 
     return {"id": peer.id, "enabled": peer.enabled}
 

@@ -158,12 +158,24 @@ async def run_manifest_scan(repo_ids: list[int]) -> None:
     fixture `_patch_session_manager`/`_patch_session_maker`). État final
     `running=False` garanti par try/finally, même en cas d'exception.
     """
+    # SSE manifest_scan_updated : {status: 'running'} au démarrage, puis
+    # {status: 'done'|'errors', scanned, errors} à la FIN (payloads épinglés
+    # au plan temps réel — début et fin, PAS un event par item ; le front
+    # GitHub a supprimé son poll 2 s au profit de cet événement). Contrat
+    # documenté dans routes/events.py. Import local (pattern health_checker).
     _scan_state["running"] = True
     _scan_state["total"] = len(repo_ids)
     _scan_state["done"] = 0
     _scan_state["errors"] = 0
     _scan_state["started_at"] = utcnow()
     _scan_state["finished_at"] = None
+
+    try:
+        from app.routes.events import broadcast_event
+
+        await broadcast_event("manifest_scan_updated", {"status": "running"})
+    except Exception:
+        logger.warning("Émission SSE manifest_scan_updated (running) impossible")
 
     semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
 
@@ -205,3 +217,19 @@ async def run_manifest_scan(repo_ids: list[int]) -> None:
     finally:
         _scan_state["running"] = False
         _scan_state["finished_at"] = utcnow()
+
+        # Fin du scan : status 'done' (tout vérifiable) ou 'errors' (items
+        # non vérifiables — inconnu ≠ non certifié, compteur exposé).
+        # try/except : l'émission ne doit jamais masquer l'état final ni une
+        # exception métier (on est dans un finally).
+        try:
+            from app.routes.events import broadcast_event
+
+            status = "errors" if _scan_state["errors"] else "done"
+            await broadcast_event("manifest_scan_updated", {
+                "status": status,
+                "scanned": _scan_state["total"],
+                "errors": _scan_state["errors"],
+            })
+        except Exception:
+            logger.warning("Émission SSE manifest_scan_updated (fin) impossible")

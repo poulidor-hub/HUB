@@ -12,8 +12,11 @@
  * - Onglet Services tiers : liste + ajout/édition/suppression.
  * - Onglet Ports : lecture seule + libération d'orphelins (transition).
  * - Publication AUTOMATIQUE : aucun bouton « propager » — toute modification
- *   est publiée immédiatement dans la zone. Polling léger (5 s, onglet actif),
- *   arrêté définitivement sur 403 (session refusée).
+ *   est publiée immédiatement dans la zone. Temps réel (Task 3 plan temps
+ *   réel) : le poll 5 s est SUPPRIMÉ — chaque mutation/publication émet
+ *   `routing_updated` (broadcast) et ce module refetch via le bus HubEvents.
+ *   Fallbacks : refetch à l'ouverture de la vue (loadAdminHubTool) et après
+ *   chaque action locale.
  *
  * Charte : pas d'animations (perf/stabilité) ; tokens HUBCSS/Bootstrap existants.
  */
@@ -21,23 +24,33 @@
 let routingState = null;
 let routingSelectedSlug = null;
 let routingActiveSubTab = 'apps';
-let routingPollTimer = null;
 
-const ROUTING_POLL_MS = 5000;
+// ===== Temps réel : sse:routing_updated (remplace le poll 5 s supprimé) =====
+// Backend : routes/routing.py émet {action: 'mutated', zone?} après chaque
+// mutation et routing_service.publish émet {action: 'published', zone?} à la
+// fin d'une publication réussie. La donnée de l'event n'est PAS lue : le
+// refetch est inconditionnel (simple et sûr — contrat plan Task 3).
 
-// ===== Chargement à l'ouverture de la vue + polling =====
-// Anciens déclencheurs shown/hidden.bs.tab (#routing-tab) supprimés avec la
-// barre d'onglets : openHubTool('routing') (admin-hub.js) appelle
-// loadRoutingAdmin() + startRoutingPolling(), la sortie de vue appelle
-// stopRoutingPolling().
+let _routingResyncTimer = null;
 
-function startRoutingPolling() {
-    if (routingPollTimer) return;
-    routingPollTimer = setInterval(() => loadRoutingState(true), ROUTING_POLL_MS);
+function onSSERoutingUpdated() {
+    // Vue fermée : no-op — l'ouverture refetch déjà (loadAdminHubTool
+    // 'routing' → loadRoutingAdmin, fallback Review Focus 1).
+    const panel = document.getElementById('tabRouting');
+    if (!panel || panel.classList.contains('d-none')) return;
+    // mutated + published arrivent rapprochés (mutation → publish async) :
+    // debounce court, un seul refetch.
+    if (_routingResyncTimer) clearTimeout(_routingResyncTimer);
+    _routingResyncTimer = setTimeout(() => {
+        _routingResyncTimer = null;
+        loadRoutingState(true);
+    }, 250);
 }
 
-function stopRoutingPolling() {
-    if (routingPollTimer) { clearInterval(routingPollTimer); routingPollTimer = null; }
+// hub-events.js est chargé avant admin-routing.js (cf. index.html). Garde
+// d'existence : le module doit rester chargable seul (harnais Node).
+if (typeof HubEvents !== 'undefined') {
+    HubEvents.on('sse:routing_updated', onSSERoutingUpdated);
 }
 
 // ===== Chargement =====
@@ -52,9 +65,9 @@ async function loadRoutingState(silent = false) {
         renderRoutingAdmin();
     } catch (error) {
         if (error && error.status === 403) {
-            // 403 : session refusée — poll arrêté.
-            console.warn('Routage : accès refusé (403) — polling arrêté.');
-            stopRoutingPolling();
+            // 403 : session refusée — plus de polling (supprimé) ; le refetch
+            // à la prochaine ouverture de la vue reste le fallback.
+            console.warn('Routage : accès refusé (403).');
             return;
         }
         if (!silent) {

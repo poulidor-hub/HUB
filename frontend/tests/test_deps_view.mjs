@@ -54,7 +54,6 @@ globalThis.window = globalThis;
 };`
 );
 const t = globalThis.__depsViewTest;
-
 // ===== Task 1 : fraîcheur 4 états =====
 
 // Timestamps naïfs (SANS Z) — sérialisés tels quels par le backend Hub.
@@ -160,4 +159,52 @@ const appsIndex = {
     assert.ok(!xss.includes('<mark>'), 'aucun mark inventé pour un terme absent');
 }
 
-console.log('OK — test_deps_view (fraîcheur + recherche à badges) : toutes les assertions passent.');
+// ===== Task 3 (plan temps réel) : sse:deps_freshness_changed → refetch si vue ouverte =====
+
+// Le bus doit exister AVANT le chargement du module pour que l'abonnement
+// top-level s'enregistre — on recharge le module (le 1er chargement, sans
+// HubEvents, a dû rester silencieux : garde typeof).
+const hubEventsPath = join(dirname(modulePath), 'hub-events.js');
+(0, eval)(readFileSync(hubEventsPath, 'utf8'));
+
+// Panneau admin (index.html : DOM persistant, visibilité par d-none) + DOM
+// minimal pour le refetch (les renders null-guardent).
+let depsPanelOpen = false;
+globalThis.document = {
+    getElementById: (id) => {
+        if (id === 'tabDependencies') {
+            return { classList: { contains: (cls) => (cls === 'd-none') ? !depsPanelOpen : false } };
+        }
+        if (id === 'depsGraphStatus') return depsStatusEl;
+        return null;
+    },
+    addEventListener() {},
+};
+const depsStatusEl = { innerHTML: '' };
+let depsFetches = 0;
+globalThis.api = {
+    getAppDependencies: async () => { depsFetches++; return { dependencies: [{ source: 'a', target: 'b', last_sync_at: iso2h }] }; },
+    getAllApps: async () => [{ slug: 'a' }, { slug: 'b' }],
+    token: 'test-token',
+};
+
+// Rechargement : HubEvents existe maintenant → abonnement enregistré.
+(0, eval)(readFileSync(modulePath, 'utf8'));
+
+{
+    depsPanelOpen = true;
+    depsStatusEl.innerHTML = '';
+    globalThis.HubEvents.emit('sse:deps_freshness_changed', { source_slug: 'a', target_slug: 'b' });
+    // Handlers synchrones (hub-events.js) : à la fin de l'emit, le refetch a
+    // déjà tourné (async fetch stub résolu par microtask — on attend un tick).
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(depsFetches, 1, 'event deps + vue ouverte → refetch (getAppDependencies)');
+    assert.ok(depsStatusEl.innerHTML.includes('dépendance'), 're-render effectué (compteur rafraîchi)');
+
+    depsPanelOpen = false;
+    globalThis.HubEvents.emit('sse:deps_freshness_changed', { source_slug: 'x', target_slug: 'y' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(depsFetches, 1, 'vue fermée → no-op (l\'ouverture refetch déjà — fallback)');
+}
+
+console.log('OK — test_deps_view (fraîcheur + recherche à badges + handler temps réel) : toutes les assertions passent.');

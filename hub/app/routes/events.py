@@ -487,6 +487,21 @@ async def event_stream(request: Request):
     - `settings_updated` : un réglage a changé (key, value omise si secrète) ;
     - `tags_updated` : actions `category_*` et `groups_updated` (admin) ;
     - `user_message` : message admin→tous (broadcast) ;
+    - `routing_updated` : registre de routage muté ou publié
+      (action: mutated|published, zone? — muté après chaque mutation
+      zone/dns/services, published à la FIN d'un publish() réussi ;
+      émetteurs : routes/routing.py + routing_service.publish) ;
+    - `deps_freshness_changed` : fraîcheur d'une arête du graphe de
+      dépendances (source_slug, target_slug — sync-report après maj de
+      last_sync_at y compris création orpheline, et push deps après
+      réécriture ; > 10 paires d'un coup → UNE émission coalescée
+      {batch: true} ; émetteur : routes/apps.py) ;
+    - `app_groups_updated` : CRUD groupes du dashboard
+      (action: created|updated|deleted, group_id ; émetteur :
+      routes/app_groups.py) ;
+    - `manifest_scan_updated` : scan de certification des manifestes
+      (status: running|done|errors, scanned?, errors? — émis au DÉBUT et à
+      la FIN du scan, pas un event par item ; émetteur : manifest_scan.py).
 
     **Ciblés user (send_to_user — toutes ses connexions/onglets) :**
     - `force_logout` : session révoquée / compte désactivé / login renommé ;
@@ -500,11 +515,88 @@ async def event_stream(request: Request):
     - `backup_*` : opérations système sans émetteur humain (scheduler, push M2M) ;
     - `account_requests_updated` : aux admins-notificateurs sélectionnés ;
     - `account_request_notification_admins_updated` : badge demandes de compte
-      (fan-out `send_to_admins` — tous les admins actifs connectés).
+      (fan-out `send_to_admins` — tous les admins actifs connectés) ;
+    - `vpn_changed` : mutation VPN WireGuard (action: toggled|peer_added|
+      peer_deleted|peer_toggled — MUTATIONS uniquement, les lectures
+      n'émettent pas ; le poll métriques 10 s du front reste en secours ;
+      émetteur : routes/vpn.py) ;
+    - `workshop_op_changed` : progression d'une opération atelier
+      (slug, operation: create|update|ship|remove|recreate,
+      status: started|running|done|failed, current_step) — émis par
+      workshop_service à CHAQUE transition observable : création de
+      l'opération (`started`), prise en charge du dispatch (`running`),
+      changement d'étape (`running` + step), verdict (`done`|`failed`,
+      annulation comprise). Remplace le poll 2 s×20 min du front
+      (supprimé) ; un poll de secours 30 s reste armé tant qu'une
+      opération est connue active. Émetteur : app/workshop_service.py
+      (import local, pattern health_checker.py:466).
+    - `snapshot_progress` : progression d'un snapshot complet du Hub
+      (status: idle|running|done|failed, progress_percent,
+      duration_human — durée créée→terminée, format « 42s » / « 5m 12s » /
+      « 1h 02m »). Émis par snapshot_engine après CHAQUE commit de
+      progression : démarrage (running), chaque étape (pg_dump→upload),
+      verdict (done|failed, toujours émis — le throttle ne s'applique
+      qu'aux étapes). Throttle ≥ 2 s : les changements de progression
+      rapprochés sont ABANDONNÉS (jamais de martèlement — le refetch front
+      et son secours rattrapent l'état réel). `idle` n'est jamais émis :
+      c'est le « rien en cours » du GET /api/admin/snapshots/in-progress,
+      la source de vérité que le front refetch à chaque event. Remplace le
+      poll 2 s de progression du front (supprimé) : un secours 10 s reste
+      armé tant qu'un snapshot est connu en cours. Émetteur :
+      app/snapshot_engine.py (import local, pattern health_checker.py:466).
+    - `audit_updated` : de nouvelles entrées d'erreurs ont été écrites
+      (action: new_errors, count — entrées portées par cet event, 1 par
+      écriture) — émis par _log_error_to_db (site unique d'insertion
+      ErrorLog) après le commit de la ligne : toute erreur HTTP ≥ 400
+      loguée (hors exclusions 404 non-API et 401 du flux SSE). Ne couvre
+      PAS l'acquittement : `errors_acknowledged` (ci-dessus) existe déjà.
+      Le front rafraîchit l'onglet audit visible (debounce 250 ms, no-op
+      hors page audit) ; le poll minute de l'onglet uptime reste en
+      secours. Émetteur : app/main.py (import local).
+    - `m2m_heal` : progression d'une réparation M2M automatique d'une app
+      (slug, status: pushed|adopted|refused|failed, reason?, remedy?,
+      detail? — le secret ne voyage JAMAIS dans le payload, cf. docstring
+      m2m_heal.py) — émis à chaque changement d'état de la réparation
+      (rotation du secret, poussée .hub_credentials, adoption, refus de
+      la garde propriétaire, échec). Consommé côté front par un toast
+      discret (admin-service-accounts.js) ; aucun refetch associé.
+      Émetteur : app/m2m_heal.py (_notify_admins, import local).
 
-    **Supprimés (zéro émission restante) :** `audit_updated`,
-    `active_users_changed`, `stats_updated`, `snapshot_*`, `profiles_updated`,
-    `users_updated`, `account_request_form_config_updated` (zéro consommateur).
+    **Ciblés soumetteur + admins (send_to_user du soumetteur résolu du
+    `triggered_by` du miroir + fan-out send_to_admins) :**
+    - `update_job_changed` : progression/verdict d'un job du moteur de
+      mise à jour (payload ÉPINGLÉ : job_id, subject, state, step,
+      terminal — déduit de TERMINAL_STATES, is_awaiting_approval,
+      verdict_summary — le verdict.reason, submitted_by — le username
+      `triggered_by` de la ligne du miroir, None pour un job CLI) —
+      émis aux transitions RÉELLES uniquement : soumission (202 du
+      POST /jobs), actions passthrough réussies (approve/recheck/resume/
+      cancel — état FRAIS de la vue moteur rendue par le POST, un refus
+      400/409 n'émet rien), transitions moteur détectées par le miroir
+      (update_jobs_mirror.sync_once) : découverte d'un job (CLI
+      compris), changement d'ÉTAT — entrée en awaiting_approval /
+      blocked_host_step / verdict terminal (succeeded, failed,
+      rolled_back, rollback_failed, cancelled) — et changement d'ÉTAPE à
+      état constant. Un passage du miroir sans changement (état + étape
+      identiques) et un moteur injoignable n'émettent RIEN. Émetteur :
+      app/update_engine.py (emit_update_job_changed — import local,
+      pattern health_checker.py:466), appelé par routes/updates.py et
+      update_jobs_mirror.py ; events miroir émis APRÈS le commit (un
+      event annoncé est un fait committé), best-effort (une panne SSE ne
+      casse ni le miroir ni une route). Remplace le poll 5 s du suivi de
+      job côté front (supprimé) : un poll de secours 15 s reste armé
+      tant qu'un watch existe (plafond 2 h — levé en awaiting_approval /
+      blocked_host_step — pause onglet caché et arrêt propre sur 403
+      conservés) ; le centre de mises à jour consomme le verdict même
+      pour un job non watché (2ᵉ jambe du pont verdict → centre) avec
+      garde d'idempotence sur les doublons (même (job_id, state) dans
+      une fenêtre courte).
+
+    **Supprimés (zéro émission restante) :** `active_users_changed`,
+    `stats_updated`, `profiles_updated`, `users_updated`,
+    `account_request_form_config_updated` (zéro consommateur).
+    (`audit_updated` et `snapshot_progress`, historiquement listés ici,
+    sont de retour — cf. section ciblés admins ci-dessus.)
 
     Transport (trois types, toujours présents) :
     - `connected` : envoyé en tête de flux, dès l'établissement de la connexion

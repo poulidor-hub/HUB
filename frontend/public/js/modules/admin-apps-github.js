@@ -81,7 +81,6 @@ function loadGithubApps() {
         _ghState.token_configured = data.token_configured;
         _ghState.token_valid = data.token_valid;
         _ghState.token_last_checked = data.token_last_checked;
-        _ghEnsureScanPolling();
         renderGithubApps();
     }).catch(function(e) {
         grid.innerHTML = '<div class="alert alert-danger">Erreur: ' + escapeHtml(e.message) + '</div>';
@@ -397,7 +396,8 @@ function syncGithubRepos() {
         } else {
             showToast('GitHub', r.synced + ' repo(s) synchronisé(s)', 'success');
         }
-        _ghEnsureScanPolling(); // la sync déclenche un scan de fond : pilule immédiate
+        // Temps réel : le scan déclenché par la sync annonce son démarrage via
+        // sse:manifest_scan_updated → pilule par le handler (poll supprimé).
         return loadGithubApps();
     }).catch(function(e) {
         showToast('Erreur', e.message, 'danger');
@@ -405,9 +405,14 @@ function syncGithubRepos() {
 }
 
 // ─── Pilule de certification des manifestes (#ghManifestScanPill) ─────
+// Temps réel (Task 3 plan) : le poll 2 s est SUPPRIMÉ — le backend émet
+// `manifest_scan_updated` au DÉBUT et à la FIN du scan (hub/app/manifest_scan.py).
+// Handler : refetch du statut (GET /repos/manifest-scan) PUIS mise à jour de
+// la pilule — la donnée de l'event ne sert qu'à déclencher le refetch, jamais
+// à patcher. Fallback Review Focus 1 : refetch à l'ouverture de la vue
+// (loadGithubApps) et à chaque sync volontaire.
 
-var _scanPollTimer = null;   // garde : un seul timer global de polling
-var _scanWasRunning = false; // un scan était « running » au tick précédent
+var _scanWasRunning = false; // un scan était « running » au statut précédent
 var _scanLastErrors = 0;     // erreurs du dernier statut « running »
 var _scanNotice = false;     // true pendant les 4 s d'annonce « terminée »
 
@@ -425,34 +430,24 @@ function _ghEnsureScanPill() {
     return pill;
 }
 
-function _ghStopScanPolling() {
-    if (_scanPollTimer) {
-        clearInterval(_scanPollTimer);
-        _scanPollTimer = null;
-    }
-}
-
 function _ghHideScanPill() {
     var pill = document.getElementById('ghManifestScanPill');
     if (pill) pill.remove();
 }
 
 /**
- * Polling du statut de certification (2 s, GET /repos/manifest-scan).
- * Arrêt définitif sur 403 (session refusée) ; relancé par _ghEnsureScanPolling
- * à la prochaine action volontaire (sync, ouverture de la vue GitHub).
- * Aucun scan jamais lancé (running:false, total:0) → la pilule reste masquée ;
+ * Handler `sse:manifest_scan_updated` (remplace le poll 2 s supprimé).
+ * Même logique que l'ancien tick de poll : fetch du statut live puis pilule —
  * en cours → « Certification des apps… done/total » ; à la fin → « terminée »
- * 4 s puis suppression du nœud et UN SEUL rafraîchissement du catalogue.
- * Zéro animation CSS (PERFORMANCE.md).
+ * 4 s puis suppression du nœud et UN SEUL rafraîchissement du catalogue
+ * (badges + compteurs masqués). Aucun scan jamais lancé (running:false sans
+ * avant-running) → la pilule reste masquée. Zéro animation CSS (PERFORMANCE.md).
  */
-function _ghEnsureScanPolling() {
-    if (_scanPollTimer) return;
-    _ghPollManifestScan(); // tick immédiat (évite 2 s d'angle mort après sync)
-    _scanPollTimer = setInterval(_ghPollManifestScan, 2000);
+function _ghOnManifestScanEvent() {
+    _ghRefreshScanStatus();
 }
 
-function _ghPollManifestScan() {
+function _ghRefreshScanStatus() {
     api.getManifestScanStatus().then(function(st) {
         st = st || {};
         var total = typeof st.total === 'number' ? st.total : 0;
@@ -464,8 +459,8 @@ function _ghPollManifestScan() {
             return;
         }
         if (_scanNotice) {
-            // Annonce « terminée » en cours (timer volontairement maintenu pour
-            // détecter un éventuel nouveau scan sans doubler les annonces)
+            // Annonce « terminée » en cours (fenêtre volontaire pour détecter
+            // un éventuel nouveau scan sans doubler les annonces)
             return;
         }
         if (!_scanWasRunning) {
@@ -474,7 +469,7 @@ function _ghPollManifestScan() {
             return;
         }
         // Un scan venait de finir : annonce 4 s (erreurs = items non vérifiables,
-        // ex. default_branch inconnu), puis nœud + timer supprimés et un seul
+        // ex. default_branch inconnu), puis nœud supprimé et un seul
         // rechargement du catalogue pour rafraîchir badges + compteurs masqués.
         _scanNotice = true;
         _scanWasRunning = false;
@@ -483,19 +478,24 @@ function _ghPollManifestScan() {
             : 'Certification terminée';
         setTimeout(function() {
             _scanNotice = false;
-            _ghStopScanPolling();
             _ghHideScanPill();
             loadGithubApps();
         }, 4000);
     }).catch(function(e) {
         if (e && e.status === 403) {
-            // 403 : session refusée — poll arrêté.
-            console.warn('GitHub : accès refusé (403) — polling du scan arrêté.');
-            _ghStopScanPolling();
+            // 403 : session refusée — statut indisponible, le prochain event
+            // réessaiera (pas de polling à arrêter : il n'existe plus).
+            console.warn('GitHub : accès refusé (403) — statut scan indisponible.');
             return;
         }
-        // Statut momentanément indisponible : le prochain tick réessaiera
+        // Statut momentanément indisponible : le prochain event réessaiera
     });
+}
+
+// hub-events.js est chargé avant admin-apps-github.js (cf. index.html). Garde
+// d'existence : le module doit rester chargable seul (harnais Node).
+if (typeof HubEvents !== 'undefined') {
+    HubEvents.on('sse:manifest_scan_updated', _ghOnManifestScanEvent);
 }
 
 async function addRepoToHub(fullName) {

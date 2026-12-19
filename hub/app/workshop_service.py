@@ -578,13 +578,51 @@ async def has_active_workshop_operation(db: AsyncSession, slug: str | None = Non
 LOGS_CAP = 100_000
 _WS_MTIME_WARN_S = 60  # dualité : hubctl vient probablement d'agir
 
+# Contrat SSE `workshop_op_changed` (Task 4, plan temps réel 19/12/2026) :
+# statuts DB → vocabulaire de l'événement (payload épinglé au plan).
+_WS_SSE_STATUS = {
+    "pending": "started",
+    "running": "running",
+    "success": "done",
+    "failed": "failed",
+}
+
+
+async def _emit_ws_op_changed(slug: str, operation: str, status_db: str,
+                              current_step: str | None) -> None:
+    """Émet `workshop_op_changed` aux transitions observables de l'atelier.
+
+    Ciblage ADMINS uniquement (Review Focus 2). Import local depuis
+    app.routes.events (pattern health_checker.py:466 / Review Focus 4 :
+    aucun import circulaire, l'attribut est résolu à l'appel — convention
+    de test : monkeypatch de app.routes.events.send_to_admins). Best-effort :
+    une panne SSE ne doit JAMAIS faire échouer une opération en cours.
+    Contrat complet : routes/events.py (section ciblés admins).
+    """
+    try:
+        from app.routes.events import send_to_admins
+        await send_to_admins("workshop_op_changed", {
+            "slug": slug,
+            "operation": operation,
+            "status": _WS_SSE_STATUS.get(status_db, status_db),
+            "current_step": current_step,
+        })
+    except Exception:
+        logger.warning("Émission workshop_op_changed impossible (%s/%s)",
+                       operation, slug, exc_info=True)
+
 
 async def _update_op(op_id: int, **fields) -> None:
     from app.database import async_session_maker
+    # Capturés AVANT application des champs : l'émission porte l'état
+    # pré-existant pour tout champ non modifié (current_step d'un verdict…).
+    transition = ("status" in fields or "current_step" in fields)
     async with async_session_maker() as db:
         op = await db.get(WorkshopOperation, op_id)
         if op is None:
             return
+        slug, operation = op.app_slug, op.operation
+        prev_status, prev_step = op.status, op.current_step
         for k, v in fields.items():
             if k == "logs":
                 merged = (op.logs or "") + (v or "")
@@ -592,6 +630,12 @@ async def _update_op(op_id: int, **fields) -> None:
             else:
                 setattr(op, k, v)
         await db.commit()
+    # Émission APRÈS le commit : le refetch déclenché côté front lit une
+    # ligne déjà committée (pas de course refetch ↔ écriture).
+    if transition:
+        await _emit_ws_op_changed(slug, operation,
+                                  fields.get("status", prev_status),
+                                  fields.get("current_step", prev_step))
 
 
 async def _step(op_id: int, step: str, msg: str = "") -> None:
@@ -664,6 +708,9 @@ async def start_workshop_operation(slug: str, operation: str,
         await db.commit()
         await db.refresh(op)
         op_id = op.id
+    # Transition `started` (Task 4) : émise après le commit, avant même le
+    # dispatch — le front arme son suivi (modale + bandeau) immédiatement.
+    await _emit_ws_op_changed(slug, operation, "pending", None)
     task = asyncio.create_task(_run_workshop_operation(op_id, slug, operation, ref))
     _workshop_tasks.add(task)
     task.add_done_callback(_workshop_tasks.discard)

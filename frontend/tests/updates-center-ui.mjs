@@ -39,6 +39,11 @@ globalThis.escapeAttr = globalThis.escapeHtml;
 
 const modulesDir = join(dirname(fileURLToPath(import.meta.url)),
     '..', 'public', 'js', 'modules');
+// hub-events.js est chargé par index.html AVANT les modules porteurs
+// (updates-center.js s'abonne à sse:update_job_changed au top-level,
+// Task 5 temps réel) : le harnais fournit le bus minimal.
+globalThis.HubEvents = globalThis.HubEvents
+    || { on() { return () => {}; }, off() {}, emit() {} };
 (0, eval)(readFileSync(join(modulesDir, 'updates-model.js'), 'utf8'));
 (0, eval)(readFileSync(join(modulesDir, 'updates-center.js'), 'utf8') + `
 ;globalThis.__ucUi = { ucPillClass, ucJobPillClass, ucPillHtml, ucVerLine,

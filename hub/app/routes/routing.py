@@ -31,6 +31,24 @@ router = APIRouter(prefix="/api/routing", tags=["routing"])
 _DNS_FQDN_RE = r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
 
 
+async def _emit_routing_updated(action: str, zone: str | None = None) -> None:
+    """SSE `routing_updated` (broadcast) : le front refetch l'état du routage.
+
+    Émis APRÈS chaque mutation du registre (zone, nom dns d'app, services —
+    les ports suivent les allocations d'app) avec {action: 'mutated', zone?},
+    et à la FIN d'un publish() RÉUSSI avec {action: 'published', zone?}
+    (routing_service.publish — cf. test_sse_realtime_events.py). Import local
+    (pattern health_checker.py — aucun import circulaire) ; contrat complet
+    documenté dans routes/events.py (docstring event_stream).
+    """
+    from app.routes.events import broadcast_event
+
+    data: dict = {"action": action}
+    if zone:
+        data["zone"] = zone
+    await broadcast_event("routing_updated", data)
+
+
 # ---------------------------------------------------------------- helpers
 
 
@@ -225,6 +243,7 @@ async def put_zone(body: ZoneIn, db: AsyncSession = Depends(get_db),
         raise HTTPException(422, str(exc))
     await _set_zone(db, zone)
     await regenerate()
+    await _emit_routing_updated("mutated", zone)
     return {"zone": zone}
 
 
@@ -247,6 +266,7 @@ async def put_app_dns_name(slug: str, body: DnsNameIn,
     app.dns_name = dns_name
     await db.commit()
     await regenerate()
+    await _emit_routing_updated("mutated", zone)
     return {"slug": slug, "dns_name": dns_name, "fqdn": fqdn}
 
 
@@ -273,6 +293,7 @@ async def post_service(body: ServiceIn, db: AsyncSession = Depends(get_db),
     await db.commit()
     await db.refresh(svc)
     await regenerate()
+    await _emit_routing_updated("mutated", zone)
     return {"id": svc.id, "name": svc.name, "dns_name": svc.dns_name,
             "target_url": svc.target_url, "is_enabled": svc.is_enabled}
 
@@ -290,6 +311,7 @@ async def put_service(service_id: int, body: ServiceIn,
     svc.target_url, svc.is_enabled = updated.target_url, updated.is_enabled
     await db.commit()
     await regenerate()
+    await _emit_routing_updated("mutated", zone)
     return {"id": svc.id, "name": svc.name, "dns_name": svc.dns_name,
             "target_url": svc.target_url, "is_enabled": svc.is_enabled}
 
@@ -300,9 +322,11 @@ async def delete_service(service_id: int, db: AsyncSession = Depends(get_db),
     svc = await db.get(RoutedService, service_id)
     if svc is None:
         raise HTTPException(404, f"Service inconnu : {service_id}")
+    zone = await _get_zone(db)
     await db.delete(svc)
     await db.commit()
     await regenerate()
+    await _emit_routing_updated("mutated", zone)
     return {"deleted": service_id}
 
 

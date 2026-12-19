@@ -169,10 +169,10 @@ function showAdminPane(panelId) {
 // Sortie propre de la vue courante (stop des pollings hérités des onglets,
 // + polling cockpit démarré par showAdminHub). NB : le polling VPN n'est
 // volontairement pas stoppé ici — parité avec l'ancien comportement
-// (démarré par init/toggle, jamais par l'ouverture).
+// (démarré par init/toggle, jamais par l'ouverture). Le polling routing a
+// disparu (temps réel — Task 3) : plus rien à stopper.
 function leaveAdminHubView() {
     if (typeof stopConnectivityRefresh === 'function') stopConnectivityRefresh();
-    if (typeof stopRoutingPolling === 'function') stopRoutingPolling();
     if (typeof stopCockpitPolling === 'function') stopCockpitPolling();
     // Fiche application ouverte (vue apps) : fermée à la sortie de l'outil
     // (poll « déploiement en cours » compris) — admin-app-detail.js.
@@ -227,8 +227,9 @@ function loadAdminHubTool(key) {
             if (typeof refreshAteliers === 'function') refreshAteliers();
             break;
         case 'routing':
+            // Refetch à l'ouverture (fallback Review Focus 1) ; ensuite temps
+            // réel via sse:routing_updated (poll 5 s supprimé — Task 3).
             if (typeof loadRoutingAdmin === 'function') loadRoutingAdmin();
-            if (typeof startRoutingPolling === 'function') startRoutingPolling();
             break;
         case 'updates':
             // Centre de mises à jour (livraison 4) : statut servi par le

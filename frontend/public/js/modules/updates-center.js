@@ -10,7 +10,8 @@
  * modale consultable, repli « Historique des refus »), liste des apps
  * (version → cible, badges, mise à jour, retour manuel), bandeau de suivi
  * partagé (alimenté par watchJob — modale, journal `<pre>`, durées par
- * étape quand le moteur les rend, poll 5 s, pause onglet caché,
+ * étape quand le moteur les rend, event SSE update_job_changed + secours
+ * 15 s (Task 5 temps réel), pause onglet caché,
  * ré-accroche silencieuse d'un job actif au chargement),
  * historique (jobs terminaux du miroir, journal consultable) et badge navbar « mise à jour disponible » (porté par la
  * route STRICTE du centre — seule définition depuis le retrait du
@@ -793,7 +794,8 @@ async function showPendingPlan(jobId) {
 // remède. Rendu UNIQUEMENT aux événements réels du job (ucShowWatch à
 // chaque onChange de watchJob) : PAS de tick périodique — la durée
 // écoulée n'avance plus en continu, elle se met à jour à chaque
-// événement du job (~5 s pendant un job actif, poll du suivi). La modale
+// événement du job (event `update_job_changed`, secours 15 s tant qu'un
+// watch existe — Task 5). La modale
 // partagée reste le lieu du journal en direct et des actions
 // (recontrôler, reprendre) ; les toasts de verdict restent ceux de
 // watchJob (aucune duplication).
@@ -894,7 +896,35 @@ function watchCenterJob(view) {
 }
 
 /** Fin d'un suivi lancé du centre : données périmées → rechargement sobre. */
+// ─── SSE : update_job_changed (Task 5 temps réel) — garde d'idempotence ───
+// Le même verdict peut arriver par DEUX chemins : le pont du suivi
+// (withCenterFinishBridge → onFinish → ucFinishWatch, jobs watchés) ET
+// l'event SSE update_job_changed (jobs NON watchés, ci-dessous). Un
+// (job_id, state) déjà traité dans une fenêtre courte est SAUTÉ : jamais
+// de double loadUpdatesCenter ni de double toast — le premier traitement
+// fait foi, les suivants sont des doublons de diffusion.
+const UC_VERDICT_DEDUP_MS = 4000;
+let _ucLastVerdict = { key: null, at: 0 }; // dernier (job_id|state) traité
+
+function _ucVerdictKey(jobId, state) {
+    return String(jobId || '') + '|' + String(state || '');
+}
+
+function _ucVerdictSeen(jobId, state) {
+    return _ucLastVerdict.key === _ucVerdictKey(jobId, state)
+        && (Date.now() - _ucLastVerdict.at) < UC_VERDICT_DEDUP_MS;
+}
+
+function _ucMarkVerdict(jobId, state) {
+    _ucLastVerdict = { key: _ucVerdictKey(jobId, state), at: Date.now() };
+}
+
+/** Traitement de fin de job du centre — Unique par (job_id, state) dans
+ * la fenêtre de déduplication (cf. garde ci-dessus) : rechargement sobre
+ * des données périmées (checks, badge, bandeau de suivi, centre). */
 function ucFinishWatch(job) {
+    if (job && job.id && _ucVerdictSeen(job.id, job.state)) return;
+    if (job && job.id) _ucMarkVerdict(job.id, job.state);
     ucShowWatch(job);
     if (job && job.subject) {
         delete ucChecks[job.subject]; // la version a changé : check périmé
@@ -951,6 +981,39 @@ function ucReattachWatch() {
         onFinish: function (job) { ucFinishWatch(job); },
     });
 }
+
+// ─── SSE : abonnement au bus HubEvents (update_job_changed — Task 5) ──
+// 2ᵉ jambe du pont verdict → centre : un verdict reçu par event déclenche
+// le traitement de fin MÊME pour un job NON watché (aucun onFinish —
+// lancement d'un autre admin, autre onglet) ; pour un job watché, le pont
+// du suivi appelle aussi ucFinishWatch — la garde d'idempotence
+// (_ucVerdictSeen, même (job_id, state) dans la fenêtre courte) rend le
+// doublon inoffensif. Le payload ne porte ni kind ni verdict complets :
+// la vue complète est refetchée du miroir (la donnée de l'event ne sert
+// qu'à décider DU refetch, jamais à patcher).
+function onSSEUpdateJobChanged(payload) {
+    if (!payload || !payload.job_id || !payload.state) return;
+    if (payload.terminal !== true) {
+        if (payload.is_awaiting_approval === true) {
+            // Un plan vient d'arriver en attente : la carte « Plan en
+            // attente d'approbation » apparaît instantanément, centre
+            // fermé ou ouvert (Review Focus 1).
+            refreshCenterPending();
+        }
+        return;
+    }
+    // Verdict : déjà traité par le pont du suivi (ou un doublon de
+    // diffusion) → rien. Sinon : marque + fenêtre active + traitement.
+    if (_ucVerdictSeen(payload.job_id, payload.state)) return;
+    refreshCenterPending();
+    api.getUpdateJob(payload.job_id).then(function (view) {
+        ucFinishWatch(mapJobView(view));
+    }).catch(function () { /* miroir injoignable : refreshCenterPending a tourné */ });
+}
+
+// hub-events.js est chargé avant updates-center.js (cf. index.html) :
+// l'abonnement top-level est garanti (pattern apps-health.js).
+HubEvents.on('sse:update_job_changed', onSSEUpdateJobChanged);
 
 // ===== Actions : mise à jour du Hub et des apps =====
 

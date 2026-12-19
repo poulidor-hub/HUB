@@ -88,6 +88,13 @@ const modelSrc = readFileSync(join(modulesDir, 'updates-model.js'), 'utf8');
 const centerSrc = readFileSync(join(modulesDir, 'updates-center.js'), 'utf8');
 const deploySrc = readFileSync(join(modulesDir, 'admin-app-deploy.js'), 'utf8');
 
+// hub-events.js est chargé par index.html AVANT les modules porteurs
+// (admin-app-deploy.js et updates-center.js s'abonnent à
+// sse:update_job_changed au top-level, Task 5 temps réel) : le harnais
+// fournit le bus minimal.
+globalThis.HubEvents = globalThis.HubEvents
+    || { on() { return () => {}; }, off() {}, emit() {} };
+
 (0, eval)(modelSrc);
 (0, eval)(centerSrc + `
 ;// Rouge (avant implémentation) : typeof → undefined, jamais une

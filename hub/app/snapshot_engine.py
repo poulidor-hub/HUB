@@ -13,6 +13,7 @@ import os
 import shutil
 import tarfile
 import tempfile
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,80 @@ class SnapshotCreationError(Exception):
     def __init__(self, message: str):
         self.message = message
         super().__init__(message)
+
+
+# ─── Émission SSE `snapshot_progress` (Task 6 temps réel Hub) ─────────
+
+# Statuts DB → contrat SSE : `pending`/`assembling`/`uploading` sont des
+# étapes d'un snapshot EN COURS (le GET /in-progress les filtre) →
+# `running`. `idle` n'est jamais émis par le moteur : c'est le « rien en
+# cours » du GET /in-progress, pas un état produit ici.
+_SNAPSHOT_SSE_STATUS = {
+    "pending": "running",
+    "running": "running",
+    "assembling": "running",
+    "uploading": "running",
+    "success": "done",
+    "failed": "failed",
+}
+
+# Throttle ≥ 2 s (plan Task 6 — « ne jamais marteler ») : les changements
+# de progression rapprochés sont ABANDONNÉS — le refetch front (déclenché
+# par l'event suivant) et son secours 10 s rattrapent l'état réel. Les
+# verdicts (done/failed) contournent le throttle : un verdict perdu
+# figerait le suivi jusqu'au rattrapage du secours.
+SNAPSHOT_EMIT_MIN_INTERVAL_S = 2.0
+_last_snapshot_emit_mono = 0.0
+
+
+def _snapshot_duration_human(snapshot: HubSnapshot) -> str:
+    """Durée écoulée, même format que HubSnapshotResponse.duration_human
+    (« 42s », « 5m 12s », « 1h 02m ») ; en cours : depuis created_at."""
+    created = getattr(snapshot, "created_at", None)
+    if not created:
+        return ""
+    ended = getattr(snapshot, "completed_at", None) or utcnow()
+    secs = max(int((ended - created).total_seconds()), 0)
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m {secs % 60}s"
+    return f"{secs // 3600}h {(secs % 3600) // 60}m"
+
+
+async def _emit_snapshot_progress(snapshot: HubSnapshot, *, terminal: bool = False) -> None:
+    """Émet `snapshot_progress` aux admins APRÈS un commit de progression.
+
+    Import local depuis app.routes.events (pattern health_checker.py:466 /
+    Review Focus 4 : aucun import circulaire, l'attribut est résolu à
+    l'appel — convention de test : monkeypatch de
+    app.routes.events.send_to_admins). Best-effort : une panne SSE ne fait
+    JAMAIS échouer un snapshot. Contrat complet : routes/events.py.
+    """
+    global _last_snapshot_emit_mono
+    now = time.monotonic()
+    if not terminal and (now - _last_snapshot_emit_mono) < SNAPSHOT_EMIT_MIN_INTERVAL_S:
+        return
+    _last_snapshot_emit_mono = now
+    try:
+        from app.routes.events import send_to_admins
+        await send_to_admins("snapshot_progress", {
+            "status": _SNAPSHOT_SSE_STATUS.get(snapshot.status, snapshot.status),
+            "progress_percent": snapshot.progress_percent or 0,
+            "duration_human": _snapshot_duration_human(snapshot),
+        })
+    except Exception:
+        logger.warning("Émission snapshot_progress impossible (%s)",
+                       snapshot.snapshot_id, exc_info=True)
+
+
+async def _commit_progress(db: AsyncSession, snapshot: HubSnapshot,
+                           step: str, percent: int) -> None:
+    """Progression d'étape : écrit, COMMITTE puis émet — un event annoncé
+    est un fait committé (pas de course refetch front ↔ écriture)."""
+    _update_progress(snapshot, step, percent)
+    await db.commit()
+    await _emit_snapshot_progress(snapshot)
 
 
 def _assemble_and_compress(temp_dir: Path, archive_path: Path) -> int:
@@ -121,6 +196,10 @@ async def create_snapshot(
         await db.commit()
         await db.refresh(snapshot)
 
+    # Début du suivi temps réel (Task 6) : la ligne est committée, le
+    # statut « running » peut être annoncé aux admins.
+    await _emit_snapshot_progress(snapshot)
+
     temp_dir = Path(tempfile.mkdtemp(prefix=f"hub_snapshot_{snapshot_id}_"))
     logger.info(f"[SNAPSHOT] {snapshot_id}: demarrage (createur={created_by})")
 
@@ -141,8 +220,7 @@ async def create_snapshot(
         pg_dump_checksum = None
 
         if snapshot.include_pg_dump:
-            _update_progress(snapshot, "pg_dump", 10)
-            await db.commit()
+            await _commit_progress(db, snapshot, "pg_dump", 10)
             pg_stats = await run_pg_dump(temp_dir, SETTINGS.database_url)
             # Checksum du dump calculé juste après pg_dump (C4-bis) : persisté
             # dans le manifest, relu post-déchiffrement par `hubctl vault
@@ -153,20 +231,17 @@ async def create_snapshot(
             logger.info(f"[SNAPSHOT] {snapshot_id}: pg_dump OK ({pg_stats.get('size_bytes', 0)} bytes)")
 
         if snapshot.include_files:
-            _update_progress(snapshot, "files_tar", 20)
-            await db.commit()
+            await _commit_progress(db, snapshot, "files_tar", 20)
             files_stats = await run_files_tar(temp_dir)
             logger.info(f"[SNAPSHOT] {snapshot_id}: files_tar OK ({files_stats.get('files_count', 0)} fichiers, {files_stats.get('size_bytes', 0)} bytes)")
 
         if snapshot.include_apps_code:
-            _update_progress(snapshot, "apps_code", 30)
-            await db.commit()
+            await _commit_progress(db, snapshot, "apps_code", 30)
             apps_code_stats = await run_apps_code_tar(temp_dir)
             logger.info(f"[SNAPSHOT] {snapshot_id}: apps_code OK ({apps_code_stats.get('size_bytes', 0)} bytes, {apps_code_stats.get('apps_count', 0)} apps)")
 
         if snapshot.include_app_backups:
-            _update_progress(snapshot, "app_backups", 40)
-            await db.commit()
+            await _commit_progress(db, snapshot, "app_backups", 40)
             apps_stats = await run_app_backups(db, temp_dir, snapshot)
             if apps_stats:
                 snapshot.apps_count = apps_stats.get("total", 0)
@@ -175,13 +250,11 @@ async def create_snapshot(
                 logger.info(f"[SNAPSHOT] {snapshot_id}: app_backups OK ({apps_stats.get('succeeded', 0)}/{apps_stats.get('total', 0)})")
 
         if snapshot.include_docker_config:
-            _update_progress(snapshot, "docker_config", 70)
-            await db.commit()
+            await _commit_progress(db, snapshot, "docker_config", 70)
             docker_stats = await run_docker_config(temp_dir)
             logger.info(f"[SNAPSHOT] {snapshot_id}: docker_config OK ({docker_stats.get('size_bytes', 0)} bytes)")
 
-        _update_progress(snapshot, "assembling", 80)
-        await db.commit()
+        await _commit_progress(db, snapshot, "assembling", 80)
 
         # Manifest
         checksums = {}
@@ -219,8 +292,7 @@ async def create_snapshot(
         logger.info(f"[SNAPSHOT] {snapshot_id}: archive .tar.zst = {archive_size} bytes")
 
         # Encrypt
-        _update_progress(snapshot, "encrypt", 90)
-        await db.commit()
+        await _commit_progress(db, snapshot, "encrypt", 90)
 
         encrypted_path = temp_dir / f"snapshot_{snapshot_id}.tar.zst.enc"
         await asyncio.to_thread(_encrypt_file, archive_path, encrypted_path)
@@ -239,8 +311,7 @@ async def create_snapshot(
         # Upload S3
         s3_endpoint = config.get("s3_endpoint", "")
         if s3_endpoint and config.get("s3_access_key"):
-            _update_progress(snapshot, "upload", 95)
-            await db.commit()
+            await _commit_progress(db, snapshot, "upload", 95)
 
             prefix = config.get("s3_prefix", "prod/").rstrip("/")
             s3_key = f"{prefix}/snapshot_{snapshot_id}.tar.zst.enc" if prefix else f"snapshot_{snapshot_id}.tar.zst.enc"
@@ -265,6 +336,9 @@ async def create_snapshot(
             "min_age_hours": config.get("snapshot_retention_min_age_hours", 24),
         }
         await db.commit()
+        # Verdict (Task 6) : TOUJOURS émis — le throttle ne s'applique
+        # qu'aux étapes de progression.
+        await _emit_snapshot_progress(snapshot, terminal=True)
 
         from app.snapshot_retention import apply_retention
         await apply_retention(
@@ -282,6 +356,8 @@ async def create_snapshot(
         snapshot.error_message = str(e)[:1000]
         snapshot.completed_at = utcnow()
         await db.commit()
+        # Verdict d'échec (Task 6) : TOUJOURS émis (throttle contourné).
+        await _emit_snapshot_progress(snapshot, terminal=True)
         raise SnapshotCreationError(str(e)) from e
 
     finally:

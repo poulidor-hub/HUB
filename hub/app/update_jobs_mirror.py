@@ -35,7 +35,12 @@ dans le miroir, que l'UI relit sans jamais parler au moteur elle-même
   en attente d'approbation (drapeau dédié `approval_notified`,
   plans d'approbation) — UserMessage système
   persisté (flush AVANT la diffusion SSE, pattern github_token_monitor) ;
-  exceptions attrapées, la notification ne casse jamais le miroir. Moteur
+  exceptions attrapées, la notification ne casse jamais le miroir. Temps
+  réel (Task 5) : chaque transition observée (état ou étape changés)
+  émet `update_job_changed` au soumetteur (`triggered_by` → send_to_user)
+  et aux admins (send_to_admins) — APRÈS le commit, best-effort ; les
+  sites Hub-initiés (soumission, actions passthrough) émettent depuis
+  routes/updates.py, l'émetteur vit dans update_engine.py. Moteur
   injoignable ou réponse hors contrat (EngineUnreachable OU EngineError :
   l'état du moteur est inconnu, ruling de revue du client) → aucune ligne
   modifiée, `{"unreachable": True}` — on ne déduit rien, on retentera.
@@ -68,7 +73,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import ACTIVE_STATES, TERMINAL_STATES, UpdateJob, User, UserMessage
 from app.routes.audit import log_action
-from app.update_engine import EngineError, EngineUnreachable, get_engine
+from app.update_engine import EngineError, EngineUnreachable, get_engine, \
+    emit_update_job_changed, update_job_changed_payload_from_row
 
 logger = logging.getLogger(__name__)
 
@@ -399,6 +405,19 @@ async def _notify_update_job_status(db: AsyncSession, notification: dict) -> Non
                            exc_info=True)
 
 
+async def submitter_user_id(db: AsyncSession, username) -> Optional[int]:
+    """L'id du soumetteur pour le ciblage user de `update_job_changed` :
+    le username `triggered_by` de la ligne (posé à la soumission UI,
+    jamais écrasé par `_apply_view`) résolu en User. None si absent
+    (job CLI) ou introuvable (admin renommé/supprimé depuis) — les admins
+    restent visés par le fan-out, la résolution ne lève jamais."""
+    if not username:
+        return None
+    result = await db.execute(
+        select(User.id).where(User.username == str(username)))
+    return result.scalar_one_or_none()
+
+
 async def sync_once(client, db: AsyncSession) -> dict:
     """Un passage du miroir : les vues compactes du moteur upsertées dans
     update_jobs ; rend {"upserted": n, "finished": [id…]} — `finished` les
@@ -411,6 +430,14 @@ async def sync_once(client, db: AsyncSession) -> dict:
     {"unreachable": True}. `log_action` ne commite pas : le commit final
     fait du passage une unité de travail complète (vues + audits +
     notifications).
+
+    Temps réel (Task 5) : chaque TRANSITION observée — changement d'état
+    (découverte d'un job, entrée en awaiting_approval / blocked_host_step,
+    verdict) ou changement d'étape à état constant — collecte le payload
+    épinglé `update_job_changed` ; les events partent APRÈS le commit (un
+    event annoncé est un fait committé) et sont best-effort : une panne
+    SSE ne casse jamais le passage. Un passage SANS changement n'émet
+    rien (l'event n'est pas un battement de poll).
     """
     try:
         views = await client.list_jobs(compact=True)
@@ -420,6 +447,7 @@ async def sync_once(client, db: AsyncSession) -> dict:
         return {"unreachable": True}
     finished: list[str] = []
     upserted = 0
+    transitions: list[tuple[dict, Optional[int]]] = []
     for view in views:
         values = job_from_view(view)
         job_id = values["id"]
@@ -440,6 +468,7 @@ async def sync_once(client, db: AsyncSession) -> dict:
             db.add(row)
         was_terminal = row.state in TERMINAL_STATES
         prev_state = row.state
+        prev_step = row.step
         _apply_view(row, values)
         upserted += 1
         if not was_terminal and row.state in TERMINAL_STATES:
@@ -450,6 +479,15 @@ async def sync_once(client, db: AsyncSession) -> dict:
             await log_action(
                 db, None, "update_job_finished",
                 target=str(row.subject)[:100], details=details)
+        # Temps réel (Task 5) : transition observable = état OU étape
+        # changés contre la ligne (découverte comprise : prev_state None).
+        # Payload collecté AVANT le commit (les colonnes seraient expirées
+        # après), émission APRES le commit — l'event annonce un fait
+        # committé.
+        if row.state != prev_state or row.step != prev_step:
+            transitions.append(
+                (update_job_changed_payload_from_row(row),
+                 await submitter_user_id(db, row.triggered_by)))
         # Notification aux admins (livraison 4, tâche 2) : verdict terminal
         # OU entrée dans blocked_host_step, UNE fois par job (drapeau
         # `notified`, posé AVANT la tentative — jamais de double envoi même
@@ -492,6 +530,11 @@ async def sync_once(client, db: AsyncSession) -> dict:
                     logger.warning(
                         f"⚠️ Notification d'approbation du job {job_id} non envoyée : {e}")
     await db.commit()
+    # Events temps réel APRÈS le commit (Task 5) : un event annoncé est un
+    # fait committé. emit_update_job_changed est best-effort (pannes
+    # attrapées à l'intérieur) — le passage reste vert.
+    for payload, submitter_id in transitions:
+        await emit_update_job_changed(payload, submitter_user_id=submitter_id)
     return {"upserted": upserted, "finished": finished}
 
 

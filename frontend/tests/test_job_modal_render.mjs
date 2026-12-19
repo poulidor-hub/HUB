@@ -163,6 +163,12 @@ const modulesDir = join(dirname(fileURLToPath(import.meta.url)),
 const modelSrc = readFileSync(join(modulesDir, 'updates-model.js'), 'utf8');
 const deploySrc = readFileSync(join(modulesDir, 'admin-app-deploy.js'), 'utf8');
 
+// hub-events.js est chargé par index.html AVANT les modules porteurs
+// (admin-app-deploy.js s'abonne à sse:update_job_changed au top-level,
+// Task 5 temps réel) : le harnais fournit le bus minimal.
+globalThis.HubEvents = globalThis.HubEvents
+    || { on() { return () => {}; }, off() {}, emit() {} };
+
 (0, eval)(modelSrc);
 (0, eval)(deploySrc + `
 ;globalThis.__jobModalTest = {

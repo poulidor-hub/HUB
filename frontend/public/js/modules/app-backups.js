@@ -79,7 +79,9 @@ function switchBackupWorkspace(tab) {
     } else if (tab === 'snapshots') {
         if (typeof loadSnapshots === 'function') loadSnapshots();
         if (typeof loadSnapshotConfig === 'function') loadSnapshotConfig();
-        if (typeof startProgressPolling === 'function') startProgressPolling();
+        // Refetch du statut in-progress : le secours 10 s ne s'arme que si
+        // un snapshot est réellement en cours (plus de poll 2 s permanent).
+        if (typeof refetchSnapshotProgress === 'function') refetchSnapshotProgress();
     } else if (tab === 'env') {
         // Export/import d'environnement (module backup-import.js)
         if (typeof loadBackupInfo === 'function') loadBackupInfo();
