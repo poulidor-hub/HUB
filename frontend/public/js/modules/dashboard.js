@@ -783,3 +783,28 @@ async function updateModeIndicator() {
         bar.classList.add('d-none');
     }
 }
+
+// ===== Temps réel : sse:app_groups_updated (Task 3 plan temps réel) =====
+// CRUD d'un groupe côté admin (broadcast) : refetch ciblé des listes —
+// loadApps porte les groupes du dashboard (brief embarqué dans chaque app) —
+// puis refreshGroupBadges. Débounce 800 ms : plusieurs events rapprochés
+// (série de mutations, batch) → un seul reload (pattern apps_updated de
+// sse.js). Jamais de patch DOM manuel ; fallback Review Focus 1 : le
+// dashboard refetch à sa prochaine ouverture/navigation.
+
+let _sseGroupsUpdateTimer = null;
+
+function onSSEAppGroupsUpdated() {
+    if (_sseGroupsUpdateTimer) clearTimeout(_sseGroupsUpdateTimer);
+    _sseGroupsUpdateTimer = setTimeout(async () => {
+        _sseGroupsUpdateTimer = null;
+        await loadApps();
+        refreshGroupBadges();
+    }, 800);
+}
+
+// hub-events.js est chargé avant dashboard.js (cf. index.html). Garde
+// d'existence : le module doit rester chargable seul (harnais Node).
+if (typeof HubEvents !== 'undefined') {
+    HubEvents.on('sse:app_groups_updated', onSSEAppGroupsUpdated);
+}

@@ -9,7 +9,9 @@
  * - Toggle ON/OFF
  * - CRUD des peers (créer, supprimer, activer/désactiver)
  * - Téléchargement .conf + QR code
- * - Polling du statut (arrêté définitivement sur 403 : session refusée)
+ * - Temps réel : sse:vpn_changed (mutations) → refetch immédiat
+ * - Polling métriques 10 s conservé volontairement (fallback Review Focus 1,
+ *   arrêté définitivement sur 403 : session refusée)
  */
 
 const VPN_POLL_INTERVAL = 10000;
@@ -705,6 +707,26 @@ function stopVpnPolling() {
         clearInterval(vpnPollTimer);
         vpnPollTimer = null;
     }
+}
+
+// ── Temps réel : sse:vpn_changed (mutations) — Task 3 plan temps réel ─────
+// Chaque mutation VPN (toggle / peers) émet `vpn_changed` CIBLÉ admins :
+// refetch immédiat statut + peers. Le poll 10 s est CONSERVÉ volontairement
+// pour les métriques (trafic, handshakes) et sert de fallback si un event est
+// manqué pendant une reconnexion SSE (Review Focus 1). La donnée de l'event
+// n'est pas lue : refetch inconditionnel, jamais de patch DOM manuel.
+function onSSEVpnChanged() {
+    // Vue fermée : no-op — l'ouverture refetch déjà (loadAdminHubTool 'vpn').
+    const panel = document.getElementById('vpnPanel');
+    if (!panel || panel.classList.contains('d-none')) return;
+    loadVpnStatus();
+    loadVpnPeers();
+}
+
+// hub-events.js est chargé avant admin-vpn.js (cf. index.html). Garde
+// d'existence : le module doit rester chargable seul (harnais Node).
+if (typeof HubEvents !== 'undefined') {
+    HubEvents.on('sse:vpn_changed', onSSEVpnChanged);
 }
 
 // ── Init ────────────────────────────────────────────────

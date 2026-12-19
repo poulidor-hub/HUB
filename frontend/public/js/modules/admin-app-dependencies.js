@@ -82,6 +82,30 @@ function depsRefresh() {
     loadDependenciesGraph(true);
 }
 
+// ===== Temps réel : sse:deps_freshness_changed (Task 3 plan temps réel) =====
+// Une arête vient d'être rafraîchie (sync-report ou push deps, broadcast) :
+// si la vue est ouverte, refetch FORCÉ du graphe — last_sync_at a changé, le
+// cache module ne suffit plus. Vue fermée : no-op, l'ouverture refetch déjà
+// (loadAdminHubTool 'dependencies' → loadDependenciesGraph(true) — fallback
+// Review Focus 1). Refetch ciblé du module, jamais de patch DOM manuel ; la
+// donnée de l'event n'est pas lue.
+
+function depsViewIsOpen() {
+    const panel = document.getElementById('tabDependencies');
+    return !!(panel && !panel.classList.contains('d-none'));
+}
+
+function onSSEDepsFreshnessChanged() {
+    if (!depsViewIsOpen()) return;
+    depsRefresh(); // = loadDependenciesGraph(true)
+}
+
+// hub-events.js est chargé avant admin-app-dependencies.js (cf. index.html).
+// Garde d'existence : le module doit rester chargable seul (harnais Node).
+if (typeof HubEvents !== 'undefined') {
+    HubEvents.on('sse:deps_freshness_changed', onSSEDepsFreshnessChanged);
+}
+
 // ===== Helpers =====
 
 function depsNodeStatus(slug) {
