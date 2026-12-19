@@ -77,6 +77,12 @@ async def create_group(
     db.add(group)
     await db.commit()
     await db.refresh(group)
+
+    # SSE `app_groups_updated` (broadcast) : tuiles de groupe du dashboard.
+    # Import local (pattern health_checker) ; contrat dans routes/events.py.
+    from app.routes.events import broadcast_event
+
+    await broadcast_event("app_groups_updated", {"action": "created", "group_id": group.id})
     return AppGroupResponse(
         id=group.id,
         name=group.name,
@@ -111,6 +117,11 @@ async def update_group(
     await db.commit()
     await db.refresh(group)
 
+    # SSE `app_groups_updated` (broadcast) — cf. create_group.
+    from app.routes.events import broadcast_event
+
+    await broadcast_event("app_groups_updated", {"action": "updated", "group_id": group.id})
+
     cnt = await db.execute(
         select(func.count(Application.id)).where(Application.group_id == group_id)
     )
@@ -140,3 +151,8 @@ async def delete_group(
     )
     await db.delete(group)
     await db.commit()
+
+    # SSE `app_groups_updated` (broadcast) — cf. create_group.
+    from app.routes.events import broadcast_event
+
+    await broadcast_event("app_groups_updated", {"action": "deleted", "group_id": group_id})

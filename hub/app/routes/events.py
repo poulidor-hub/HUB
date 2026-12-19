@@ -487,6 +487,21 @@ async def event_stream(request: Request):
     - `settings_updated` : un réglage a changé (key, value omise si secrète) ;
     - `tags_updated` : actions `category_*` et `groups_updated` (admin) ;
     - `user_message` : message admin→tous (broadcast) ;
+    - `routing_updated` : registre de routage muté ou publié
+      (action: mutated|published, zone? — muté après chaque mutation
+      zone/dns/services, published à la FIN d'un publish() réussi ;
+      émetteurs : routes/routing.py + routing_service.publish) ;
+    - `deps_freshness_changed` : fraîcheur d'une arête du graphe de
+      dépendances (source_slug, target_slug — sync-report après maj de
+      last_sync_at y compris création orpheline, et push deps après
+      réécriture ; > 10 paires d'un coup → UNE émission coalescée
+      {batch: true} ; émetteur : routes/apps.py) ;
+    - `app_groups_updated` : CRUD groupes du dashboard
+      (action: created|updated|deleted, group_id ; émetteur :
+      routes/app_groups.py) ;
+    - `manifest_scan_updated` : scan de certification des manifestes
+      (status: running|done|errors, scanned?, errors? — émis au DÉBUT et à
+      la FIN du scan, pas un event par item ; émetteur : manifest_scan.py).
 
     **Ciblés user (send_to_user — toutes ses connexions/onglets) :**
     - `force_logout` : session révoquée / compte désactivé / login renommé ;
@@ -500,7 +515,11 @@ async def event_stream(request: Request):
     - `backup_*` : opérations système sans émetteur humain (scheduler, push M2M) ;
     - `account_requests_updated` : aux admins-notificateurs sélectionnés ;
     - `account_request_notification_admins_updated` : badge demandes de compte
-      (fan-out `send_to_admins` — tous les admins actifs connectés).
+      (fan-out `send_to_admins` — tous les admins actifs connectés) ;
+    - `vpn_changed` : mutation VPN WireGuard (action: toggled|peer_added|
+      peer_deleted|peer_toggled — MUTATIONS uniquement, les lectures
+      n'émettent pas ; le poll métriques 10 s du front reste en secours ;
+      émetteur : routes/vpn.py).
 
     **Supprimés (zéro émission restante) :** `audit_updated`,
     `active_users_changed`, `stats_updated`, `snapshot_*`, `profiles_updated`,

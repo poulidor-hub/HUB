@@ -527,6 +527,17 @@ async def publish() -> None:
     async with database.async_session_maker() as err_session:
         await _set_last_error(err_session, "")
 
+    # SSE `routing_updated` {action: 'published'} : la publication vient de
+    # réussir (fichiers + reloads en place, routing_last_error vidé) — le
+    # front refetch l'état du routage. Import local (pattern health_checker,
+    # aucun import circulaire) ; contrat documenté dans routes/events.py.
+    from app.routes.events import broadcast_event
+
+    published: dict = {"action": "published"}
+    if zone:
+        published["zone"] = zone
+    await broadcast_event("routing_updated", published)
+
 
 async def regenerate() -> None:
     """Hook central : régénère et publie (appelé après toute mutation du registre,

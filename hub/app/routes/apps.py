@@ -4998,6 +4998,23 @@ async def push_app_dependencies(
         db.add(dep)
 
     await db.commit()
+
+    # SSE `deps_freshness_changed` (broadcast) : les paires viennent d'être
+    # réécrites — la vue dépendances refetch son graphe. Une émission par
+    # paire impactée ; > 10 paires (gros graphe / batch) → UNE seule émission
+    # coalescée {batch: true} (payloads épinglés au plan temps réel ; contrat
+    # documenté dans routes/events.py). Import local (pattern health_checker).
+    from app.routes.events import broadcast_event
+
+    targets = [entry.slug for entry in body.depends_on if entry.slug != source_slug]
+    if len(targets) > 10:
+        await broadcast_event("deps_freshness_changed", {"batch": True})
+    else:
+        for target_slug in targets:
+            await broadcast_event(
+                "deps_freshness_changed",
+                {"source_slug": source_slug, "target_slug": target_slug},
+            )
     return DependenciesPushResponse(stored=len(body.depends_on), source_slug=source_slug)
 
 
@@ -5044,4 +5061,15 @@ async def report_app_sync(
             last_sync_at=now,
         ))
     await db.commit()
+
+    # SSE `deps_freshness_changed` (broadcast) : last_sync_at vient d'être
+    # avancé (ou ligne orpheline créée) — la vue dépendances refetch.
+    # Import local (pattern health_checker) ; contrat documenté dans
+    # routes/events.py.
+    from app.routes.events import broadcast_event
+
+    await broadcast_event(
+        "deps_freshness_changed",
+        {"source_slug": source_slug, "target_slug": body.target},
+    )
     return {"ok": True, "source": source_slug, "target": body.target, "last_sync_at": now.isoformat()}
