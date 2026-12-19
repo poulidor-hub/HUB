@@ -97,4 +97,67 @@ assert.equal(t.DEPS_FRESH_BADGE_CLS.never, 'bg-secondary');
 assert.equal(t.depsFmtDate(null), '—', 'pas de dernière synchro → tiret');
 assert.equal(t.depsFmtDate('pas-une-date'), '—');
 
-console.log('OK — test_deps_view (Task 1 : fraîcheur) : toutes les assertions passent.');
+// ===== Task 2 : recherche à badges « Trouvé dans » =====
+
+// Index registre de fixture (le module indexe par slug).
+const appsIndex = {
+    salarie: { slug: 'salarie', name: 'Salariés', category: 'RH' },
+    'svc-transfert': { slug: 'svc-transfert', name: 'Transferts', category: 'Outils' },
+    'transit-log': { slug: 'transit-log', name: 'Paie', category: 'RH' }
+};
+
+// Champs fouillés : slug+nom registre (source) / slug+nom+catégorie (target) /
+// note / label de fraîcheur / date humaine.
+{
+    const depNote = { source: 'transit-log', target: 'svc-transfert', note: 'Transfert des bulletins signés', last_sync_at: iso2h };
+    assert.deepEqual(t.depsMatchFields(depNote, 'bulletins', appsIndex), ['note'], 'note fouillée');
+
+    const depSource = { source: 'salarie', target: 'svc-transfert', note: 'Gestion des congés', last_sync_at: iso2h };
+    assert.deepEqual(t.depsMatchFields(depSource, 'salariés', appsIndex), ['app_source'],
+        'nom registre de la source fouillé (slug sans accent ne matche pas « salariés »)');
+
+    const depCible = { source: 'transit-log', target: 'salarie', note: 'Paie des employés', last_sync_at: iso2h };
+    assert.deepEqual(t.depsMatchFields(depCible, 'rh', appsIndex), ['depend_de'],
+        'catégorie registre du target fouillée (app_source = slug+nom, PAS catégorie)');
+
+    // Date fixe : reste « périmé » des mois et la date humaine contient « oct. »
+    const depVieille = { source: 'ged-parc', target: 'doc-ia', note: 'OCR des pièces justificatives', last_sync_at: '2026-10-14T10:30:00' };
+    assert.deepEqual(t.depsMatchFields(depVieille, 'périmé', appsIndex), ['fraicheur'], 'label de fraîcheur fouillé');
+    assert.deepEqual(t.depsMatchFields(depVieille, 'oct.', appsIndex), ['derniere_sync'], 'date humaine fouillée');
+
+    assert.deepEqual(t.depsMatchFields(depNote, '', appsIndex), [], 'terme vide → aucun champ');
+}
+
+// Invariant d'exclusion : une ligne trouvée par 2 champs reste visible tant
+// qu'un champ non exclu la couvre ; elle disparaît quand les 2 sont exclus.
+{
+    const rows = [
+        { source: 'transit-log', target: 'salarie', note: 'Transfert des bulletins', last_sync_at: iso2h }, // ['app_source','note']
+        { source: 'ged-parc', target: 'doc-ia', note: 'OCR des pièces', last_sync_at: null }                 // ne matche pas
+    ];
+    assert.deepEqual(t.depsFilterRows(rows, 'trans', new Set(), appsIndex), [rows[0]], 'non exclue → la ligne matchée reste');
+    assert.deepEqual(t.depsFilterRows(rows, 'trans', new Set(['note']), appsIndex), [rows[0]],
+        '1 champ sur 2 exclu → la ligne RESTE (invariant multi-champs)');
+    assert.deepEqual(t.depsFilterRows(rows, 'trans', new Set(['app_source', 'note']), appsIndex), [],
+        'les 2 champs exclus → la ligne PART');
+    assert.deepEqual(t.depsFilterRows(rows, 'ged', new Set(), appsIndex), [rows[1]], 'ligne non matchée par « trans » masquée, trouvée par « ged »');
+    assert.deepEqual(t.depsFilterRows(rows, '', new Set(), appsIndex), rows, 'terme vide → tout reste');
+}
+
+// Surlignage : échappement AVANT marquage, insensible à la casse, XSS-safe.
+{
+    const hl = t.depsHighlight('<b>note</b> transfert', 'trans');
+    assert.ok(!hl.includes('<b>'), 'balise du texte neutralisée (échappé AVANT marquage)');
+    assert.ok(hl.includes('&lt;b&gt;note&lt;/b&gt;'), 'texte échappé en entités');
+    assert.ok(hl.includes('<mark>trans</mark>fert'), 'occurrence du terme marquée');
+
+    assert.equal(t.depsHighlight('NOTE importante', 'note'), '<mark>NOTE</mark> importante', 'insensible à la casse');
+    assert.equal(t.depsHighlight('texte', ''), 'texte', 'terme vide → texte simplement échappé, sans mark');
+    assert.equal(t.depsHighlight('<x>texte', ''), '&lt;x&gt;texte', 'terme vide → échappement appliqué quand même');
+
+    const xss = t.depsHighlight('du texte', '<img src=x onerror=alert(1)>');
+    assert.ok(!xss.includes('<img'), 'terme XSS neutralisé (échappé avant recherche)');
+    assert.ok(!xss.includes('<mark>'), 'aucun mark inventé pour un terme absent');
+}
+
+console.log('OK — test_deps_view (fraîcheur + recherche à badges) : toutes les assertions passent.');

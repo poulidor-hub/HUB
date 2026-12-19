@@ -38,6 +38,9 @@ let depsAppsIndex = {};     // slug -> application (registre)
 let depsSelectedNode = null;
 let depsListenersBound = false;
 let depsViewMode = 'graph'; // 'graph' | 'matrix'
+let depsSearchTerm = '';            // terme courant (trim) — survit à depsRefresh
+let depsExcludedFields = new Set(); // champs « Trouvé dans » exclus par badge
+let depsSearchTimer = null;         // debounce de la recherche (150 ms)
 
 const DEPS_FRESH_DAYS = 7;   // ≤ 7 j : fraîche (vert)
 const DEPS_STALE_DAYS = 30;  // > 30 j : périmé (rouge)
@@ -146,6 +149,78 @@ function depsFmtDate(iso) {
 
 function depsTruncate(text, max) {
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+// ===== Recherche à badges « Trouvé dans » (liste du bas) =====
+
+// Ordre stable des champs fouillés (affichage des badges) + leurs libellés
+// (mêmes intitulés que les colonnes du tableau).
+const DEPS_SEARCH_FIELDS = ['app_source', 'depend_de', 'note', 'fraicheur', 'derniere_sync'];
+const DEPS_FIELD_LABELS = {
+    app_source: 'App source',
+    depend_de: 'Dépend de',
+    note: 'Note',
+    fraicheur: 'Fraîcheur',
+    derniere_sync: 'Dernière synchro'
+};
+
+/**
+ * Champs dans lesquels le terme est trouvé pour cette dépendance :
+ * app_source = slug + nom registre de la source ; depend_de = slug + nom +
+ * catégorie registre du target ; note ; label de fraîcheur ; date humaine.
+ * Matching lowercase simple (les accents sont cherchés tels quels, le parc
+ * est en français) ; terme vide → aucun champ.
+ */
+function depsMatchFields(dep, term, appsIndex) {
+    const q = String(term || '').trim().toLowerCase();
+    if (!q) return [];
+    const fields = [];
+    const src = appsIndex[dep.source];
+    if (`${dep.source} ${src?.name || ''}`.toLowerCase().includes(q)) fields.push('app_source');
+    const tgt = appsIndex[dep.target];
+    if (`${dep.target} ${tgt?.name || ''} ${tgt?.category || ''}`.toLowerCase().includes(q)) fields.push('depend_de');
+    if (String(dep.note || '').toLowerCase().includes(q)) fields.push('note');
+    if (DEPS_FRESH_LABELS[depsEdgeFreshness(dep)].toLowerCase().includes(q)) fields.push('fraicheur');
+    if (depsFmtDate(dep.last_sync_at).toLowerCase().includes(q)) fields.push('derniere_sync');
+    return fields;
+}
+
+/**
+ * Lignes visibles pour le terme : toutes si terme vide ; sinon une ligne ne
+ * reste que si AU MOINS UN champ non exclu la trouve (invariant multi-champs :
+ * un champ exclu sur deux → la ligne reste ; tous exclus → elle part).
+ */
+function depsFilterRows(rows, term, excluded, appsIndex) {
+    if (!String(term || '').trim()) return rows.slice();
+    return rows.filter(dep => {
+        const fields = depsMatchFields(dep, term, appsIndex);
+        return fields.length > 0 && fields.some(f => !excluded.has(f));
+    });
+}
+
+/**
+ * Texte échappé avec <mark> sur les occurrences du terme (insensible casse).
+ * Le texte ET le terme passent par escapeHtml AVANT le marquage : aucune
+ * injection possible via la recherche. Terme vide → texte simplement échappé.
+ */
+function depsHighlight(text, term) {
+    const safe = escapeHtml(text ?? '');
+    const q = String(term || '').trim();
+    if (!q) return safe;
+    const needle = escapeHtml(q).toLowerCase();
+    const lower = safe.toLowerCase();
+    let out = '';
+    let from = 0;
+    while (true) {
+        const at = lower.indexOf(needle, from);
+        if (at === -1) {
+            out += safe.slice(from);
+            break;
+        }
+        out += safe.slice(from, at) + '<mark>' + safe.slice(at, at + needle.length) + '</mark>';
+        from = at + needle.length;
+    }
+    return out;
 }
 
 // ===== Lisibilité : ordre barycentre + ancrages étalés =====
@@ -481,19 +556,36 @@ function renderDependenciesTable() {
     depsBindTableEvents();
     if (!depsData.length) {
         el.innerHTML = '';
+        depsRenderBadgesBar(0, 0);
         return;
     }
     const rows = [...depsData].sort((a, b) => (a.source + a.target).localeCompare(b.source + b.target));
-    const rowsHtml = rows.map(dep => {
+    const visibleRows = depsFilterRows(rows, depsSearchTerm, depsExcludedFields, depsAppsIndex);
+    depsRenderBadgesBar(visibleRows.length, rows.length);
+    if (!visibleRows.length) {
+        el.innerHTML = `
+            <div class="alert alert-info mb-0">
+                <i class="bi bi-search me-2"></i>Aucune dépendance ne correspond à « ${escapeHtml(depsSearchTerm)} ».
+            </div>`;
+        return;
+    }
+    const rowsHtml = visibleRows.map(dep => {
         const fresh = depsEdgeFreshness(dep);
         const badge = DEPS_FRESH_BADGE_CLS[fresh];
         const label = DEPS_FRESH_LABELS[fresh];
         const targetStatus = DEPS_STATUS_LABELS[depsNodeStatus(dep.target)];
-        const note = dep.note ? escapeHtml(dep.note) : '<span class="text-muted">—</span>';
+        // Champs actifs de CETTE ligne : on ne surligne que si le champ a
+        // contribué au match et n'est pas exclu (sinon marquage trompeur).
+        const active = new Set(depsMatchFields(dep, depsSearchTerm, depsAppsIndex).filter(f => !depsExcludedFields.has(f)));
+        const srcHtml = active.has('app_source') ? depsHighlight(dep.source, depsSearchTerm) : escapeHtml(dep.source);
+        const tgtHtml = active.has('depend_de') ? depsHighlight(dep.target, depsSearchTerm) : escapeHtml(dep.target);
+        const note = dep.note
+            ? (active.has('note') ? depsHighlight(dep.note, depsSearchTerm) : escapeHtml(dep.note))
+            : '<span class="text-muted">—</span>';
         return `
             <tr data-deps-row="${escapeHtml(dep.source)}|${escapeHtml(dep.target)}" style="cursor:pointer">
-                <td><code>${escapeHtml(dep.source)}</code></td>
-                <td><i class="bi bi-arrow-right text-muted mx-1"></i><code>${escapeHtml(dep.target)}</code> ${targetStatus}</td>
+                <td><code>${srcHtml}</code></td>
+                <td><i class="bi bi-arrow-right text-muted mx-1"></i><code>${tgtHtml}</code> ${targetStatus}</td>
                 <td><span class="badge ${badge}">${label}</span></td>
                 <td class="small text-muted">${depsFmtDate(dep.last_sync_at)}</td>
                 <td class="small">${note}</td>
@@ -509,6 +601,45 @@ function renderDependenciesTable() {
                 <tbody>${rowsHtml}</tbody>
             </table>
         </div>`;
+}
+
+/**
+ * Barre « Trouvé dans » : union des champs de match sur TOUTES les lignes
+ * trouvées par le terme (avant exclusion — un champ reste proposé tant
+ * qu'il trouve quelque chose), badge barré si exclu, « Tout réactiver »,
+ * compteur X / Y (X = lignes affichées, Y = total). Masquée sans terme.
+ */
+function depsRenderBadgesBar(visibleCount, totalCount) {
+    const bar = document.getElementById('depsBadgesBar');
+    if (!bar) return;
+    if (!depsSearchTerm) {
+        bar.innerHTML = '';
+        bar.classList.add('d-none');
+        return;
+    }
+    const matchedFields = new Set();
+    depsData.forEach(dep => depsMatchFields(dep, depsSearchTerm, depsAppsIndex).forEach(f => matchedFields.add(f)));
+    const badgesHtml = DEPS_SEARCH_FIELDS.filter(f => matchedFields.has(f)).map(f => {
+        const off = depsExcludedFields.has(f);
+        return `<button type="button" class="badge rounded-pill text-bg-light border"
+                    style="cursor:pointer;${off ? 'text-decoration:line-through;opacity:.6' : ''}"
+                    data-action="depsToggleBadge" data-args="${f}"
+                    title="${off ? 'Réactiver' : 'Exclure'} les résultats trouvés dans ce champ">${DEPS_FIELD_LABELS[f]} ✕</button>`;
+    }).join(' ');
+    const clearHtml = depsExcludedFields.size
+        ? `<button type="button" class="btn btn-link btn-sm p-0 text-decoration-underline" data-action="depsClearBadges">Tout réactiver</button>`
+        : '';
+    const excludedNote = depsExcludedFields.size
+        ? ` · ${[...depsExcludedFields].map(f => DEPS_FIELD_LABELS[f]).join(', ')} exclu${depsExcludedFields.size > 1 ? 's' : ''}`
+        : '';
+    bar.innerHTML = `
+        <div class="d-flex align-items-center flex-wrap gap-2 border rounded-2 p-2 mb-2 bg-light">
+            <span class="text-muted text-uppercase" style="font-size:.65rem;letter-spacing:.4px">Trouvé dans :</span>
+            ${badgesHtml}
+            ${clearHtml}
+            <span class="ms-auto small text-muted">${visibleCount} / ${totalCount} dépendances${excludedNote}</span>
+        </div>`;
+    bar.classList.remove('d-none');
 }
 
 // ===== Interactions (délégation, pas de timer) =====
@@ -593,6 +724,44 @@ function depsBindTableEvents() {
     });
 }
 
+// ===== Interactions recherche (délégation data-action) =====
+
+/**
+ * Input de recherche : debounce 150 ms puis re-render de la liste. Un terme
+ * NOUVEAU remet à zéro les exclusions (les badges d'un terme ne disent rien
+ * du suivant) ; le terme et les exclusions survivent à depsRefresh (état
+ * module, l'input #depsSearchInput n'est jamais re-rendu par le JS).
+ */
+function depsSearchInput(event) {
+    const value = String(event?.target?.value ?? '').trim();
+    clearTimeout(depsSearchTimer);
+    depsSearchTimer = setTimeout(() => {
+        if (value !== depsSearchTerm) {
+            depsSearchTerm = value;
+            depsExcludedFields = new Set();
+        }
+        renderDependenciesTable();
+    }, 150);
+}
+
+/** Clic sur un badge « Trouvé dans » : exclusion / ré-inclusion du champ. */
+function depsToggleBadge(field) {
+    if (!DEPS_FIELD_LABELS[field]) return;
+    if (depsExcludedFields.has(field)) depsExcludedFields.delete(field);
+    else depsExcludedFields.add(field);
+    renderDependenciesTable();
+}
+
+/** « Tout réactiver » : plus aucune exclusion. */
+function depsClearBadges() {
+    if (!depsExcludedFields.size) return;
+    depsExcludedFields = new Set();
+    renderDependenciesTable();
+}
+
 // Expose pour data-action / init.js
 window.depsRefresh = depsRefresh;
 window.loadDependenciesGraph = loadDependenciesGraph;
+window.depsSearchInput = depsSearchInput;
+window.depsToggleBadge = depsToggleBadge;
+window.depsClearBadges = depsClearBadges;
