@@ -1,3 +1,36 @@
+## [3.141.0] - 19 décembre 2026
+
+### ⚡ Temps réel complet : contrat SSE étendu + bus HubEvents réveillé
+
+- **9 nouveaux événements SSE** (contrat `routes/events.py` à jour) :
+  `update_job_changed` (ciblé soumetteur + admins — transitions moteur,
+  approbation, verdicts : **verdicts instantanés**), `workshop_op_changed`
+  (admins — 5 opérations + étapes), `routing_updated`, `deps_freshness_changed`
+  (coalescence au-delà de 10 paires), `app_groups_updated`,
+  `manifest_scan_updated`, `vpn_changed` (admins, mutations),
+  `snapshot_progress` (admins, throttlé ≥ 2 s), `audit_updated` (admins,
+  nouvelles erreurs d'audit).
+- **Front : bus `HubEvents` réveillé** — le dispatch SSE émet sur le bus
+  (`hub-events.js`, dormant jusqu'ici) ; handlers ciblés par module via
+  `HubEvents.on`, patch DOM ciblé uniquement, **fallback systématique**
+  (poll lent conditionné ou refetch à l'ouverture).
+- **Polls supprimés** : routage 5 s, workshop 2 s×20 min, scan GitHub 2 s,
+  progression snapshots 2 s ; **suivi de jobs 5 s → secours 15 s** (plafond
+  2 h et pause onglet caché conservés) ; audit 60 s → fallback ; VPN 10 s
+  conservé (métriques continues).
+- **Garde-fous intacts** : modale de suivi jamais réécrite cachée,
+  dirty-flag du formulaire réglages, cockpit suspendu sur l'onglet
+  Configuration.
+- **Ménage** : `m2m_heal` enfin consommé (toast admins) ; commentaires
+  temps réel à jour ; garde socket-proxy juge des clés du compose et plus
+  des commentaires (faux positif « group_add »).
+- Tests : +4 harnais front (21 fichiers verts) + ~90 tests hub
+  (`test_sse_realtime_events`, `test_workshop_sse_events`,
+  `test_update_job_sse_events`, `test_snapshot_audit_sse_events`) —
+  **2820 passed**.
+
+---
+
 ## [3.140.0] - 19 décembre 2026
 
 ### 🆕 Vue dépendances : recherche à badges + fraîcheur honnête
