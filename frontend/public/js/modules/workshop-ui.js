@@ -206,6 +206,15 @@ var WORKSHOP_STEPS = {
     remove: [
         { key: 'down', label: 'down -v (conteneurs + volume cloné)' },
         { key: 'cleanup', label: 'Suppression de la config' }
+    ],
+    // Build d'une app gérée (POST /api/apps/{slug}/build, plan 19/12/2026
+    // socle-indicator-build-action Task 3) : SANS la clé ici, le bandeau
+    // d'activité tomberait sur le libellé générique « Atelier » sans
+    // étapes/progression (maps exhaustives — Review Focus 5). Étapes émises
+    // par _op_build : "prepare" puis "finalize".
+    build: [
+        { key: 'prepare', label: 'make build (sync-env + rebuild des images)' },
+        { key: 'finalize', label: 'Finalisation (cache socle invalidé)' }
     ]
 };
 // Temps réel (Task 4, plan 19/12/2026) : le poll 2 s×20 min est SUPPRIMÉ.
@@ -222,7 +231,8 @@ var WORKSHOP_REFRESH_DEBOUNCE_MS = 250;
 var WORKSHOP_POLL_MAX_ERRORS = 5;
 var WORKSHOP_LABELS = {
     create: 'Création de l\'atelier', update: 'Mise à jour de l\'atelier',
-    ship: 'Déploiement en production', remove: 'Suppression de l\'atelier'
+    ship: 'Déploiement en production', remove: 'Suppression de l\'atelier',
+    build: 'Build des images'
 };
 var _workshopFallbackTimer = null;
 var _workshopRefreshTimer = null;
@@ -321,8 +331,18 @@ async function _workshopTick(slug, operation, isFinalEvent) {
         if (typeof loadAppsHealth === 'function') loadAppsHealth();
         if (cur) {
             var ok = cur.status === 'success';
-            showToast('Atelier', (WORKSHOP_LABELS[operation] || 'Atelier')
-                + (ok ? ' : succès' : ' : échec'), ok ? 'success' : 'danger');
+            var opLabel = WORKSHOP_LABELS[operation] || 'Atelier';
+            var toastMsg = opLabel + (ok ? ' : succès' : ' : échec');
+            if (operation === 'build' && ok) {
+                // Contrat du build (plan 19/12/2026) : images reconstruites
+                // SANS redémarrage — le passage sur la nouvelle image reste
+                // du ressort d'un update/recreate (le toast final le
+                // rappelle, cf. spec §Design backend).
+                toastMsg += ' — images reconstruites sans redémarrage '
+                    + '(conteneurs intacts ; un update/recreate activera la nouvelle image)';
+            }
+            showToast(operation === 'build' ? opLabel : 'Atelier', toastMsg,
+                ok ? 'success' : 'danger');
         }
     } catch (e) {
         if (e && e.status === 403) {

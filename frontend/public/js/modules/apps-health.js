@@ -456,10 +456,43 @@ function renderAppCard(app) {
     // champ ajouté à /apps/health) : plus de N x GET /{slug}/workshop après
     // le rendu. Placeholder caché si état absent/inconnu (stabilité layout).
     var wsState = (!isSystemApp && app.workshop && typeof app.workshop === 'object') ? app.workshop : null;
+    // App atelier (le payload santé n'expose pas is_workshop : l'agrégat
+    // workshop.exists est le signal) — exclusions chip/action socle.
+    var isWsApp = !!(wsState && wsState.exists);
     var wsChip = isSystemApp ? ''
         : '<span id="ws-chip-' + slug + '"' + (wsState ? '' : ' style="visibility:hidden;"') + '>'
         + (wsState && typeof _workshopChipInner === 'function' ? _workshopChipInner(slug, wsState) : '+ Atelier')
         + '</span>';
+
+    // Chip socle — slot TOUJOURS présent pour les non-système (anti-CLS,
+    // pattern versionSpan/contSpan) : placeholder caché à largeur réservée
+    // tant que le payload ne porte pas les champs (rendu pending, cache de
+    // session vieux format), chip réel ensuite — la composition du footer
+    // ne change jamais entre deux rendus. Exclusions (contrainte globale) :
+    // atelier (workshop.exists) et app non locale gérée (agrégat workshop
+    // absent + socle inconnu → distante) — pas d'indicateur, slot réservé
+    // quand même (zéro replanification au re-rendu). Doit rester APRÈS la
+    // définition de wsState (exclusion atelier).
+    var socleChip = '';
+    if (!isSystemApp) {
+        socleChip = '<span id="socle-chip-' + slug + '" style="visibility:hidden;">· Socle 0.0.0 → 0.0.0</span>';
+        var isRemoteish = (app.workshop == null && app.socle_version == null);
+        if ((app.socle_version != null || app.socle_server_version != null)
+                && !isWsApp && !isRemoteish && typeof socleChipState === 'function') {
+            var socleState = socleChipState(app);
+            var socleSkin = {
+                behind: 'background:#fef3c7;color:#92400e;',
+                ok: 'background:#f1f5f9;color:#475569;',
+                unknown: 'background:#f8fafc;color:#94a3b8;border:1px dashed #e2e8f0;',
+            }[socleState.state] || 'background:#f1f5f9;color:#475569;';
+            socleChip = '<span id="socle-chip-' + slug + '">'
+                + '<span style="color:#cbd5e1;">·</span>'
+                + '<span title="' + escapeAttr(socleState.title) + '" style="display:inline-block;font-size:8.5px;font-weight:700;'
+                + 'border-radius:5px;padding:2px 6px;' + socleSkin + '">'
+                + escapeHtml(socleState.label) + '</span></span>';
+        }
+    }
+
     var wsPanel = isSystemApp ? ''
         : '<div id="workshop-panel-' + slug + '" class="ahc2-panel" style="display:none;"></div>';
 
@@ -476,6 +509,16 @@ function renderAppCard(app) {
         var canStart = (st === 'stopped' || st === 'offline');
         var canStopRestart = (st === 'online' || st === 'degraded');
         var dis = function (ok) { return ok ? '' : ' disabled'; };
+        // Libellé contextuel du build (choix maquette) : quand le chip socle
+        // est « en retard », l'action est nommée par son EFFET — aligner le
+        // socle sur la référence serveur (même action POST /{slug}/build).
+        var buildLabel = 'Builder les images';
+        if ((app.socle_version != null || app.socle_server_version != null)
+                && !isWsApp && typeof socleChipState === 'function'
+                && socleChipState(app).state === 'behind') {
+            buildLabel = 'Builder pour aligner le socle ('
+                + socleChipState(app).serverVersion + ')';
+        }
         moreMenu =
             '<button type="button" class="ahc2-more" id="moreBtn_' + slug + '" data-action="toggleHealthMenu" data-args="$el"'
             + ' title="Actions" aria-label="Actions" aria-haspopup="true" aria-expanded="false"'
@@ -485,6 +528,7 @@ function renderAppCard(app) {
             + '<button role="menuitem"' + dis(canStart) + ' data-action="runAppAction" data-arg1="' + slug + '" data-arg2="start"><span class="mi">▶</span> Démarrer</button>'
             + '<button role="menuitem" class="danger"' + dis(canStopRestart) + ' data-action="runAppAction" data-arg1="' + slug + '" data-arg2="stop"><span class="mi">■</span> Arrêter</button>'
             + '<button role="menuitem"' + dis(canStopRestart) + ' data-action="runAppAction" data-arg1="' + slug + '" data-arg2="restart"><span class="mi">⟳</span> Redémarrer</button>'
+            + (isWsApp ? '' : '<button role="menuitem" data-action="runAppAction" data-arg1="' + slug + '" data-arg2="build"><span class="mi">🔨</span> ' + escapeHtml(buildLabel) + '</button>')
             + '<div class="sep"></div>'
             + '<button role="menuitem" data-action="showLogs" data-arg1="' + slug + '"><span class="mi">📋</span> Logs</button>'
             + '<button role="menuitem"' + dis(canStopRestart) + ' data-action="socleCheck" data-arg1="' + slug + '"><span class="mi">🩺</span> Socle</button>'
@@ -519,6 +563,7 @@ function renderAppCard(app) {
                 versionSpan +
                 '<span title="Intégration Hub">' + hubLabel + '</span>' +
                 contSpan +
+                socleChip +
                 wsChip +
                 moreMenu +
             '</div>' +
@@ -706,6 +751,29 @@ var _RUN_ACTIONS = {
         // en production sans étape annulable.
         confirm: function (slug) { return confirm('Redémarrer ' + slug + ' ? L\'application sera indisponible quelques instants.'); },
     },
+    build: {
+        api: 'buildApp', label: 'Build des images', past: 'images reconstruites',
+        // Confirmation contextuelle : rappelle le contrat du build (images
+        // reconstruites SANS redémarrage — conteneurs intacts), et si le
+        // chip socle est en retard, l'objectif d'alignement (contexte lu
+        // depuis le cache santé _healthBySlug, pas de requête).
+        // L'opération est ASYNC : la réponse n'est qu'un accusé
+        // {operation_id, status: "pending"} — la progression et le verdict
+        // final arrivent par le SSE workshop_op_changed (bandeau carte +
+        // toast de fin portés par workshop-ui.js).
+        confirm: function (slug) {
+            var msg = 'Reconstruire les images de ' + slug + ' ? '
+                + 'Les images sont reconstruites SANS redémarrage : les conteneurs '
+                + 'continuent sur l\'image actuelle (ils passeront sur la nouvelle '
+                + 'image au prochain update/recreate).';
+            var st = (typeof socleChipState === 'function' && _healthBySlug[slug])
+                ? socleChipState(_healthBySlug[slug]) : null;
+            if (st && st.state === 'behind' && st.serverVersion) {
+                msg += ' Cette opération aligne le socle de l\'app sur ' + st.serverVersion + '.';
+            }
+            return confirm(msg);
+        },
+    },
 };
 
 function _cssEscape(s) {
@@ -729,6 +797,14 @@ function _toastActionByContainer(action, slug, result) {
                 .join(', ');
             showToast(title, ok.length + '/' + containers.length + ' conteneurs ' + (spec.past || 'traités') + ' — échec : ' + fails, 'danger');
         }
+        return;
+    }
+    // Opération ASYNC (build) : la réponse n'est qu'un accusé de lancement
+    // {operation_id, status: "pending"} — la progression et le verdict final
+    // arrivent par le SSE workshop_op_changed (bandeau carte + toast de fin
+    // workshop-ui.js). Pas un résultat de conteneurs : toast d'accusé.
+    if (result && result.operation === 'build' && result.operation_id != null) {
+        showToast(title, 'Opération #' + result.operation_id + ' lancée — progression dans le bandeau de la carte', 'info');
         return;
     }
     if (!result) { showToast(title, slug, 'info'); return; }

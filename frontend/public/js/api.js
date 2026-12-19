@@ -1328,6 +1328,20 @@ class HubAPI {
     }
 
     /**
+     * Lance le build des images d'une app (opération ASYNC côté backend :
+     * la réponse est un accusé {operation_id, status: "pending"}, la
+     * progression arrive par le SSE workshop_op_changed — cf.
+     * routes/workshop.py). Reconstruit les images SANS redémarrage.
+     * @param {string} slug
+     * @returns {Promise<{operation_id: number, slug: string, operation: string, status: string}>}
+     */
+    async buildApp(slug) {
+        return this.request(`/apps/${encodeURIComponent(slug)}/build`, {
+            method: 'POST'
+        });
+    }
+
+    /**
      * Arrete une application via hubctl
      * @param {string} slug
      */

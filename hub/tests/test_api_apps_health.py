@@ -1244,3 +1244,85 @@ def test_latest_semver_tag_keeps_prerelease_suffix():
 def test_latest_semver_tag_drops_malformed_semverish():
     """Matche la regex mais pas parseable (1.2.3+) : jamais propose."""
     assert apps_health.latest_semver_tag(["1.2.3+", "1.2.4"]) == "1.2.4"
+
+
+# ─── Champs socle (socle_version / socle_server_version) ───────────────
+# Approche : les deux fonctions de lecture sont monkeypatchées dans le
+# namespace de la route (aucune I/O filesystem ici) — le comportement
+# dégradé des valeurs None (chip « Socle ? ») est prouvé par
+# test_socle_versions.py (Task 1).
+
+async def _socle_health(client, admin_token, monkeypatch, *,
+                        server="2.50.0", app_socle="2.48.1"):
+    """Probe HTTP mocké + lectures socle patchées ; retourne la réponse."""
+    routes = {
+        "/api/health": _MockResp(200, {"status": "healthy", "version": "1.0.0"}),
+        "/api/health/detailed": _MockResp(404),
+    }
+    monkeypatch.setattr(apps_health, "server_socle_version", lambda: server)
+    monkeypatch.setattr(apps_health, "app_socle_version", lambda app_dir: app_socle)
+    with _patch(apps_health, routes), \
+         patch.object(apps_health, "get_container_states_batch",
+                      _container_state_mock("running")[0]):
+        return await _get_health(client, admin_token)
+
+
+async def test_health_payload_carries_socle_versions(client, admin_token,
+                                                     async_session, monkeypatch):
+    """App gérée locale (host_path) : le payload porte la version socle de
+    l'app ET la référence serveur (Task 5 : comparaison semver côté front)."""
+    from app.models import Application
+    app_row = Application(name="Socled", slug="socled-app",
+                          api_url="http://127.0.0.1:3", is_active=True,
+                          requires_auth=True, host_path="/apps/socled-app")
+    async_session.add(app_row)
+    await async_session.commit()
+
+    resp = await _socle_health(client, admin_token, monkeypatch)
+    assert resp.status_code == 200
+    item = _find(resp.json(), "socled-app")
+    assert item["socle_server_version"] == "2.50.0"
+    assert item["socle_version"] == "2.48.1"
+
+
+async def test_health_socle_none_for_system_and_hostless(client, admin_token,
+                                                         async_session,
+                                                         monkeypatch):
+    """Review Focus 1/2 : app système et app sans host_path → socle_version
+    None (chip « Socle ? » côté front), AUCUNE lecture .env déclenchée ;
+    la référence serveur commune reste portée par le payload."""
+    from app.models import Application
+    system_app = Application(name="Hub Sys", slug="hub-systeme",
+                             api_url="http://127.0.0.1:1", is_active=True,
+                             requires_auth=True, is_system_app=True)
+    hostless = Application(name="Hostless", slug="hostless-app",
+                           api_url="http://127.0.0.1:2", is_active=True,
+                           requires_auth=True, host_path=None)
+    async_session.add(system_app)
+    async_session.add(hostless)
+    await async_session.commit()
+
+    calls: list[str] = []
+
+    def _spy_app_socle(app_dir):
+        calls.append(str(app_dir))
+        return "2.48.1"
+
+    monkeypatch.setattr(apps_health, "server_socle_version", lambda: "2.50.0")
+    monkeypatch.setattr(apps_health, "app_socle_version", _spy_app_socle)
+    routes = {
+        "/api/health": _MockResp(200, {"status": "healthy", "version": "1.0.0"}),
+        "/api/health/detailed": _MockResp(404),
+    }
+    with _patch(apps_health, routes), \
+         patch.object(apps_health, "get_container_states_batch",
+                      _container_state_mock("running")[0]):
+        resp = await _get_health(client, admin_token)
+
+    assert resp.status_code == 200
+    sys_item = _find(resp.json(), "hub-systeme")
+    assert sys_item["socle_version"] is None
+    hostless_item = _find(resp.json(), "hostless-app")
+    assert hostless_item["socle_version"] is None
+    assert hostless_item["socle_server_version"] == "2.50.0"
+    assert calls == []  # aucune lecture .env pour ces apps (exclusions)
