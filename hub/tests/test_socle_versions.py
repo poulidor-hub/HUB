@@ -43,3 +43,9 @@ def test_app_socle_version_missing_key(tmp_path):
 
 def test_app_socle_version_no_env(tmp_path):
     assert socle_versions.app_socle_version(tmp_path) is None
+
+def test_server_socle_version_rejects_quote_injection(tmp_path):
+    """Review fix : un suffixe après [-+.] ne doit pas transporter de guillemets
+    (la valeur voyage jusqu'au title HTML du chip — escapeAttr côté front)."""
+    (tmp_path / "VERSION").write_text('2.50.0-" onmouseover=alert(1)\n')
+    assert socle_versions.server_socle_version(tmp_path) is None

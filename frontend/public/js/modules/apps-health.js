@@ -487,7 +487,7 @@ function renderAppCard(app) {
             }[socleState.state] || 'background:#f1f5f9;color:#475569;';
             socleChip = '<span id="socle-chip-' + slug + '">'
                 + '<span style="color:#cbd5e1;">·</span>'
-                + '<span title="' + escapeHtml(socleState.title) + '" style="display:inline-block;font-size:8.5px;font-weight:700;'
+                + '<span title="' + escapeAttr(socleState.title) + '" style="display:inline-block;font-size:8.5px;font-weight:700;'
                 + 'border-radius:5px;padding:2px 6px;' + socleSkin + '">'
                 + escapeHtml(socleState.label) + '</span></span>';
         }

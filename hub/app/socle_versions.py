@@ -36,7 +36,7 @@ _DEFAULT_SOCLE_DIR = Path("/code/hubsocle")
 
 # Alignée sur _SEMVER_TAG_RE (routes/apps_health.py) : X.Y.Z avec pré-release
 # / build optionnels (2.50.0-rc1). Toute valeur non conformante → None.
-_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+([\-+.].*)?$")
+_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+([\-+.][0-9A-Za-z.\-+]*)?$")
 
 _TTL_S = 300  # 5 min : un build ne change le socle d'une app que via sync-env
 
