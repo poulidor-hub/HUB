@@ -195,7 +195,9 @@ function loadAdminHubTool(key) {
             if (typeof refreshAppsStatus === 'function') refreshAppsStatus();
             break;
         case 'dependencies':
-            if (typeof loadDependenciesGraph === 'function') loadDependenciesGraph();
+            // Refetch systématique à l'ouverture : la fraîcheur est vivante,
+            // un cache module montrerait des données périmées.
+            if (typeof loadDependenciesGraph === 'function') loadDependenciesGraph(true);
             break;
         case 'service-accounts':
             if (typeof refreshServiceAccountsStatus === 'function') refreshServiceAccountsStatus();

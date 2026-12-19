@@ -19,6 +19,16 @@
  *    même quand l'essentiel est rouge) ;
  *  - bascule Graphe / Matrice (matrice d'adjacence : lignes sources ×
  *    colonnes cibles, cases colorées par fraîcheur, tooltip réutilisé).
+ *
+ * Fraîcheur honnête (spec 2026-12-19) : 4 états distincts traversant tous
+ * les rendus (graphe, matrice, tableau, légende, tooltips) — « jamais
+ * signalé » est un gris neutre, le rouge reste réservé au « périmé »
+ * (> 30 j). Les timestamps naïfs (sans Z) sont parsés en UTC (biais ±2 h
+ * corrigé) ; refetch systématique à l'ouverture de l'onglet.
+ *
+ * Recherche à badges « Trouvé dans » : filtre client de la liste du bas
+ * (dataset complet en mémoire), badges cliquables d'exclusion par champ,
+ * compteur X / Y, surlignage échappé AVANT marquage.
  */
 
 // ===== État local =====
@@ -28,9 +38,12 @@ let depsAppsIndex = {};     // slug -> application (registre)
 let depsSelectedNode = null;
 let depsListenersBound = false;
 let depsViewMode = 'graph'; // 'graph' | 'matrix'
+let depsSearchTerm = '';            // terme courant (trim) — survit à depsRefresh
+let depsExcludedFields = new Set(); // champs « Trouvé dans » exclus par badge
+let depsSearchTimer = null;         // debounce de la recherche (150 ms)
 
 const DEPS_FRESH_DAYS = 7;   // ≤ 7 j : fraîche (vert)
-const DEPS_STALE_DAYS = 30;  // > 30 j ou jamais : rouge
+const DEPS_STALE_DAYS = 30;  // > 30 j : périmé (rouge)
 const DEPS_NODE_W = 160;
 const DEPS_NODE_H = 34;
 const DEPS_ROW_H = 46;
@@ -80,16 +93,31 @@ function depsNodeStatus(slug) {
 
 function depsEdgeFreshness(dep) {
     if (!dep.last_sync_at) return 'never';
-    const days = (Date.now() - new Date(dep.last_sync_at).getTime()) / 86400000;
+    const days = (Date.now() - depsParseUtc(dep.last_sync_at).getTime()) / 86400000;
     if (days <= DEPS_FRESH_DAYS) return 'fresh';
     if (days <= DEPS_STALE_DAYS) return 'stale';
-    return 'never';
+    return 'expired';
 }
 
 const DEPS_EDGE_COLORS = {
     fresh: '#198754',
     stale: '#fd7e14',
-    never: '#dc3545'
+    expired: '#dc3545',
+    never: '#9aa0ab'
+};
+
+const DEPS_FRESH_LABELS = {
+    fresh: 'Récent',
+    stale: 'À resynchroniser',
+    expired: 'Périmé',
+    never: 'Jamais signalé'
+};
+
+const DEPS_FRESH_BADGE_CLS = {
+    fresh: 'bg-success',
+    stale: 'bg-warning text-dark',
+    expired: 'bg-danger',
+    never: 'bg-secondary'
 };
 
 const DEPS_STATUS_LABELS = {
@@ -98,14 +126,101 @@ const DEPS_STATUS_LABELS = {
     unknown: '<span class="badge bg-danger">Hors registre</span>'
 };
 
+/**
+ * Parse un timestamp backend en Date : les timestamps naïfs (ni Z ni offset,
+ * sérialisés tels quels par le backend UTC) sont interprétés en UTC — sans
+ * cela le navigateur les lisait en heure locale (biais ±2 h sur la fraîcheur).
+ */
+function depsParseUtc(isoString) {
+    if (typeof isoString !== 'string') return new Date(isoString);
+    if (!/[zZ]$/.test(isoString) && !/[+-]\d{2}:\d{2}$/.test(isoString)) {
+        return new Date(isoString + 'Z');
+    }
+    return new Date(isoString);
+}
+
 function depsFmtDate(iso) {
     if (!iso) return '—';
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? '—' : d.toLocaleString('fr-FR');
+    const d = depsParseUtc(iso);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
+        + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
 function depsTruncate(text, max) {
     return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}
+
+// ===== Recherche à badges « Trouvé dans » (liste du bas) =====
+
+// Ordre stable des champs fouillés (affichage des badges) + leurs libellés
+// (mêmes intitulés que les colonnes du tableau).
+const DEPS_SEARCH_FIELDS = ['app_source', 'depend_de', 'note', 'fraicheur', 'derniere_sync'];
+const DEPS_FIELD_LABELS = {
+    app_source: 'App source',
+    depend_de: 'Dépend de',
+    note: 'Note',
+    fraicheur: 'Fraîcheur',
+    derniere_sync: 'Dernière synchro'
+};
+
+/**
+ * Champs dans lesquels le terme est trouvé pour cette dépendance :
+ * app_source = slug + nom registre de la source ; depend_de = slug + nom +
+ * catégorie registre du target ; note ; label de fraîcheur ; date humaine.
+ * Matching lowercase simple (les accents sont cherchés tels quels, le parc
+ * est en français) ; terme vide → aucun champ.
+ */
+function depsMatchFields(dep, term, appsIndex) {
+    const q = String(term || '').trim().toLowerCase();
+    if (!q) return [];
+    const fields = [];
+    const src = appsIndex[dep.source];
+    if (`${dep.source} ${src?.name || ''}`.toLowerCase().includes(q)) fields.push('app_source');
+    const tgt = appsIndex[dep.target];
+    if (`${dep.target} ${tgt?.name || ''} ${tgt?.category || ''}`.toLowerCase().includes(q)) fields.push('depend_de');
+    if (String(dep.note || '').toLowerCase().includes(q)) fields.push('note');
+    if (DEPS_FRESH_LABELS[depsEdgeFreshness(dep)].toLowerCase().includes(q)) fields.push('fraicheur');
+    if (depsFmtDate(dep.last_sync_at).toLowerCase().includes(q)) fields.push('derniere_sync');
+    return fields;
+}
+
+/**
+ * Lignes visibles pour le terme : toutes si terme vide ; sinon une ligne ne
+ * reste que si AU MOINS UN champ non exclu la trouve (invariant multi-champs :
+ * un champ exclu sur deux → la ligne reste ; tous exclus → elle part).
+ */
+function depsFilterRows(rows, term, excluded, appsIndex) {
+    if (!String(term || '').trim()) return rows.slice();
+    return rows.filter(dep => {
+        const fields = depsMatchFields(dep, term, appsIndex);
+        return fields.length > 0 && fields.some(f => !excluded.has(f));
+    });
+}
+
+/**
+ * Texte échappé avec <mark> sur les occurrences du terme (insensible casse).
+ * Le texte ET le terme passent par escapeHtml AVANT le marquage : aucune
+ * injection possible via la recherche. Terme vide → texte simplement échappé.
+ */
+function depsHighlight(text, term) {
+    const safe = escapeHtml(text ?? '');
+    const q = String(term || '').trim();
+    if (!q) return safe;
+    const needle = escapeHtml(q).toLowerCase();
+    const lower = safe.toLowerCase();
+    let out = '';
+    let from = 0;
+    while (true) {
+        const at = lower.indexOf(needle, from);
+        if (at === -1) {
+            out += safe.slice(from);
+            break;
+        }
+        out += safe.slice(from, at) + '<mark>' + safe.slice(at, at + needle.length) + '</mark>';
+        from = at + needle.length;
+    }
+    return out;
 }
 
 // ===== Lisibilité : ordre barycentre + ancrages étalés =====
@@ -186,14 +301,19 @@ function depsComputeAnchors(pos) {
     return { anchorOut, anchorIn };
 }
 
-// Épaisseur/opacité par fraîcheur : hiérarchie visuelle même quand tout est rouge.
+// Épaisseur/opacité par fraîcheur : hiérarchie visuelle même quand tout
+// était rouge. Le « jamais signalé » (gris neutre) s'estompe un peu, les
+// états datés restent pleinement visibles.
+const DEPS_EDGE_WEIGHTS = { fresh: 2.4, stale: 1.7, expired: 1.4, never: 1.1 };
+const DEPS_EDGE_OPACITIES = { fresh: 0.9, stale: 0.9, expired: 0.9, never: 0.72 };
+
 function depsEdgeWeight(fresh) {
-    return fresh === 'fresh' ? 2.4 : fresh === 'stale' ? 1.7 : 1.1;
+    return DEPS_EDGE_WEIGHTS[fresh] ?? 1.1;
 }
 
 function depsEdgeOpacity(fresh, dimmed) {
     if (dimmed) return 0.15;
-    return fresh === 'never' ? 0.72 : 0.9;
+    return DEPS_EDGE_OPACITIES[fresh] ?? 0.9;
 }
 
 function depsEmptyAlertHtml() {
@@ -247,7 +367,11 @@ function renderDependenciesView() {
     renderDependenciesTable();
     const statusEl = document.getElementById('depsGraphStatus');
     if (statusEl) {
-        statusEl.innerHTML = `${depsData.length} dépendance${depsData.length > 1 ? 's' : ''} déclarée${depsData.length > 1 ? 's' : ''} — <span class="text-success">■</span> synchro ≤ ${DEPS_FRESH_DAYS} j · <span class="text-warning">■</span> ${DEPS_FRESH_DAYS}–${DEPS_STALE_DAYS} j · <span class="text-danger">■</span> > ${DEPS_STALE_DAYS} j ou jamais`;
+        statusEl.innerHTML = `${depsData.length} dépendance${depsData.length > 1 ? 's' : ''} déclarée${depsData.length > 1 ? 's' : ''} — `
+            + `<span style="color:${DEPS_EDGE_COLORS.fresh}">■</span> ${DEPS_FRESH_LABELS.fresh} ≤ ${DEPS_FRESH_DAYS} j`
+            + ` · <span style="color:${DEPS_EDGE_COLORS.stale}">■</span> ${DEPS_FRESH_LABELS.stale} ${DEPS_FRESH_DAYS}–${DEPS_STALE_DAYS} j`
+            + ` · <span style="color:${DEPS_EDGE_COLORS.expired}">■</span> ${DEPS_FRESH_LABELS.expired} > ${DEPS_STALE_DAYS} j`
+            + ` · <span style="color:${DEPS_EDGE_COLORS.never}">■</span> ${DEPS_FRESH_LABELS.never}`;
     }
 }
 
@@ -406,9 +530,7 @@ function renderDependenciesMatrix() {
             }
             const fresh = depsEdgeFreshness(dep);
             const unknown = depsNodeStatus(dep.target) === 'unknown';
-            const label = fresh === 'fresh' ? `synchro ≤ ${DEPS_FRESH_DAYS} j`
-                : fresh === 'stale' ? `${DEPS_FRESH_DAYS}–${DEPS_STALE_DAYS} j`
-                : `> ${DEPS_STALE_DAYS} j ou jamais`;
+            const label = DEPS_FRESH_LABELS[fresh];
             const tip = `${escapeHtml(src)} → ${escapeHtml(tgt)} — ${label}`
                 + (unknown ? ' · cible hors registre' : '')
                 + (dep.note ? ' · ' + escapeHtml(dep.note) : '');
@@ -434,19 +556,36 @@ function renderDependenciesTable() {
     depsBindTableEvents();
     if (!depsData.length) {
         el.innerHTML = '';
+        depsRenderBadgesBar(0, 0);
         return;
     }
     const rows = [...depsData].sort((a, b) => (a.source + a.target).localeCompare(b.source + b.target));
-    const rowsHtml = rows.map(dep => {
+    const visibleRows = depsFilterRows(rows, depsSearchTerm, depsExcludedFields, depsAppsIndex);
+    depsRenderBadgesBar(visibleRows.length, rows.length);
+    if (!visibleRows.length) {
+        el.innerHTML = `
+            <div class="alert alert-info mb-0">
+                <i class="bi bi-search me-2"></i>Aucune dépendance ne correspond à « ${escapeHtml(depsSearchTerm)} ».
+            </div>`;
+        return;
+    }
+    const rowsHtml = visibleRows.map(dep => {
         const fresh = depsEdgeFreshness(dep);
-        const badge = fresh === 'fresh' ? 'bg-success' : fresh === 'stale' ? 'bg-warning text-dark' : 'bg-danger';
-        const label = fresh === 'fresh' ? 'Récent' : fresh === 'stale' ? 'À resynchroniser' : 'Jamais / périmé';
+        const badge = DEPS_FRESH_BADGE_CLS[fresh];
+        const label = DEPS_FRESH_LABELS[fresh];
         const targetStatus = DEPS_STATUS_LABELS[depsNodeStatus(dep.target)];
-        const note = dep.note ? escapeHtml(dep.note) : '<span class="text-muted">—</span>';
+        // Champs actifs de CETTE ligne : on ne surligne que si le champ a
+        // contribué au match et n'est pas exclu (sinon marquage trompeur).
+        const active = new Set(depsMatchFields(dep, depsSearchTerm, depsAppsIndex).filter(f => !depsExcludedFields.has(f)));
+        const srcHtml = active.has('app_source') ? depsHighlight(dep.source, depsSearchTerm) : escapeHtml(dep.source);
+        const tgtHtml = active.has('depend_de') ? depsHighlight(dep.target, depsSearchTerm) : escapeHtml(dep.target);
+        const note = dep.note
+            ? (active.has('note') ? depsHighlight(dep.note, depsSearchTerm) : escapeHtml(dep.note))
+            : '<span class="text-muted">—</span>';
         return `
             <tr data-deps-row="${escapeHtml(dep.source)}|${escapeHtml(dep.target)}" style="cursor:pointer">
-                <td><code>${escapeHtml(dep.source)}</code></td>
-                <td><i class="bi bi-arrow-right text-muted mx-1"></i><code>${escapeHtml(dep.target)}</code> ${targetStatus}</td>
+                <td><code>${srcHtml}</code></td>
+                <td><i class="bi bi-arrow-right text-muted mx-1"></i><code>${tgtHtml}</code> ${targetStatus}</td>
                 <td><span class="badge ${badge}">${label}</span></td>
                 <td class="small text-muted">${depsFmtDate(dep.last_sync_at)}</td>
                 <td class="small">${note}</td>
@@ -462,6 +601,45 @@ function renderDependenciesTable() {
                 <tbody>${rowsHtml}</tbody>
             </table>
         </div>`;
+}
+
+/**
+ * Barre « Trouvé dans » : union des champs de match sur TOUTES les lignes
+ * trouvées par le terme (avant exclusion — un champ reste proposé tant
+ * qu'il trouve quelque chose), badge barré si exclu, « Tout réactiver »,
+ * compteur X / Y (X = lignes affichées, Y = total). Masquée sans terme.
+ */
+function depsRenderBadgesBar(visibleCount, totalCount) {
+    const bar = document.getElementById('depsBadgesBar');
+    if (!bar) return;
+    if (!depsSearchTerm) {
+        bar.innerHTML = '';
+        bar.classList.add('d-none');
+        return;
+    }
+    const matchedFields = new Set();
+    depsData.forEach(dep => depsMatchFields(dep, depsSearchTerm, depsAppsIndex).forEach(f => matchedFields.add(f)));
+    const badgesHtml = DEPS_SEARCH_FIELDS.filter(f => matchedFields.has(f)).map(f => {
+        const off = depsExcludedFields.has(f);
+        return `<button type="button" class="badge rounded-pill text-bg-light border"
+                    style="cursor:pointer;${off ? 'text-decoration:line-through;opacity:.6' : ''}"
+                    data-action="depsToggleBadge" data-args="${f}"
+                    title="${off ? 'Réactiver' : 'Exclure'} les résultats trouvés dans ce champ">${DEPS_FIELD_LABELS[f]} ✕</button>`;
+    }).join(' ');
+    const clearHtml = depsExcludedFields.size
+        ? `<button type="button" class="btn btn-link btn-sm p-0 text-decoration-underline" data-action="depsClearBadges">Tout réactiver</button>`
+        : '';
+    const excludedNote = depsExcludedFields.size
+        ? ` · ${[...depsExcludedFields].map(f => DEPS_FIELD_LABELS[f]).join(', ')} exclu${depsExcludedFields.size > 1 ? 's' : ''}`
+        : '';
+    bar.innerHTML = `
+        <div class="d-flex align-items-center flex-wrap gap-2 border rounded-2 p-2 mb-2 bg-light">
+            <span class="text-muted text-uppercase" style="font-size:.65rem;letter-spacing:.4px">Trouvé dans :</span>
+            ${badgesHtml}
+            ${clearHtml}
+            <span class="ms-auto small text-muted">${visibleCount} / ${totalCount} dépendances${excludedNote}</span>
+        </div>`;
+    bar.classList.remove('d-none');
 }
 
 // ===== Interactions (délégation, pas de timer) =====
@@ -483,10 +661,12 @@ function depsBindGraphEvents(container) {
             if (edgeEl) {
                 const dep = depsData[parseInt(edgeEl.getAttribute('data-deps-edge'), 10)];
                 if (dep) {
+                    const fresh = depsEdgeFreshness(dep);
                     const srcApp = depsAppsIndex[dep.source];
                     const tgtApp = depsAppsIndex[dep.target];
                     html = `<strong>${escapeHtml(dep.source)}</strong> → <strong>${escapeHtml(dep.target)}</strong><br>
                             ${srcApp?.name ? escapeHtml(srcApp.name) + '<br>' : ''}${tgtApp?.name ? escapeHtml(tgtApp.name) + '<br>' : ''}
+                            <span style="color:${DEPS_EDGE_COLORS[fresh]}">●</span> ${DEPS_FRESH_LABELS[fresh]}<br>
                             <span class="opacity-75">Dernière synchro : ${depsFmtDate(dep.last_sync_at)}</span><br>
                             <span class="opacity-75">Déclarée : ${depsFmtDate(dep.declared_at)}</span>
                             ${dep.note ? '<hr class="my-1"><span>' + escapeHtml(dep.note) + '</span>' : ''}`;
@@ -544,6 +724,44 @@ function depsBindTableEvents() {
     });
 }
 
+// ===== Interactions recherche (délégation data-action) =====
+
+/**
+ * Input de recherche : debounce 150 ms puis re-render de la liste. Un terme
+ * NOUVEAU remet à zéro les exclusions (les badges d'un terme ne disent rien
+ * du suivant) ; le terme et les exclusions survivent à depsRefresh (état
+ * module, l'input #depsSearchInput n'est jamais re-rendu par le JS).
+ */
+function depsSearchInput(event) {
+    const value = String(event?.target?.value ?? '').trim();
+    clearTimeout(depsSearchTimer);
+    depsSearchTimer = setTimeout(() => {
+        if (value !== depsSearchTerm) {
+            depsSearchTerm = value;
+            depsExcludedFields = new Set();
+        }
+        renderDependenciesTable();
+    }, 150);
+}
+
+/** Clic sur un badge « Trouvé dans » : exclusion / ré-inclusion du champ. */
+function depsToggleBadge(field) {
+    if (!DEPS_FIELD_LABELS[field]) return;
+    if (depsExcludedFields.has(field)) depsExcludedFields.delete(field);
+    else depsExcludedFields.add(field);
+    renderDependenciesTable();
+}
+
+/** « Tout réactiver » : plus aucune exclusion. */
+function depsClearBadges() {
+    if (!depsExcludedFields.size) return;
+    depsExcludedFields = new Set();
+    renderDependenciesTable();
+}
+
 // Expose pour data-action / init.js
 window.depsRefresh = depsRefresh;
 window.loadDependenciesGraph = loadDependenciesGraph;
+window.depsSearchInput = depsSearchInput;
+window.depsToggleBadge = depsToggleBadge;
+window.depsClearBadges = depsClearBadges;
