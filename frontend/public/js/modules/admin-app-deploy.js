@@ -15,7 +15,10 @@
  * propose « Reprendre » ; verdict → toast. Journal `<pre>` alimenté par
  * updateJobLog.
  *
- * Un seul suivi à la fois (_jobWatch) : poll 5 s, SUSPENDU quand l'onglet
+ * Un seul suivi à la fois (_jobWatch) : le temps réel vient de l'event
+ * SSE `update_job_changed` (Task 5 — l'event déclenche la logique de tick,
+ * toutes les gardes s'appliquent à l'identique), le `setInterval` n'est
+ * plus qu'un SECOURS 15 s tant que le watch existe. SUSPENDU quand l'onglet
  * est caché (pollShouldRun — l'état courant du job est passé au modèle :
  * attente d'approbation et étape hôte lèvent le plafond de 2 h). Fermer
  * la modale n'interrompt rien — un toast annonce le verdict.
@@ -25,7 +28,12 @@
  * d'api.js suffit).
  */
 
-const JOB_POLL_MS = 5000;
+// Secours du suivi : le temps réel arrive par l'event SSE
+// update_job_changed (HubEvents.on ci-dessous) — le timer ne sert qu'en
+// cas d'event manqué (reconnexion SSE) : 15 s, armé seulement tant que
+// _jobWatch existe (watchJob le crée, _endWatch l'arrête — jamais de
+// timer sans watch).
+const JOB_POLL_MS = 15000;
 
 let _jobWatch = null; // { jobId, slug, startedAt, timer, lastState, lastStep, logStep, planOpened, onChange, onFinish, resolve, lastJob, lastRenderKey }
 
@@ -84,10 +92,10 @@ function _renderJobModal(job) {
     const w = _jobWatch;
     // Clé de rendu : état + étape. La zone d'actions n'est réécrite QUE
     // si la clé change (boutons et listeners survivent aux ticks
-    // identiques — plus de perte de disabled/focus au poll 5 s).
+    // identiques — plus de perte de disabled/focus au tick (poll/event).
     const key = job.state + '|' + (job.step || '');
     // Modale CACHÉE : ZÉRO écriture DOM (Review Focus 4 — la saisie dans
-    // les Réglages de la fiche n'est jamais perturbée par le poll 5 s).
+    // les Réglages de la fiche n'est jamais perturbée par le suivi en fond).
     // La vue est seulement gardée : la réouverture (shown.bs.modal)
     // forcera un rendu à jour avec w.lastJob.
     if (!modalEl.classList.contains('show')) {
@@ -451,7 +459,8 @@ function withCenterFinishBridge(opts) {
 }
 
 /**
- * Suit un job soumis (poll du miroir 5 s, pause onglet caché, plafond 2 h
+ * Suit un job soumis (temps réel par l'event SSE update_job_changed,
+ * secours 15 s tant que le watch existe, pause onglet caché, plafond 2 h
  * levé pendant l'attente d'approbation ou une étape hôte requise).
  * opts : {onChange(job), onFinish(job), silent} — onChange/onFinish :
  * callbacks d'affichage (bandeau d'activité, rechargements) : jamais
@@ -520,3 +529,24 @@ async function triggerInstall(slug, opts) {
 function isWatchActive() {
     return _jobWatch !== null;
 }
+
+// ─── SSE : abonnement au bus HubEvents (update_job_changed — Task 5) ──
+// Temps réel du suivi de job : l'event REMPLACE le coup de poll — la
+// logique de tick existante tourne telle quelle (fetch miroir + rendu),
+// donc TOUTES ses gardes s'appliquent à l'identique : pause onglet caché
+// (pollShouldRun), plafond 2 h levé en awaiting_approval/blocked_host_step,
+// modale jamais réécrite quand cachée (w.lastJob + re-render forcé au
+// shown.bs.modal), 403 → arrêt propre. Un event pour un AUTRE job est
+// ignoré : le watch n'en suit qu'un (le verdict des autres jobs est
+// consommé par le centre de mises à jour, cf. updates-center.js). Le
+// payload de l'event n'est utilisé que pour décider DU tick — la vue
+// refetchée fait foi (jamais de patch DOM depuis le payload).
+function onSSEUpdateJobChanged(payload) {
+    const w = _jobWatch;
+    if (!w || !payload || payload.job_id !== w.jobId) return;
+    _jobTick();
+}
+
+// hub-events.js est chargé avant admin-app-deploy.js (cf. index.html) :
+// l'abonnement top-level est garanti (pattern apps-health.js).
+HubEvents.on('sse:update_job_changed', onSSEUpdateJobChanged);

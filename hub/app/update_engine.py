@@ -53,6 +53,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import get_settings
+from app.models import TERMINAL_STATES
 from app.routes.atelier import _read_atelier_token
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,81 @@ _OK = frozenset({200})
 # Corps verbalisé quand celui du moteur est illisible ou d'une forme
 # inattendue (même libellé que les proxys de routes/updates.py).
 INVALID_BODY_DETAIL = "Réponse invalide du moteur de mise à jour."
+
+# ── Émetteur SSE `update_job_changed` (Task 5, plan temps réel) ────────────
+# Contrat documenté dans routes/events.py (même commit que l'émetteur) :
+# ciblé SOUMETTEUR (send_to_user, résolu du `triggered_by` du miroir) +
+# ADMINS (send_to_admins), payload épinglé. Les sites d'appel sont les
+# transitions réelles : soumission et actions passthrough réussies
+# (routes/updates.py), transitions moteur détectées par le miroir
+# (update_jobs_mirror.sync_once — découverte, changement d'état, verdict,
+# changement d'étape).
+
+UPDATE_JOB_CHANGED_EVENT = "update_job_changed"
+
+
+def update_job_changed_payload(*, job_id, subject, state, step=None,
+                               verdict=None, submitted_by=None) -> dict:
+    """Le payload épinglé `update_job_changed` (pur) — exactement
+    {job_id, subject, state, step, terminal, is_awaiting_approval,
+    verdict_summary, submitted_by} : terminal et is_awaiting_approval
+    déduits de l'état (vocabulaire TERMINAL_STATES), verdict_summary
+    porté par verdict.reason (None si pas de verdict lisible),
+    submitted_by = le `triggered_by` de la ligne (None pour un job CLI).
+    """
+    verdict_reason = verdict.get("reason") \
+        if isinstance(verdict, dict) else None
+    state = str(state or "")
+    return {
+        "job_id": str(job_id or ""),
+        "subject": subject or "?",
+        "state": state,
+        "step": step,
+        "terminal": state in TERMINAL_STATES,
+        "is_awaiting_approval": state == "awaiting_approval",
+        "verdict_summary": verdict_reason,
+        "submitted_by": submitted_by,
+    }
+
+
+def update_job_changed_payload_from_row(row) -> dict:
+    """Le payload épinglé, lu d'une ligne du miroir (le champ déclencheur
+    est `triggered_by` — posé à la soumission UI, jamais écrasé par
+    `_apply_view`)."""
+    return update_job_changed_payload(
+        job_id=getattr(row, "id", None),
+        subject=getattr(row, "subject", None),
+        state=getattr(row, "state", None),
+        step=getattr(row, "step", None),
+        verdict=getattr(row, "verdict", None),
+        submitted_by=getattr(row, "triggered_by", None),
+    )
+
+
+async def emit_update_job_changed(payload: dict, *,
+                                  submitter_user_id: int | None = None) -> None:
+    """Émet `update_job_changed` au soumetteur ET aux admins (Review
+    Focus 2 du plan). Import LOCAL de l'infra events (pattern
+    health_checker.py:466 — aucun import circulaire, l'attribut du module
+    est résolu à l'appel : convention de test, monkeypatch de
+    app.routes.events). Best-effort JAMAIS bloquant : chaque destinataire
+    est indépendant, une panne SSE n'interrompt ni le miroir ni une route
+    du proxy ; le payload n'est jamais altéré.
+    """
+    from app.routes.events import send_to_admins, send_to_user
+
+    if submitter_user_id is not None:
+        try:
+            await send_to_user(submitter_user_id, UPDATE_JOB_CHANGED_EVENT,
+                               payload)
+        except Exception as e:  # noqa: BLE001 — best-effort
+            logger.warning("émission update_job_changed au soumetteur "
+                           "impossible : %s", e)
+    try:
+        await send_to_admins(UPDATE_JOB_CHANGED_EVENT, payload)
+    except Exception as e:  # noqa: BLE001 — best-effort
+        logger.warning("émission update_job_changed aux admins "
+                       "impossible : %s", e)
 
 
 class EngineUnreachable(Exception):

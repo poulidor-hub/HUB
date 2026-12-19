@@ -531,6 +531,36 @@ async def event_stream(request: Request):
       opération est connue active. Émetteur : app/workshop_service.py
       (import local, pattern health_checker.py:466).
 
+    **Ciblés soumetteur + admins (send_to_user du soumetteur résolu du
+    `triggered_by` du miroir + fan-out send_to_admins) :**
+    - `update_job_changed` : progression/verdict d'un job du moteur de
+      mise à jour (payload ÉPINGLÉ : job_id, subject, state, step,
+      terminal — déduit de TERMINAL_STATES, is_awaiting_approval,
+      verdict_summary — le verdict.reason, submitted_by — le username
+      `triggered_by` de la ligne du miroir, None pour un job CLI) —
+      émis aux transitions RÉELLES uniquement : soumission (202 du
+      POST /jobs), actions passthrough réussies (approve/recheck/resume/
+      cancel — état FRAIS de la vue moteur rendue par le POST, un refus
+      400/409 n'émet rien), transitions moteur détectées par le miroir
+      (update_jobs_mirror.sync_once) : découverte d'un job (CLI
+      compris), changement d'ÉTAT — entrée en awaiting_approval /
+      blocked_host_step / verdict terminal (succeeded, failed,
+      rolled_back, rollback_failed, cancelled) — et changement d'ÉTAPE à
+      état constant. Un passage du miroir sans changement (état + étape
+      identiques) et un moteur injoignable n'émettent RIEN. Émetteur :
+      app/update_engine.py (emit_update_job_changed — import local,
+      pattern health_checker.py:466), appelé par routes/updates.py et
+      update_jobs_mirror.py ; events miroir émis APRÈS le commit (un
+      event annoncé est un fait committé), best-effort (une panne SSE ne
+      casse ni le miroir ni une route). Remplace le poll 5 s du suivi de
+      job côté front (supprimé) : un poll de secours 15 s reste armé
+      tant qu'un watch existe (plafond 2 h — levé en awaiting_approval /
+      blocked_host_step — pause onglet caché et arrêt propre sur 403
+      conservés) ; le centre de mises à jour consomme le verdict même
+      pour un job non watché (2ᵉ jambe du pont verdict → centre) avec
+      garde d'idempotence sur les doublons (même (job_id, state) dans
+      une fenêtre courte).
+
     **Supprimés (zéro émission restante) :** `audit_updated`,
     `active_users_changed`, `stats_updated`, `snapshot_*`, `profiles_updated`,
     `users_updated`, `account_request_form_config_updated` (zéro consommateur).

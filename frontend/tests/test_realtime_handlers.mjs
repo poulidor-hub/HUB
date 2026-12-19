@@ -31,6 +31,15 @@
  *     opération est connue active (créé à started/openWorkshopModal, arrêté
  *     au verdict/à la fermeture), rattrapage d'un done manqué par le
  *     secours, refetch final + loadAppsHealth au verdict.
+ *  F. update_job_changed (Task 5) : abonnement des DEUX modules porteurs
+ *     (admin-app-deploy.js, updates-center.js), poll 5 s du watch remplacé
+ *     par un secours 15 s (armé seulement tant que _jobWatch existe),
+ *     event sur le jobId watché → la logique de tick tourne (fetch miroir,
+ *     re-render SI modale visible, ZÉRO écriture DOM si cachée), event
+ *     d'un AUTRE job ignoré, pause onglet caché + plafond 2 h + 403
+ *     inchangés, verdict → traitement centre UNE fois (garde
+ *     d'idempotence sur les doublons), verdict d'un job NON watché →
+ *     2ᵉ jambe du pont (le centre se rafraîchit quand même).
  *
  * Usage : node frontend/tests/test_realtime_handlers.mjs
  */
@@ -81,6 +90,33 @@ const modalStub = {
     remove: () => { modalOpen = false; },
 };
 
+// --- Modale de suivi de job (Task 5, admin-app-deploy) : l'élément
+// updateJobModal est rendu PAR LE HARNAIS (getElementById) pour maîtriser
+// la classe 'show' (drapeau — Bootstrap réel absent) et enregistrer les
+// écritures DOM des zones '#jobWatchTitle'/'#jobWatchStatus' :
+// modale visible → re-render assertable, modale cachée → zéro écriture. ---
+let jobModalShown = false;
+const jobModalDom = {};
+const jobModalEl = {
+    ...elementStub('updateJobModal'),
+    classList: {
+        add() {}, remove() {}, toggle() {},
+        contains: (cls) => (cls === 'show') ? jobModalShown : false,
+    },
+    querySelector: (sel) => {
+        if (!jobModalDom[sel]) {
+            jobModalDom[sel] = {
+                innerHTML: '', textContent: '',
+                scrollTop: 0, scrollHeight: 0, disabled: false,
+                addEventListener() {},
+                querySelector: () => null,
+                querySelectorAll: () => [],
+            };
+        }
+        return jobModalDom[sel];
+    },
+};
+
 // --- setInterval/clearInterval enregistrés (handles factices, jamais tirés) :
 // le harnais asserte QUE le secours 30 s est créé/arrêté aux bons moments et
 // invoque son callback à la main (tickFallback) pour simuler un passage. ---
@@ -97,8 +133,10 @@ globalThis.clearInterval = (id) => { timers.cleared.push(id); };
 
 globalThis.window = globalThis;
 globalThis.document = {
+    visibilityState: 'visible', // muté par la section F (pause onglet caché)
     getElementById: (id) => {
         if (id === 'appsHealthModal') return modalOpen ? modalStub : null;
+        if (id === 'updateJobModal') return jobModalEl;
         if (panels[id]) return panels[id];
         // Éléments « contenu » : stubs génériques (les renders null-guardent,
         // on les laisse exister pour que le refetch aille au bout).
@@ -120,7 +158,20 @@ globalThis.dashboardApps = [];
 globalThis.escapeHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // --- Fetch stub : un seul point de comptage par API consommée ---
-const calls = { routing: 0, manifestStatus: 0, apps: 0, deps: 0, allApps: 0, vpn: [], wsStatus: 0, appsHealth: 0 };
+const calls = {
+    routing: 0, manifestStatus: 0, apps: 0, deps: 0, allApps: 0, vpn: [],
+    wsStatus: 0, appsHealth: 0,
+    // Task 5 : miroir des jobs + centre de mises à jour
+    jobList: 0,      // listUpdateJobs({subject}) — tick du watch
+    activeJobs: 0,   // listUpdateJobs({active:1}) — refreshCenterPending / reload centre
+    updatesStatus: 0, // getUpdatesStatus — loadUpdatesCenter SEULEMENT (traitement verdict)
+    getJob: [],      // getUpdateJob(id) — vue complète d'un verdict
+};
+// Réponses configurables par la section F (le tick lit le FETCH, jamais
+// le payload de l'event : la vue du miroir fait foi).
+let jobListReply = [];
+let activeJobsReply = [];
+const jobViews = {};
 globalThis.api = {
     token: 'test-token',
     getRoutingState: async () => { calls.routing++; return {}; },
@@ -130,6 +181,16 @@ globalThis.api = {
     getAllApps: async () => { calls.allApps++; return []; },
     request: async (path) => { calls.vpn.push(path); return {}; },
     getWorkshopStatus: async () => { calls.wsStatus++; return { current: null }; },
+    listUpdateJobs: async (q) => {
+        if (q && q.active) { calls.activeJobs++; return { jobs: activeJobsReply }; }
+        calls.jobList++;
+        return { jobs: jobListReply };
+    },
+    getUpdateJob: async (id) => { calls.getJob.push(id); return jobViews[id] || { id }; },
+    updateJobLog: async () => ({ lines: [], next_offset: 0 }),
+    getUpdatesStatus: async () => { calls.updatesStatus++; return { service: 'ok' }; },
+    getAppUpdateInfo: async () => ({ can_rollback: false }),
+    checkUpdate: async () => null,
 };
 
 // --- Effets dashboard stubbés APRÈS chargement (déclarations du module) ---
@@ -172,6 +233,19 @@ globalThis.renderPeersGrouped = () => {};
 globalThis.loadAppsHealth = () => { calls.appsHealth++; };
 globalThis._showModal = (title, bodyHtml) => { modalOpen = true; return modalStub; };
 (0, eval)(src('workshop-ui.js'));
+// Task 5 : helpers du modèle de mise à jour partagés, PUIS les deux modules
+// porteurs d'update_job_changed (ordre index.html : updates-model →
+// hub-events → admin-app-deploy → updates-center ; hub-events est déjà
+// chargé ci-dessus, l'abonnement top-level des deux modules est garanti).
+globalThis.escapeAttr = (s) => escapeHtml(String(s ?? '')).replace(/"/g, '&quot;');
+globalThis.bootstrap = { Modal: { getOrCreateInstance: () => ({
+    show: () => { jobModalShown = true; },
+    hide: () => { jobModalShown = false; },
+}) } };
+globalThis.applySystemUpdateBadge = () => {};
+(0, eval)(src('updates-model.js'));
+(0, eval)(src('admin-app-deploy.js'));
+(0, eval)(src('updates-center.js'));
 
 let failures = 0;
 const check = (label, fn) => {
@@ -194,6 +268,7 @@ const EXPECTED_EVENTS = [
     'sse:manifest_scan_updated',
     'sse:vpn_changed',
     'sse:workshop_op_changed',
+    'sse:update_job_changed',
 ];
 check('A : les 6 abonnements HubEvents.on sont enregistrés par les modules porteurs', () => {
     for (const ev of EXPECTED_EVENTS) {
@@ -434,6 +509,196 @@ check('E7 : closeWorkshopModal arrête le secours et lève le bandeau', () => {
     assert.equal(modalOpen, false, 'modale retirée du DOM');
 });
 await sleep(300); // laisse le debounce résiduel (annulé) retomber sans exception
+
+// ===== F. update_job_changed (Task 5) : verdicts instantanés, secours 15 s =====
+
+const deploySrc = src('admin-app-deploy.js');
+const centerSrc = src('updates-center.js');
+const active15s = () => timers.created.filter(
+    (t) => t.ms === 15000 && !timers.cleared.includes(t.id));
+
+check('F1 : admin-app-deploy ET updates-center s’abonnent à sse:update_job_changed', () => {
+    assert.ok(deploySrc.includes("HubEvents.on('sse:update_job_changed'"),
+        'abonnement top-level manquant dans admin-app-deploy.js');
+    assert.ok(centerSrc.includes("HubEvents.on('sse:update_job_changed'"),
+        'abonnement top-level manquant dans updates-center.js');
+    assert.ok(
+        bus.subscriptions.filter((s) => s.event === 'sse:update_job_changed').length >= 2,
+        'les DEUX modules doivent être enregistrés sur le bus');
+});
+
+// — F2 : watch armé (silent — le centre ré-ouvre à la demande) → event
+// sur le jobId watché → la logique de tick tourne.
+const WATCH_VIEW = { id: 'job-t5', kind: 'app', subject: 'monapp',
+    state: 'running', step: 'build', mode: 'update',
+    request: { mode: 'update' }, verdict: null };
+jobListReply = [WATCH_VIEW];
+jobViews['job-t5'] = WATCH_VIEW;
+watchJob(mapJobView(WATCH_VIEW), { silent: true });
+await sleep(20); // tick initial (fetch du miroir)
+
+check('F2a : watch armé → UN timer de secours 15 s, aucun 5 s résiduel', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(active15s().length, 1, 'le secours 15 s est armé tant que le watch existe');
+    assert.ok(timers.created.every((t) => t.ms !== 5000), 'le poll 5 s est supprimé');
+});
+
+const beforeF2 = calls.jobList;
+emit('update_job_changed', { job_id: 'job-t5', subject: 'monapp',
+    state: 'running', step: 'healthcheck', terminal: false,
+    is_awaiting_approval: false, verdict_summary: null,
+    submitted_by: 'adminui' });
+await sleep(30);
+
+check('F2b : event sur le jobId watché → tick (fetch miroir), modale cachée → zéro écriture DOM', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(calls.jobList, beforeF2 + 1, 'le watch a refetché le miroir (logique de tick)');
+    assert.equal((jobModalDom['#jobWatchStatus'] || {}).innerHTML || '', '',
+        'modale cachée : ZÉRO écriture DOM (la vue est seulement gardée)');
+});
+
+// Modale « visible » (classe show simulée) : le même event produit le rendu.
+jobModalShown = true;
+emit('update_job_changed', { job_id: 'job-t5', subject: 'monapp',
+    state: 'running', step: 'switch', terminal: false,
+    is_awaiting_approval: false, verdict_summary: null,
+    submitted_by: 'adminui' });
+await sleep(30);
+jobModalShown = false;
+
+check('F2c : modale visible → re-render au tick (titre + badge d’état)', () => {
+    assert.equal(calls.jobList, beforeF2 + 2, 'tick déclenché par l’event');
+    assert.ok(jobModalDom['#jobWatchTitle'].textContent.includes('monapp'), 'titre rendu');
+    assert.ok(jobModalDom['#jobWatchStatus'].innerHTML.includes('badge'), 'badge d’état rendu');
+});
+
+// — F3 : un event pour un AUTRE job est ignoré par les DEUX modules :
+// le watch n'en suit qu'un, et un event ni terminal ni « en attente »
+// ne déclenche rien au centre (les verdicts d'autres jobs sont couverts
+// par F6).
+const beforeF3 = { jobs: calls.jobList, active: calls.activeJobs,
+    status: calls.updatesStatus };
+emit('update_job_changed', { job_id: 'autre-job', subject: 'autre',
+    state: 'running', step: 'build', terminal: false,
+    is_awaiting_approval: false, verdict_summary: null,
+    submitted_by: 'adminui' });
+await sleep(30);
+
+check('F3 : event sur un AUTRE jobId (non terminal) → ignoré proprement', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(calls.jobList, beforeF3.jobs, 'aucun tick pour un job non watché');
+    assert.equal(calls.activeJobs, beforeF3.active, 'aucun refresh du centre');
+    assert.equal(calls.updatesStatus, beforeF3.status, 'aucun traitement verdict');
+});
+
+// — F4 : pause onglet caché INCHANGÉE — l’event ne réveille pas le tick caché.
+const beforeHidden = calls.jobList;
+document.visibilityState = 'hidden';
+emit('update_job_changed', { job_id: 'job-t5', subject: 'monapp',
+    state: 'running', step: 'repack', terminal: false,
+    is_awaiting_approval: false, verdict_summary: null,
+    submitted_by: 'adminui' });
+await sleep(30);
+document.visibilityState = 'visible';
+
+check('F4a : pause onglet caché inchangée — event sous onglet caché → aucun fetch', () => {
+    assert.equal(calls.jobList, beforeHidden, 'pollShouldRun suspend le tick');
+});
+
+check('F4b : gardes intactes (statique) : secours 15 s, plafond 2 h, modale cachée, 403', () => {
+    assert.ok(deploySrc.includes('const JOB_POLL_MS = 15000'),
+        'JOB_POLL_MS doit valoir 15000 (secours — le temps réel vient de l’event)');
+    assert.ok(deploySrc.includes('pollShouldRun(document.visibilityState'),
+        'pause onglet caché conservée');
+    assert.ok(deploySrc.includes("classList.contains('show')"),
+        'modale jamais réécrite cachée (garde conservée)');
+    assert.ok(deploySrc.includes('w.lastRenderKey') && deploySrc.includes('shown.bs.modal'),
+        're-render forcé à la réouverture conservé');
+    assert.ok(deploySrc.includes("e.status === 403"),
+        '403 → arrêt propre conservé');
+    assert.ok(deploySrc.includes("'awaiting_approval', 'blocked_host_step'"),
+        'plafond 2 h levé en attente d’action humaine (logique intacte)');
+    assert.ok(src('updates-model.js').includes('POLL_MAX_WAIT_MS = 2 * 60 * 60 * 1000'),
+        'plafond 2 h inchangé (updates-model)');
+});
+
+// — F5 : verdict du job watché → fin propre + traitement centre UNE fois ;
+// le doublon d’event (même job, même état) est absorbé par la garde.
+const beforeVerdict = {
+    status: calls.updatesStatus, active: calls.activeJobs, getJob: calls.getJob.length,
+};
+jobListReply = [{ ...WATCH_VIEW, state: 'succeeded', step: null,
+    verdict: { reason: 'ok' } }];
+jobViews['job-t5'] = jobListReply[0];
+const verdictPayload = { job_id: 'job-t5', subject: 'monapp',
+    state: 'succeeded', step: null, terminal: true,
+    is_awaiting_approval: false, verdict_summary: 'ok',
+    submitted_by: 'adminui' };
+emit('update_job_changed', verdictPayload);
+await sleep(40);
+
+check('F5a : verdict watché → suivi terminé, secours arrêté, centre raffraîchi UNE fois', () => {
+    assert.deepEqual(exceptions, []);
+    assert.ok(toasts.some((t) => t.kind === 'success'), 'toast de verdict');
+    assert.deepEqual(active15s(), [], 'pas de timer sans _jobWatch (secours arrêté au verdict)');
+    assert.equal(isWatchActive(), false, 'le watch est terminé');
+    assert.equal(calls.getJob.length, beforeVerdict.getJob + 1,
+        'le centre refetché la vue complète pour le verdict');
+    assert.ok(calls.activeJobs >= beforeVerdict.active + 2,
+        'refreshCenterPending + reload du centre');
+    assert.equal(calls.updatesStatus, beforeVerdict.status + 1,
+        'UN SEUL loadUpdatesCenter (garde d’idempotence)');
+});
+
+const beforeDup = {
+    status: calls.updatesStatus, active: calls.activeJobs,
+    jobs: calls.jobList, getJob: calls.getJob.length, toasts: toasts.length,
+};
+emit('update_job_changed', { ...verdictPayload }); // doublon (re-diffusion)
+await sleep(40);
+
+check('F5b : doublon verdict → garde d’idempotence : zéro refetch, zéro toast', () => {
+    assert.equal(calls.updatesStatus, beforeDup.status, 'pas de second loadUpdatesCenter');
+    assert.equal(calls.activeJobs, beforeDup.active, 'pas de second refreshCenterPending');
+    assert.equal(calls.jobList, beforeDup.jobs, 'pas de second tick');
+    assert.equal(calls.getJob.length, beforeDup.getJob, 'pas de second fetch de vue');
+    assert.equal(toasts.length, beforeDup.toasts, 'pas de double toast');
+});
+
+// — F6 : verdict d’un job NON watché (aucun onFinish — lancement d’un
+// autre admin) : l’event déclenche quand même le traitement du centre.
+jobViews['job-cli'] = { id: 'job-cli', kind: 'app', subject: 'cliapp',
+    state: 'failed', step: null, verdict: { reason: 'build ko' } };
+const beforeCli = {
+    status: calls.updatesStatus, active: calls.activeJobs,
+    getJob: calls.getJob.length,
+};
+emit('update_job_changed', { job_id: 'job-cli', subject: 'cliapp',
+    state: 'failed', step: null, terminal: true,
+    is_awaiting_approval: false, verdict_summary: 'build ko',
+    submitted_by: 'autreadmin' });
+await sleep(40);
+
+check('F6a : verdict job NON watché → le centre se rafraîchit quand même (2ᵉ jambe du pont)', () => {
+    assert.deepEqual(exceptions, []);
+    assert.equal(calls.getJob.length, beforeCli.getJob + 1, 'vue complète refetchée');
+    assert.ok(calls.getJob.includes('job-cli'), 'le verdict du job CLI est fetché');
+    assert.ok(calls.activeJobs > beforeCli.active, 'refreshCenterPending déclenché');
+    assert.equal(calls.updatesStatus, beforeCli.status + 1, 'loadUpdatesCenter du traitement verdict');
+});
+
+emit('update_job_changed', { job_id: 'job-cli', subject: 'cliapp',
+    state: 'failed', step: null, terminal: true,
+    is_awaiting_approval: false, verdict_summary: 'build ko',
+    submitted_by: 'autreadmin' });
+await sleep(40);
+
+check('F6b : doublon verdict non watché → garde d’idempotence', () => {
+    assert.equal(calls.updatesStatus, beforeCli.status + 1, 'toujours UN SEUL traitement');
+    assert.equal(calls.getJob.length, beforeCli.getJob + 1, 'pas de second fetch de vue');
+});
+
+await sleep(300); // laisse les micro-tâches résiduelles retomber sans exception
 
 check('aucune exception sur l’ensemble du scénario', () => assert.deepEqual(exceptions, []));
 

@@ -88,10 +88,11 @@ from app.routes.audit import log_action
 from app.schemas import RollbackStatusView, UpdateJobView
 from app.update_cache import TTLCache
 from app.update_engine import EngineClient, EngineError, EngineUnreachable, \
-    _header_safe, get_engine
+    UPDATE_JOB_CHANGED_EVENT, _header_safe, emit_update_job_changed, \
+    get_engine, update_job_changed_payload, update_job_changed_payload_from_row
 from app.update_identity import IdentityError, adoption_scan, identity_request, \
     record_identity, resolve_app_identity
-from app.update_jobs_mirror import job_from_view
+from app.update_jobs_mirror import job_from_view, submitter_user_id
 
 logger = logging.getLogger("hub.updates")
 
@@ -332,6 +333,42 @@ async def _run_job_action(request: Request, admin: User, db: AsyncSession,
         await db.commit()
     except Exception as e:  # noqa: BLE001 — l'audit ne masque pas la réponse
         logger.warning(f"audit « {audit_action} » impossible : {e}")
+    if status in (200, 202):
+        # Temps réel (Task 5) : action réussie = transition Hub-initiée
+        # (approve/recheck/resume/cancel). L'état FRAIS est celui de la
+        # vue moteur rendue par le POST — lu sans jamais asserter sa forme
+        # (la shape est celle du moteur, un corps illisible dégrade sur la
+        # ligne du miroir). Le soumetteur D'ORIGINE (triggered_by du
+        # miroir, distinct de l'admin qui agit) est visé en plus des
+        # admins. Best-effort : jamais une panne d'émission ne masque la
+        # réponse du moteur ; un refus (400/409) n'émet rien — rien n'a
+        # transitionné.
+        try:
+            fresh = payload.get("job") if isinstance(payload, dict) else None
+            if not isinstance(fresh, dict):
+                fresh = payload if isinstance(payload, dict) else {}
+            row = await db.get(UpdateJob, job_id)
+            if row is not None:
+                event = update_job_changed_payload(
+                    job_id=str(row.id), subject=row.subject,
+                    state=fresh.get("state") or row.state,
+                    step=fresh.get("step")
+                    if fresh.get("step") is not None else row.step,
+                    verdict=fresh.get("verdict")
+                    if fresh.get("verdict") is not None else row.verdict,
+                    submitted_by=row.triggered_by)
+                submitter_id = await submitter_user_id(db, row.triggered_by)
+            else:
+                event = update_job_changed_payload(
+                    job_id=str(job_id),
+                    subject=fresh.get("subject") or "?",
+                    state=fresh.get("state") or "",
+                    step=fresh.get("step"), verdict=fresh.get("verdict"))
+                submitter_id = None
+            await emit_update_job_changed(event, submitter_user_id=submitter_id)
+        except Exception as e:  # noqa: BLE001 — best-effort
+            logger.warning(f"émission {UPDATE_JOB_CHANGED_EVENT} "
+                           f"({audit_action}) impossible : {e}")
     return _passthrough(status, payload)
 
 
@@ -589,6 +626,17 @@ async def _submit_and_track(request: Request, admin: User,
         await db.commit()
     except Exception as e:  # noqa: BLE001 — l'audit ne masque pas le 202
         logger.warning(f"audit {audit_action} impossible : {e}")
+    # Temps réel (Task 5) : la soumission 202 est une transition — le
+    # soumetteur (l'admin qui soumet) et les admins l'apprennent
+    # IMMÉDIATEMENT, sans attendre le tour du miroir. Best-effort :
+    # jamais une panne d'émission ne masque le 202.
+    try:
+        await emit_update_job_changed(
+            update_job_changed_payload_from_row(row),
+            submitter_user_id=admin.id)
+    except Exception as e:  # noqa: BLE001 — best-effort
+        logger.warning(f"émission {UPDATE_JOB_CHANGED_EVENT} (soumission) "
+                       f"impossible : {e}")
     return UpdateJobView.from_row(row)
 
 

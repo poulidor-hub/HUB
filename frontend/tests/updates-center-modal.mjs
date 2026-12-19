@@ -170,6 +170,12 @@ const modulesDir = join(dirname(fileURLToPath(import.meta.url)),
 const modelSrc = readFileSync(join(modulesDir, 'updates-model.js'), 'utf8');
 const centerSrc = readFileSync(join(modulesDir, 'updates-center.js'), 'utf8');
 
+// hub-events.js est chargé par index.html AVANT les modules porteurs
+// (updates-center.js s'abonne à sse:update_job_changed au top-level,
+// Task 5 temps réel) : le harnais fournit le bus minimal.
+globalThis.HubEvents = globalThis.HubEvents
+    || { on() { return () => {}; }, off() {}, emit() {} };
+
 // Le greffon est appendu au MÊME eval que updates-center.js : il voit les
 // liaisons `let` internes (état du module) et les expose au test.
 (0, eval)(modelSrc);

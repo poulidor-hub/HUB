@@ -24,7 +24,8 @@
  *    réactivé, toast 'danger', modale ouverte (comportement historique) ;
  * 5. watchJob(view, {silent:true}) → AUCUN show() enregistré,
  *    isWatchActive() vrai, planOpened déjà vrai (pas d'ouverture
- *    différée), polling armé inchangé ; _jobTick passe l'ÉTAT du job à
+ *    différée), secours 15 s armé (Task 5 temps réel : poll 5 s remplacé
+ *    par l'event SSE update_job_changed) ; _jobTick passe l'ÉTAT du job à
  *    pollShouldRun (3 args — plafond 2 h levé pendant l'attente) ; sans
  *    silent : flux historique intact (show(), planOpened false) ;
  * 6. _showPlanModal deux fois de suite → UN seul #updatePlanModal dans
@@ -230,6 +231,12 @@ const modulesDir = join(dirname(fileURLToPath(import.meta.url)),
 const modelSrc = readFileSync(join(modulesDir, 'updates-model.js'), 'utf8');
 const deploySrc = readFileSync(join(modulesDir, 'admin-app-deploy.js'), 'utf8');
 
+// hub-events.js est chargé par index.html AVANT les modules porteurs
+// (admin-app-deploy.js s'abonne à sse:update_job_changed au top-level,
+// Task 5 temps réel) : le harnais fournit le bus minimal.
+globalThis.HubEvents = globalThis.HubEvents
+    || { on() { return () => {}; }, off() {}, emit() {} };
+
 (0, eval)(modelSrc);
 assert.equal(typeof globalThis.planActionError, 'function',
     'planActionError doit être exposée par updates-model.js (tâche 5)');
@@ -428,8 +435,9 @@ resetState();
         'la modale de plan n\'est pas ouverte');
     assert.equal(__getWatch().planOpened, true,
         'planOpened initialisé à vrai : pas d\'ouverture différée au tick');
-    assert.equal(intervals.get(intervalSeq).ms, 5000,
-        'polling armé à 5 s (JOB_POLL_MS, inchangé)');
+    assert.equal(intervals.get(intervalSeq).ms, 15000,
+        'secours armé à 15 s (JOB_POLL_MS — Task 5 temps réel : le '
+        + 'temps réel vient de l\'event SSE update_job_changed)');
     assert.equal(pollCalls.length, 1, 'un tick immédiat');
     assert.equal(pollCalls[0].length, 3,
         'pollShouldRun appelé à 3 args : visibilité, durée, ÉTAT');
