@@ -19,6 +19,16 @@
  *    même quand l'essentiel est rouge) ;
  *  - bascule Graphe / Matrice (matrice d'adjacence : lignes sources ×
  *    colonnes cibles, cases colorées par fraîcheur, tooltip réutilisé).
+ *
+ * Fraîcheur honnête (spec 2026-12-19) : 4 états distincts traversant tous
+ * les rendus (graphe, matrice, tableau, légende, tooltips) — « jamais
+ * signalé » est un gris neutre, le rouge reste réservé au « périmé »
+ * (> 30 j). Les timestamps naïfs (sans Z) sont parsés en UTC (biais ±2 h
+ * corrigé) ; refetch systématique à l'ouverture de l'onglet.
+ *
+ * Recherche à badges « Trouvé dans » : filtre client de la liste du bas
+ * (dataset complet en mémoire), badges cliquables d'exclusion par champ,
+ * compteur X / Y, surlignage échappé AVANT marquage.
  */
 
 // ===== État local =====
@@ -30,7 +40,7 @@ let depsListenersBound = false;
 let depsViewMode = 'graph'; // 'graph' | 'matrix'
 
 const DEPS_FRESH_DAYS = 7;   // ≤ 7 j : fraîche (vert)
-const DEPS_STALE_DAYS = 30;  // > 30 j ou jamais : rouge
+const DEPS_STALE_DAYS = 30;  // > 30 j : périmé (rouge)
 const DEPS_NODE_W = 160;
 const DEPS_NODE_H = 34;
 const DEPS_ROW_H = 46;
@@ -80,16 +90,31 @@ function depsNodeStatus(slug) {
 
 function depsEdgeFreshness(dep) {
     if (!dep.last_sync_at) return 'never';
-    const days = (Date.now() - new Date(dep.last_sync_at).getTime()) / 86400000;
+    const days = (Date.now() - depsParseUtc(dep.last_sync_at).getTime()) / 86400000;
     if (days <= DEPS_FRESH_DAYS) return 'fresh';
     if (days <= DEPS_STALE_DAYS) return 'stale';
-    return 'never';
+    return 'expired';
 }
 
 const DEPS_EDGE_COLORS = {
     fresh: '#198754',
     stale: '#fd7e14',
-    never: '#dc3545'
+    expired: '#dc3545',
+    never: '#9aa0ab'
+};
+
+const DEPS_FRESH_LABELS = {
+    fresh: 'Récent',
+    stale: 'À resynchroniser',
+    expired: 'Périmé',
+    never: 'Jamais signalé'
+};
+
+const DEPS_FRESH_BADGE_CLS = {
+    fresh: 'bg-success',
+    stale: 'bg-warning text-dark',
+    expired: 'bg-danger',
+    never: 'bg-secondary'
 };
 
 const DEPS_STATUS_LABELS = {
@@ -98,10 +123,25 @@ const DEPS_STATUS_LABELS = {
     unknown: '<span class="badge bg-danger">Hors registre</span>'
 };
 
+/**
+ * Parse un timestamp backend en Date : les timestamps naïfs (ni Z ni offset,
+ * sérialisés tels quels par le backend UTC) sont interprétés en UTC — sans
+ * cela le navigateur les lisait en heure locale (biais ±2 h sur la fraîcheur).
+ */
+function depsParseUtc(isoString) {
+    if (typeof isoString !== 'string') return new Date(isoString);
+    if (!/[zZ]$/.test(isoString) && !/[+-]\d{2}:\d{2}$/.test(isoString)) {
+        return new Date(isoString + 'Z');
+    }
+    return new Date(isoString);
+}
+
 function depsFmtDate(iso) {
     if (!iso) return '—';
-    const d = new Date(iso);
-    return isNaN(d.getTime()) ? '—' : d.toLocaleString('fr-FR');
+    const d = depsParseUtc(iso);
+    if (isNaN(d.getTime())) return '—';
+    return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })
+        + ' ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
 function depsTruncate(text, max) {
@@ -186,14 +226,19 @@ function depsComputeAnchors(pos) {
     return { anchorOut, anchorIn };
 }
 
-// Épaisseur/opacité par fraîcheur : hiérarchie visuelle même quand tout est rouge.
+// Épaisseur/opacité par fraîcheur : hiérarchie visuelle même quand tout
+// était rouge. Le « jamais signalé » (gris neutre) s'estompe un peu, les
+// états datés restent pleinement visibles.
+const DEPS_EDGE_WEIGHTS = { fresh: 2.4, stale: 1.7, expired: 1.4, never: 1.1 };
+const DEPS_EDGE_OPACITIES = { fresh: 0.9, stale: 0.9, expired: 0.9, never: 0.72 };
+
 function depsEdgeWeight(fresh) {
-    return fresh === 'fresh' ? 2.4 : fresh === 'stale' ? 1.7 : 1.1;
+    return DEPS_EDGE_WEIGHTS[fresh] ?? 1.1;
 }
 
 function depsEdgeOpacity(fresh, dimmed) {
     if (dimmed) return 0.15;
-    return fresh === 'never' ? 0.72 : 0.9;
+    return DEPS_EDGE_OPACITIES[fresh] ?? 0.9;
 }
 
 function depsEmptyAlertHtml() {
@@ -247,7 +292,11 @@ function renderDependenciesView() {
     renderDependenciesTable();
     const statusEl = document.getElementById('depsGraphStatus');
     if (statusEl) {
-        statusEl.innerHTML = `${depsData.length} dépendance${depsData.length > 1 ? 's' : ''} déclarée${depsData.length > 1 ? 's' : ''} — <span class="text-success">■</span> synchro ≤ ${DEPS_FRESH_DAYS} j · <span class="text-warning">■</span> ${DEPS_FRESH_DAYS}–${DEPS_STALE_DAYS} j · <span class="text-danger">■</span> > ${DEPS_STALE_DAYS} j ou jamais`;
+        statusEl.innerHTML = `${depsData.length} dépendance${depsData.length > 1 ? 's' : ''} déclarée${depsData.length > 1 ? 's' : ''} — `
+            + `<span style="color:${DEPS_EDGE_COLORS.fresh}">■</span> ${DEPS_FRESH_LABELS.fresh} ≤ ${DEPS_FRESH_DAYS} j`
+            + ` · <span style="color:${DEPS_EDGE_COLORS.stale}">■</span> ${DEPS_FRESH_LABELS.stale} ${DEPS_FRESH_DAYS}–${DEPS_STALE_DAYS} j`
+            + ` · <span style="color:${DEPS_EDGE_COLORS.expired}">■</span> ${DEPS_FRESH_LABELS.expired} > ${DEPS_STALE_DAYS} j`
+            + ` · <span style="color:${DEPS_EDGE_COLORS.never}">■</span> ${DEPS_FRESH_LABELS.never}`;
     }
 }
 
@@ -406,9 +455,7 @@ function renderDependenciesMatrix() {
             }
             const fresh = depsEdgeFreshness(dep);
             const unknown = depsNodeStatus(dep.target) === 'unknown';
-            const label = fresh === 'fresh' ? `synchro ≤ ${DEPS_FRESH_DAYS} j`
-                : fresh === 'stale' ? `${DEPS_FRESH_DAYS}–${DEPS_STALE_DAYS} j`
-                : `> ${DEPS_STALE_DAYS} j ou jamais`;
+            const label = DEPS_FRESH_LABELS[fresh];
             const tip = `${escapeHtml(src)} → ${escapeHtml(tgt)} — ${label}`
                 + (unknown ? ' · cible hors registre' : '')
                 + (dep.note ? ' · ' + escapeHtml(dep.note) : '');
@@ -439,8 +486,8 @@ function renderDependenciesTable() {
     const rows = [...depsData].sort((a, b) => (a.source + a.target).localeCompare(b.source + b.target));
     const rowsHtml = rows.map(dep => {
         const fresh = depsEdgeFreshness(dep);
-        const badge = fresh === 'fresh' ? 'bg-success' : fresh === 'stale' ? 'bg-warning text-dark' : 'bg-danger';
-        const label = fresh === 'fresh' ? 'Récent' : fresh === 'stale' ? 'À resynchroniser' : 'Jamais / périmé';
+        const badge = DEPS_FRESH_BADGE_CLS[fresh];
+        const label = DEPS_FRESH_LABELS[fresh];
         const targetStatus = DEPS_STATUS_LABELS[depsNodeStatus(dep.target)];
         const note = dep.note ? escapeHtml(dep.note) : '<span class="text-muted">—</span>';
         return `
@@ -483,10 +530,12 @@ function depsBindGraphEvents(container) {
             if (edgeEl) {
                 const dep = depsData[parseInt(edgeEl.getAttribute('data-deps-edge'), 10)];
                 if (dep) {
+                    const fresh = depsEdgeFreshness(dep);
                     const srcApp = depsAppsIndex[dep.source];
                     const tgtApp = depsAppsIndex[dep.target];
                     html = `<strong>${escapeHtml(dep.source)}</strong> → <strong>${escapeHtml(dep.target)}</strong><br>
                             ${srcApp?.name ? escapeHtml(srcApp.name) + '<br>' : ''}${tgtApp?.name ? escapeHtml(tgtApp.name) + '<br>' : ''}
+                            <span style="color:${DEPS_EDGE_COLORS[fresh]}">●</span> ${DEPS_FRESH_LABELS[fresh]}<br>
                             <span class="opacity-75">Dernière synchro : ${depsFmtDate(dep.last_sync_at)}</span><br>
                             <span class="opacity-75">Déclarée : ${depsFmtDate(dep.declared_at)}</span>
                             ${dep.note ? '<hr class="my-1"><span>' + escapeHtml(dep.note) + '</span>' : ''}`;
