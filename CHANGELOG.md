@@ -31,6 +31,40 @@
 
 ---
 
+## [3.142.0] - 19 décembre 2026
+
+### ⚡ Vue santé : écart de socle visible + action « make build »
+
+- **Chip socle dans le footer des vignettes** (`apps-health.js`, slot
+  anti-CLS) : « Socle 2.48.1 → 2.50.0 » ambré quand l'app est en retard sur
+  le socle du serveur, « Socle 2.50.0 » neutre si alignée, « Socle ? » gris
+  si inconnu (app pré-socle, sans `host_path`, ou socle serveur absent).
+- **Référence = socle du serveur** : `socle_versions.py` (nouveau module)
+  lit `/code/hubsocle/VERSION` (montage ro compose) et `APP_SOCLE_VERSION`
+  du `.env` de chaque app — caches TTL 300 s, invalidation ciblée après
+  build ; regex semver resserré + `escapeAttr` sur le title du chip
+  (injection filtrée par test, règle utils.js).
+- **Payload `/api/apps/health`** : 2 nouveaux champs `socle_version` /
+  `socle_server_version` portés aux deux sites de construction ; exclusions
+  système/atelier/distante/unmanaged (prouvées par spy — zéro lecture .env).
+- **Opération `build` atelier** (dispatch existant : lock global,
+  `_ensure_engine_quiet`, SSE `workshop_op_changed`) : `make build` si
+  Makefile, sinon `docker compose build` — **sans `up -d`** (images
+  reconstruites, conteneurs intacts) ; cache socle invalidé en fin.
+  `POST /api/apps/{slug}/build` (admin) : 409 si atelier ou opération en
+  cours, 404 app inconnue.
+- **Front** : item menu ⋯ `🔨 Builder les images` (contextuel : `Builder
+  pour aligner le socle (2.50.0)`), module pur `socle-model.js` (états du
+  chip, `semverGt` réutilisée) + tests mjs ; bandeau de progression SSE
+  réutilisé (`WORKSHOP_STEPS`/`WORKSHOP_LABELS.build`, étapes
+  `prepare`/`finalize`) ; toast final « sans redémarrage » ; cache de
+  session `appsHealth.v1` transporte les champs sans changement.
+- Tests : 2836 pass backend (`pytest -n auto` : +7 `socle_versions`, spy
+  exclusions, test d'injection regex), 22/22 front mjs, smoke DOM (3 états,
+  exclusions, anti-CLS, survie aux re-rendus SSE).
+
+---
+
 ## [3.140.0] - 19 décembre 2026
 
 ### 🆕 Vue dépendances : recherche à badges + fraîcheur honnête
