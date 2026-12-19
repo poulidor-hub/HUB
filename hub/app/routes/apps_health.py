@@ -9,6 +9,7 @@ import logging
 import re
 import anyio
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -29,6 +30,7 @@ from app.health_checker import (
     get_container_states_batch, find_containers_for_app, count_containers_batch,
 )
 from app.workshop_service import get_workshop_state, _app_dir, _git_state
+from app.socle_versions import app_socle_version, server_socle_version
 from app.update_engine import EngineError, EngineUnreachable
 from app.update_cache import TTLCache
 from app.routes.updates import _engine_for_request
@@ -68,6 +70,12 @@ class AppHealthItem(BaseModel):
     # Nombre de conteneurs du groupe compose de l'app (None si app distante
     # ou Docker indisponible) — affiché « N cont. » côté dashboard
     containers_count: Optional[int] = None
+    # Écart de socle (Task 1 module socle_versions) : APP_SOCLE_VERSION de
+    # l'app (None : legacy pré-socle, atelier, distante, système) et socle
+    # du serveur (référence commune /code/hubsocle/VERSION, None si absent).
+    # Le front compare les deux (chip footer, 3 états).
+    socle_version: Optional[str] = None
+    socle_server_version: Optional[str] = None
     # État atelier agrégé (chargement unifié) : {exists, ws_ref, ws_commit,
     # git_ok} pour les apps gérées locales ; None pour les apps système,
     # distantes ou si la lecture échoue (le front rend alors son placeholder
@@ -310,6 +318,10 @@ async def get_apps_health(
         if local_slugs else {}
     )
 
+    # Socle du SERVEUR : une seule lecture (cachée) pour tout le dashboard —
+    # identique pour toutes les apps (référence commune d'alignement).
+    server_socle = server_socle_version()
+
     async def probe_app(app: Application) -> AppHealthItem:
         base_url = app.api_url.rstrip("/")
         now = time.time()
@@ -324,6 +336,17 @@ async def get_apps_health(
         is_system = bool(getattr(app, "is_system_app", False))
         is_hub = is_system and app.slug == "hub"
         is_remote = bool(getattr(app, "is_remote", False))
+
+        # Socle de l'APP : une seule lecture .env (cachée, module
+        # socle_versions), réservée aux apps locales gérées — système,
+        # atelier, distante ou sans host_path → None (chip « Socle ? »).
+        app_socle = None
+        if (not is_system
+                and not bool(getattr(app, "is_workshop", False))
+                and not is_remote
+                and not bool(getattr(app, "is_unmanaged", False))
+                and app.host_path):
+            app_socle = app_socle_version(Path(app.host_path))
 
         # Docker-first : une app dont le conteneur est off n'est pas sondée en
         # HTTP — elle paierait PROBE_TIMEOUT x len(HEALTH_PATHS) (jusqu'à 15 s)
@@ -352,6 +375,8 @@ async def get_apps_health(
                 ),
                 checked_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
                 containers_count=containers_count_map.get(app.slug),
+                socle_version=app_socle,
+                socle_server_version=server_socle,
                 is_system_app=is_system,
             )
 
@@ -478,6 +503,8 @@ async def get_apps_health(
             services_count=services_count,
             m2m_token_available=m2m_token_available,
             containers_count=containers_count_map.get(app.slug),
+            socle_version=app_socle,
+            socle_server_version=server_socle,
             is_system_app=is_system,
         )
 
