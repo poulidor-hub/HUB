@@ -156,6 +156,28 @@ async def ship_workshop(slug: str, db: AsyncSession = Depends(get_db),
     return {"operation_id": op_id, "slug": slug, "operation": "ship", "status": "pending"}
 
 
+@router.post("/{slug}/build")
+async def build_app_images(slug: str, db: AsyncSession = Depends(get_db),
+                           admin: User = Depends(get_current_admin)):
+    """Reconstruit les images de l'app (`make build` async, SANS up -d).
+
+    Opération tracée via le moteur atelier (handler "build") — SSE
+    workshop_op_changed émis par le service, statut pollable via
+    GET /{slug}/workshop/status. Un atelier se (re)build via son propre
+    cycle (/{slug}/workshop/update) ; une seule opération à la fois
+    (toutes apps, garde _ensure_no_active + lock dispatch)."""
+    app = await _get_app_or_404(db, slug)
+    if app.is_workshop:
+        raise HTTPException(status_code=409,
+                            detail="Un atelier se build via /workshop/update")
+    await _ensure_no_active(db)
+    op_id = await start_workshop_operation(slug, "build", admin.username)
+    logger.info(f"Build des images de '{slug}' demandé par {admin.username} "
+                f"(opération {op_id})")
+    return {"operation_id": op_id, "slug": slug, "operation": "build",
+            "status": "pending"}
+
+
 @router.delete("/{slug}/workshop", status_code=201)
 async def remove_workshop(slug: str, db: AsyncSession = Depends(get_db),
                           admin: User = Depends(get_current_admin)):

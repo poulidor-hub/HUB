@@ -1327,3 +1327,58 @@ async def test_workshop_allows_when_no_active_job(
     assert calls, "le garde doit laisser passer l'opération"
     assert "engine_job_active" not in failed.logs
     assert "engine_unreachable" not in failed.logs
+
+
+# ── BUILD (reconstruction des images — sans up -d) ──
+
+
+async def test_op_build_runs_make_build(tmp_path, monkeypatch, async_session):
+    """Makefile présent → `make build` dans app_dir, timeout T_BUILD, env
+    compose de base (jamais l'env du hub), statut terminal success.
+    (Brief indiquait ws.run_cmd : l'attribut réel du service est `_run_cmd`,
+    import « run_cmd as _run_cmd » de host_commands.)"""
+    app = _mk_app(tmp_path, monkeypatch)  # Makefile présent
+    op = await _mk_op(async_session, op="build")
+    calls = []
+
+    async def fake_run_cmd(cmd, cwd, timeout, env_extra=None, env_base=None):
+        calls.append((list(cmd), cwd, timeout, env_base))
+        return "ok"
+
+    monkeypatch.setattr(ws, "_run_cmd", fake_run_cmd)
+    await ws._op_build(op.id, "wstest")
+    cmd, cwd, timeout, env_base = calls[0]
+    assert cmd == ["make", "build"]
+    assert cwd == app
+    assert timeout == ws.T_BUILD
+    assert env_base == ws._compose_base_env()
+    done = await async_session.get(WorkshopOperation, op.id)
+    assert done.status == "success"
+
+
+async def test_op_build_falls_back_to_compose_and_fails_cleanly(
+        tmp_path, monkeypatch, async_session):
+    """Sans Makefile → `docker compose -f <compose> build` ; run_cmd en
+    RuntimeError → statut failed + logs dans l'opération, AUCUNE exception
+    qui fuit. Testé via le dispatch (point d'intégration réel : _op_build
+    raise → _fail marque failed, même contrat que _op_ship — un build
+    échoué n'a rien cassé qui tourne, pas de rollback)."""
+    app = _mk_app(tmp_path, monkeypatch)
+    (app / "Makefile").unlink()
+    op = await _mk_op(async_session, op="build")
+    calls = []
+
+    async def fake_run_cmd(cmd, cwd, timeout, env_extra=None, env_base=None):
+        calls.append((list(cmd), cwd, timeout))
+        raise RuntimeError("boom build")
+
+    monkeypatch.setattr(ws, "_run_cmd", fake_run_cmd)
+    await ws._run_workshop_operation(op.id, "wstest", "build")
+    cmd, cwd, timeout = calls[0]
+    assert cmd == ["docker", "compose",
+                   "-f", str(app / "docker-compose.yml"), "build"]
+    assert cwd == app
+    assert timeout == ws.T_BUILD
+    failed = await async_session.get(WorkshopOperation, op.id)
+    assert failed.status == "failed"
+    assert "boom build" in (failed.logs or "")

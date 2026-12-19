@@ -36,6 +36,7 @@ from app.host_commands import (
 )
 from app.github_client import normalize_github_url
 from app.models import WorkshopOperation
+from app.socle_versions import app_socle_version, invalidate_socle_cache
 from app.update_jobs_mirror import EngineStateUnknown, engine_has_active_job
 
 logger = logging.getLogger("hub.workshop")
@@ -737,7 +738,7 @@ async def _run_workshop_operation(op_id: int, slug: str, operation: str,
         await _ws_mtime_warning(slug, op_id)
         handlers = {"create": _op_create, "update": _op_update,
                     "ship": _op_ship, "remove": _op_remove,
-                    "recreate": _op_recreate}
+                    "recreate": _op_recreate, "build": _op_build}
         handler = handlers.get(operation)
         try:
             if handler is None:
@@ -821,6 +822,54 @@ async def _op_recreate(op_id: int, slug: str) -> None:
     from app.models import utcnow
     await _update_op(op_id, status="success", current_step="done",
                      logs=f"✓ Conteneurs de « {slug} » recréés et healthy\n",
+                     finished_at=utcnow())
+
+
+# ── BUILD (reconstruction des images — SANS up -d) ──
+
+async def _op_build(op_id: int, slug: str) -> None:
+    """`make build` (ou docker compose build) : reconstruit les images de
+    l'app SANS toucher aux conteneurs (pas de `up -d` — comportement standard
+    du Makefile template : le passage sur la nouvelle image reste du ressort
+    des actions existantes update/recreate ; le front le rappelle dans son
+    toast final).
+
+    C'est l'action qui aligne une app sur le socle du serveur (make build →
+    sync-env → sync_socle_version.py repositionne APP_SOCLE_VERSION sur
+    l'image socle locale, puis rebuild des images).
+
+    Pas de rollback (contrairement à ship) : un build échoué n'a rien cassé
+    qui tourne — les conteneurs intacts continuent sur l'image précédente.
+    Statut terminal : raise → _fail du dispatch (même contrat que
+    _op_recreate), logs dans l'opération.
+    """
+    app_dir = _app_dir(slug)
+    compose_file = app_dir / "docker-compose.yml"
+
+    await _step(op_id, "prepare", "make build (sync-env + rebuild des images)")
+    if (app_dir / "Makefile").exists():
+        build_cmd = ["make", "build"]
+    else:
+        if not compose_file.exists():
+            raise RuntimeError(f"docker-compose.yml introuvable : {app_dir}")
+        build_cmd = ["docker", "compose", "-f", str(compose_file), "build"]
+
+    await _run_cmd(build_cmd, app_dir, T_BUILD, env_base=_compose_base_env())
+
+    # Purge AVANT relecture : le build vient de repositionner
+    # APP_SOCLE_VERSION (sync-env) — le chip doit re-pollier frais, et la
+    # relecture ci-dessous recache la valeur neuve.
+    invalidate_socle_cache(slug)
+    socle = app_socle_version(app_dir)
+    finalize_msg = ("Images reconstruites (conteneurs intacts — un "
+                    "update/recreate les fera passer sur la nouvelle image).")
+    if socle:
+        finalize_msg += f" Socle aligné sur {socle}."
+    await _step(op_id, "finalize", finalize_msg)
+
+    from app.models import utcnow
+    await _update_op(op_id, status="success", current_step="done",
+                     logs=f"✓ Images de « {slug} » reconstruites\n",
                      finished_at=utcnow())
 
 

@@ -411,3 +411,61 @@ async def test_create_ok_dir_differs_from_slug(client, async_session, admin_toke
                           headers=get_auth_header(admin_token))
     assert r.status_code == 201, r.json()
     assert started["called"] is True
+
+
+# ── POST /{slug}/build (opération build — reconstruction des images) ──
+
+
+async def test_post_build_delegates_to_operation(client, async_session,
+                                                 admin_token, monkeypatch):
+    await _mk_app(async_session)
+    captured = {}
+
+    async def fake_start(slug, operation, triggered_by, ref=None):
+        captured.update(slug=slug, operation=operation,
+                        triggered_by=triggered_by)
+        return 42
+
+    monkeypatch.setattr(route_mod, "start_workshop_operation", fake_start)
+    r = await client.post("/api/apps/wstest/build",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 200, r.json()
+    assert captured["operation"] == "build"
+    assert captured["slug"] == "wstest"
+    assert r.json() == {"operation_id": 42, "slug": "wstest",
+                        "operation": "build", "status": "pending"}
+
+
+async def test_post_build_unknown_app_404(client, admin_token):
+    r = await client.post("/api/apps/nimporte/build",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 404
+
+
+async def test_post_build_rejected_for_workshop(client, admin_token,
+                                                async_session):
+    # Review Focus 4 : un atelier se (re)build via son propre cycle
+    # (workshop/update), pas via l'action build prod.
+    app_row = Application(name="Ws", slug="app-ws", api_url="http://127.0.0.1:1",
+                          is_workshop=True)
+    async_session.add(app_row)
+    await async_session.commit()
+    r = await client.post("/api/apps/app-ws/build",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 409
+    assert "atelier" in r.json()["detail"].lower()
+
+
+async def test_post_build_conflict_when_operation_active(client, admin_token,
+                                                         async_session):
+    # Review Focus 4 : une seule opération atelier à la fois (toutes apps) —
+    # garde _ensure_no_active (double-clic, build pendant create/update/ship).
+    from app.models import WorkshopOperation
+    await _mk_app(async_session)
+    async_session.add(WorkshopOperation(app_slug="autre", operation="update",
+                                        status="running"))
+    await async_session.commit()
+    r = await client.post("/api/apps/wstest/build",
+                          headers=get_auth_header(admin_token))
+    assert r.status_code == 409
+    assert "en cours" in r.json()["detail"]
