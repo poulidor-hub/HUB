@@ -31,6 +31,20 @@
 
 ---
 
+## [3.145.3] - 20 décembre 2026
+
+### 🛠️ Correctif — crash du menu admin (page unresponsive)
+
+- **Cause** : le MutationObserver en subtree posé sur la grille du split
+  (3.145.0) réagissait aux classes qu'`applyAppsSplitState` écrivait dans
+  le même sous-arbre → boucle microtask → page unresponsive dès
+  `#admin/apps` en session admin.
+- **Fix** : MutationObserver supprimé ; la synchronisation liste/fiche est
+  déclenchée **explicitement** aux 3 points de bascule
+  (`appsSplitSyncAfterDetailChange`) + garde anti-réentrance ; le listener
+  media query (franchissement 1200px) est conservé.
+- Reproduction : probe jsdom instrumenté (80+ livraisons/s avant, 0 après).
+
 ## [3.145.2] - 20 décembre 2026
 
 ### 🧹 Nettoyage CSS — règles mortes du mini-cockpit
