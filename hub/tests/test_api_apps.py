@@ -21,6 +21,7 @@ from app.models import (
     ServiceAccount,
     AuditLog,
     ApprovalStatus,
+    service_account_app_access,
 )
 from tests.conftest import get_auth_header
 
@@ -1382,3 +1383,123 @@ class TestRegisterIdempotent:
             f"et la mention « propriétaire » — WARNING capturés : "
             f"{[rec.getMessage() for rec in caplog.records if rec.levelno == logging.WARNING]}"
         )
+
+    @pytest.mark.asyncio
+    async def test_register_rotation_on_cold_session_does_not_raise_lazy_relationship(
+        self, client: AsyncClient, async_session: AsyncSession, tmp_path: Path
+    ):
+        """Ré-enregistrement rotatif sur session « froide » → rotation OK.
+
+        Régression du 20/12/2026 : en prod, chaque requête ouvre une session
+        fraîche ; la rotation (jeton owner sans marqueur idempotent) accédait à
+        `sa.applications` (relation lazy='raise') sans eager-load →
+        InvalidRequestError → 500 sur POST /api/apps/register, app en mode
+        dégradé. Les autres tests passaient car la session de test partagée
+        gardait la relation déjà chargée (identity map) ; `expire_all()`
+        simule ici l'état d'une session de prod.
+        """
+        creds = await self._register_and_approve(
+            client, async_session, tmp_path, "coldsession-app", "Coldsession App", 9465
+        )
+        old_secret = creds["client_secret"]
+
+        mint = await self._mint(client, creds["client_id"], old_secret)
+        assert mint.status_code == 200
+        token = mint.json()["access_token"]
+
+        # État « session fraîche de prod » : aucun attribut relationnel chargé
+        async_session.expire_all()
+
+        # Re-register rotatif SANS marqueur, AVEC le Bearer du SA owner
+        with patch("app.routes.apps.is_docker_network_ip", return_value=True), \
+             patch("app.routes.service_accounts.SECRETS_DIR", tmp_path):
+            response = await client.post(
+                "/api/apps/register",
+                json={
+                    "slug": "coldsession-app",
+                    "name": "Coldsession App",
+                    "api_port": 9465,
+                    "frontend_port": 9466,
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        assert response.status_code == 200, f"{response.status_code}: {response.text}"
+        data = response.json()
+        assert data["is_new"] is False
+        assert data["secret_rotated"] is True
+        assert data["credentials"]["client_secret"] != old_secret
+
+        # Le credentials file resynchronisé liste bien les apps du SA
+        mint_new = await self._mint(client, creds["client_id"], data["credentials"]["client_secret"])
+        assert mint_new.status_code == 200, f"{mint_new.status_code}: {mint_new.text}"
+
+    @pytest.mark.asyncio
+    async def test_register_rotation_picks_sa_without_preloaded_applications(
+        self, client: AsyncClient, async_session: AsyncSession, tmp_path: Path
+    ):
+        """Rotation avec plusieurs SA owner : celui choisi par `next()` peut
+        n'être PAS celui du jeton — son `applications` n'a alors jamais été
+        préchargé et l'accès `sa.applications` (lazy='raise') plantait en 500
+        (incident du 20/12/2026 : ré-enregistrement complet d'une app du parc
+        après bump de version, `POST /api/apps/register` →
+        InvalidRequestError). Ici un second SA owner est lié à l'app AVANT le
+        SA du jeton (ordre de la collection) : la rotation doit réussir quel
+        que soit le SA sélectionné."""
+        ghost = ServiceAccount(
+            name="coldsession2-app",  # forme canonique n°2 : le slug pur
+            client_id="sa-ghost-coldsession",
+            client_secret_hash=get_password_hash("ghost-secret"),
+            is_active=True,
+        )
+        token_sa = ServiceAccount(
+            name="SA - Coldsession2 App",  # forme canonique n°1
+            client_id="sa-token-coldsession",
+            client_secret_hash=get_password_hash("token-secret"),
+            is_active=True,
+        )
+        app = Application(
+            name="Coldsession2 App",
+            slug="coldsession2-app",
+            description="Reproduction lazy=raise",
+            api_url="http://localhost:9475",
+            frontend_url="http://localhost:9476",
+            is_active=True,
+            approval_status=ApprovalStatus.approved,
+        )
+        async_session.add_all([ghost, token_sa, app])
+        await async_session.commit()
+
+        # Liens créés par INSERT brut, ghost d'abord (ordre de la collection
+        # au rechargement), et SANS toucher aux collections ORM : en prod,
+        # aucun code ne précharge `ServiceAccount.applications` du SA choisi.
+        await async_session.execute(
+            service_account_app_access.insert().values(service_account_id=ghost.id, app_id=app.id)
+        )
+        await async_session.execute(
+            service_account_app_access.insert().values(service_account_id=token_sa.id, app_id=app.id)
+        )
+        await async_session.commit()
+
+        old_secret = "token-secret"
+        mint = await self._mint(client, token_sa.client_id, old_secret)
+        assert mint.status_code == 200, f"{mint.status_code}: {mint.text}"
+        token = mint.json()["access_token"]
+
+        with patch("app.routes.apps.is_docker_network_ip", return_value=True), \
+             patch("app.routes.service_accounts.SECRETS_DIR", tmp_path):
+            response = await client.post(
+                "/api/apps/register",
+                json={
+                    "slug": "coldsession2-app",
+                    "name": "Coldsession2 App",
+                    "api_port": 9475,
+                    "frontend_port": 9476,
+                },
+                headers={"Authorization": f"Bearer {token}"},
+            )
+
+        assert response.status_code == 200, f"{response.status_code}: {response.text}"
+        data = response.json()
+        assert data["is_new"] is False
+        assert data["secret_rotated"] is True

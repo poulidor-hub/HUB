@@ -1883,9 +1883,15 @@ async def register_app(
                 await db.commit()
             
             # Trouver le service account associé (rechargement explicite après refresh)
+            # selectinload chaîné : la rotation lit `sa.applications` (relation
+            # lazy='raise') sur le SA CHOISI, qui peut être un autre SA owner
+            # que celui du jeton (dont applications est préchargé) — sans ce
+            # chargement : InvalidRequestError → 500 (incident du 20/12/2026).
             result_sa = await db.execute(
                 select(Application)
-                .options(selectinload(Application.service_accounts))
+                .options(
+                    selectinload(Application.service_accounts).selectinload(ServiceAccount.applications)
+                )
                 .where(Application.id == existing_app.id)
             )
             existing_app = result_sa.scalar_one()
