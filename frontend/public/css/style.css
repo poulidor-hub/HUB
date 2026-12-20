@@ -2864,28 +2864,8 @@ body {
     .fgrid { flex-direction: column; }
 }
 
-/* Mini-cockpit de l'en-tête : 4 chips (label uppercase, valeur, micro-
-   sparkline SVG ~100×22 redessinée par tick — statique, aucune animation). */
-.mini-monitor { display: flex; gap: 8px; flex-wrap: wrap; align-items: stretch; }
-.mini {
-    border: 1px solid #e3e8ee;
-    border-radius: 9px;
-    background: #f8f9fa;
-    padding: 5px 8px 3px;
-    min-width: 104px;
-}
-.mini .lbl { font-size: 9.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #6c757d; }
-.mini .val { font-size: 13px; font-weight: 700; line-height: 1.1; }
-.mini .sub { font-size: 9.5px; color: #6c757d; }
-.mini svg.spark { width: 100%; height: 22px; display: block; margin-top: 2px; }
-.mini.up .val { color: #198754; }
-.mini.down .val { color: #dc3545; }
-.mini.muted .val { color: #6c757d; }
-/* Note uptime à droite de la rangée de badges (maquette v6). */
-#appDetailUptimeNote { font-size: 10.5px; }
-
 /* Barre d'onglets de la fiche (Aperçu / Configuration / Journaux) :
-   boutons sobres (teintes voisines de .mini), actif teinté token primaire —
+   boutons sobres, actif teinté token primaire —
    AUCUNE transition/animation (charte perf). La barre wrappe sur mobile ;
    les panneaux (.fcol) s'empilent naturellement en 1 colonne sous 900 px. */
 .app-detail-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
