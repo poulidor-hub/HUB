@@ -31,6 +31,28 @@
 
 ---
 
+## [3.143.0] - 20 décembre 2026
+
+### 🆕 Vue dépendances en 2 colonnes + graphe « schéma d'archi »
+
+- **Split 38/62** : graphe compact à gauche (bascule Graphe/Matrice,
+  Actualiser, légende fraîcheur), recherche pleine largeur + badges
+  d'exclusion « Trouvé dans » + compteur + tableau à droite — le croisement
+  « je cherche → je vois les lignes » se fait sans scroll. Repli en
+  empilement vertical sous 1200px.
+- **Graphe restylé « schéma d'archi »** : couloirs de colonnes en bandes de
+  fond alternées avec en-têtes uppercase comptés, nœuds en pills (pastille
+  à halo, plus de double indicateur), arêtes **orthogonales à coins
+  arrondis** (fin des Béziers), flèches affinées. Palette fraîcheur 4 états,
+  tri barycentre, ancres étalées, tooltip et dimming au survol inchangés.
+- **Tests** : harnais `test_deps_view.mjs` étendu (fixtures neutres —
+  orthogonal M…H…Q, couloirs, pills, dimming, dash hors registre) + smoke
+  navigateur 22 vérifications (structure 2 colonnes sur l'index réel cuit,
+  matrice dans la colonne étroite, bascule, légende, tableau).
+| **À compléter** | Décrivez les changements de cette version |
+
+---
+
 ## [3.142.0] - 19 décembre 2026
 
 ### ⚡ Vue santé : écart de socle visible + action « make build »
