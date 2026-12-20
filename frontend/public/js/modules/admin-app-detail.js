@@ -381,6 +381,7 @@ async function openAppDetail(slugArg) {
     const list = document.getElementById('appsListWrap');
     if (list) list.classList.add('d-none');
     pane.classList.remove('d-none');
+    if (typeof appsSplitSyncAfterDetailChange === 'function') appsSplitSyncAfterDetailChange();
     try { window.location.hash = 'admin/apps/' + slug; } catch (e) { /* hash refusé */ }
 
     // Dirty-check formulaire (admin-app-form.js) : ouvrir une AUTRE app que
@@ -424,6 +425,7 @@ function openAppDetailCreate() {
     const list = document.getElementById('appsListWrap');
     if (list) list.classList.add('d-none');
     pane.classList.remove('d-none');
+    if (typeof appsSplitSyncAfterDetailChange === 'function') appsSplitSyncAfterDetailChange();
     try { window.location.hash = 'admin/apps/new'; } catch (e) { /* hash refusé */ }
 
     renderAppDetailPane();
@@ -469,6 +471,7 @@ function hideAppDetailPane() {
     if (pane) pane.classList.add('d-none');
     const list = document.getElementById('appsListWrap');
     if (list) list.classList.remove('d-none');
+    if (typeof appsSplitSyncAfterDetailChange === 'function') appsSplitSyncAfterDetailChange();
 }
 
 /**
