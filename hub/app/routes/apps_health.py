@@ -121,7 +121,9 @@ class HubctlActionResponse(BaseModel):
 
 class AppLogsResponse(BaseModel):
     ok: bool
-    lines: str
+    # Contrat « split 30/70 » : liste de lignes (le backend décode, tronque aux
+    # 10 000 derniers caractères puis splitlines — le front n'a plus à splitter).
+    lines: List[str]
     service: str = "api"
 
 
@@ -677,10 +679,12 @@ async def get_app_logs(
 
     try:
         logs_bytes = container.logs(tail=tail, stdout=True, stderr=True)
-        lines = logs_bytes.decode("utf-8", errors="replace")
+        # decode → slice 10 000 derniers caractères → splitlines() : même
+        # fenêtre qu'avant, mais livrée en liste (contrat AppLogsResponse.lines).
+        text = logs_bytes.decode("utf-8", errors="replace")[-10000:]
         return AppLogsResponse(
             ok=True,
-            lines=lines[-10000:],
+            lines=text.splitlines(),
             service=service or container.name,
         )
     except Exception as e:

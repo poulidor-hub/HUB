@@ -1007,9 +1007,21 @@ async def list_all_apps_with_users(
     apps = result.scalars().all()
     # Dernier déploiement automatique par app (badge « Non déployée » + bouton Déployer)
     last_deployments = await _load_last_deployments(db)
+    # Map des groupes pour hydratation du brief (une seule requête, pas de N+1 —
+    # même pattern que le dashboard). App sans groupe (ou groupe supprimé) → None.
+    groups_result = await db.execute(select(AppGroup))
+    groups_map = {g.id: g for g in groups_result.scalars().all()}
+
+    def _group_brief(app_obj):
+        if app_obj.group_id and app_obj.group_id in groups_map:
+            return group_to_brief(groups_map[app_obj.group_id])
+        return None
+
     return [
         AppWithUsersAndDocker.from_orm_model_with_docker(
-            app, last_deployment=last_deployments.get(app.slug)
+            app,
+            last_deployment=last_deployments.get(app.slug),
+            group=_group_brief(app),
         )
         for app in apps
     ]
@@ -4324,6 +4336,18 @@ def _network_bytes_from_stats(raw_stats: dict) -> tuple:
     return rx_total, tx_total
 
 
+def _restart_count_from_attrs(attrs: dict) -> Optional[int]:
+    """Nombre de redémarrages du conteneur (attrs Docker « RestartCount »).
+
+    Null-safe : None si le champ est absent ou non numérique (mock de test,
+    démon exotique) — Optional, jamais forcé à 0 pour ne pas masquer l'inconnu.
+    """
+    try:
+        return int(attrs.get('RestartCount'))
+    except (TypeError, ValueError):
+        return None
+
+
 @router.get("/{slug}/docker-info", response_model=DockerInfoResponse)
 async def get_app_docker_info(
     slug: str,
@@ -4473,6 +4497,9 @@ async def get_app_docker_info(
         state = attrs.get('State', {})
         if state.get('StartedAt'):
             response.container_started_at = state['StartedAt'][:19]
+
+        # Redémarrages (crash-loop visible sur la fiche)
+        response.restart_count = _restart_count_from_attrs(attrs)
         
         # Ports
         ports = []

@@ -555,9 +555,17 @@ class AppWithUsersAndDocker(AppWithUsers):
     version: Optional[str] = None  # Version de l'app (capturée à l'enregistrement) — tableau admin / fiche app
     is_workshop: bool = False  # App atelier (badge + filtre Mode)
     is_unmanaged: bool = False  # App « lien only » non gérée (badge + filtre Gestion)
+    # Enrichissement « split 30/70 » — ADDITIF et NULLABLE (jamais requis) :
+    group: Optional[AppGroupBrief] = None  # Groupe visuel (null si hors groupe)
+    approved_at: Optional[datetime] = None  # Horodatage d'approbation (auto-register) — null si jamais approuvée
 
     @classmethod
-    def from_orm_model_with_docker(cls, app, last_deployment: Optional[dict] = None) -> "AppWithUsersAndDocker":
+    def from_orm_model_with_docker(
+        cls,
+        app,
+        last_deployment: Optional[dict] = None,
+        group: Optional[AppGroupBrief] = None,
+    ) -> "AppWithUsersAndDocker":
         """Convertit une Application ORM avec user_roles en AppWithUsersAndDocker"""
         users = [
             UserBriefWithRole(
@@ -597,6 +605,8 @@ class AppWithUsersAndDocker(AppWithUsers):
             version=getattr(app, 'version', None),
             is_workshop=bool(getattr(app, 'is_workshop', False)),
             is_unmanaged=bool(getattr(app, 'is_unmanaged', False)),
+            group=group,
+            approved_at=getattr(app, 'approved_at', None),
         )
 
 
@@ -620,6 +630,10 @@ class DockerInfoResponse(BaseModel):
     container_image: Optional[str] = None
     container_created: Optional[str] = None
     container_started_at: Optional[str] = None
+    # Nombre de redémarrages du conteneur (attrs Docker « RestartCount ») —
+    # crash-loop visible sur la fiche. None si absent (conteneur introuvable,
+    # démon sans le champ, mock de test).
+    restart_count: Optional[int] = None
     
     # Ports exposés
     ports: List["DockerPortInfo"] = []
