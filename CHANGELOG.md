@@ -31,6 +31,19 @@
 
 ---
 
+## [3.145.1] - 20 décembre 2026
+
+### 🛠️ Contenu effectif du split 30/70 (récupération)
+
+- **3.145.0 annonçait le split/fiche sans embarquer son code** : les commits
+  de la branche (backend + frontend) n'avaient pas été repoussés avant le
+  merge depuis `origin` — merge reparti « already up to date ». Récupérés
+  de l'object store et fusionnés (1307 insertions : backend, layout,
+  fiche enrichie, config cartée, tests).
+- Vérifié après merge : `apps-split` présent dans index.html, helpers
+  fiche (backup/deps) et backend (splitlines) en place, harnais front
+  100 % verts.
+
 ## [3.145.0] - 20 décembre 2026
 
 ### 🆕 Applications : split 30/70 + fiche enrichie + journaux réparés + config cartée
