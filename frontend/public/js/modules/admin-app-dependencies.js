@@ -41,6 +41,9 @@ let depsViewMode = 'graph'; // 'graph' | 'matrix'
 let depsSearchTerm = '';            // terme courant (trim) — survit à depsRefresh
 let depsExcludedFields = new Set(); // champs « Trouvé dans » exclus par badge
 let depsSearchTimer = null;         // debounce de la recherche (150 ms)
+let depsPage = 1;                   // page courante du tableau (panneau droit)
+
+const DEPS_TABLE_PAGE_SIZE = 10;    // lignes par page du tableau
 
 const DEPS_FRESH_DAYS = 7;   // ≤ 7 j : fraîche (vert)
 const DEPS_STALE_DAYS = 30;  // > 30 j : périmé (rouge)
@@ -228,8 +231,34 @@ function depsFilterRows(rows, term, excluded, appsIndex) {
  * Le texte ET le terme passent par escapeHtml AVANT le marquage : aucune
  * injection possible via la recherche. Terme vide → texte simplement échappé.
  */
-function depsHighlight(text, term) {
-    const safe = escapeHtml(text ?? '');
+/**
+ * Découpage paginé pur : borne la page demandée à [1, pages] et rend la
+ * tranche correspondante. pages = max(1, ceil(n/size)) — une liste vide
+ * reste « page 1 / 1 ».
+ */
+function depsPaginate(rows, page, size) {
+    const pages = Math.max(1, Math.ceil(rows.length / size));
+    const p = Math.min(Math.max(1, page), pages);
+    return { page: p, pages, slice: rows.slice((p - 1) * size, p * size) };
+}
+
+/**
+ * Numéros de pages affichés : tout si ≤ 7 pages, sinon fenêtre centrée sur
+ * la page courante avec ellipses (ex. 20 pages, page 10 → 1, …, 9, 10, 11, …, 20).
+ */
+function depsPageItems(page, pages) {
+    if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+    const items = [1];
+    const lo = Math.max(2, page - 1);
+    const hi = Math.min(pages - 1, page + 1);
+    if (lo > 2) items.push('…');
+    for (let i = lo; i <= hi; i++) items.push(i);
+    if (hi < pages - 1) items.push('…');
+    items.push(pages);
+    return items;
+}
+
+function depsHighlight(text, term) {    const safe = escapeHtml(text ?? '');
     const q = String(term || '').trim();
     if (!q) return safe;
     const needle = escapeHtml(q).toLowerCase();
@@ -622,7 +651,11 @@ function renderDependenciesTable() {
             </div>`;
         return;
     }
-    const rowsHtml = visibleRows.map(dep => {
+    // Pagination : borne depsPage au nombre de pages (le terme/exclusions
+    // changent AVANT le render → reset géré par les handlers de filtres).
+    const { page, pages, slice } = depsPaginate(visibleRows, depsPage, DEPS_TABLE_PAGE_SIZE);
+    depsPage = page;
+    const rowsHtml = slice.map(dep => {
         const fresh = depsEdgeFreshness(dep);
         const badge = DEPS_FRESH_BADGE_CLS[fresh];
         const label = DEPS_FRESH_LABELS[fresh];
@@ -645,6 +678,23 @@ function renderDependenciesTable() {
             </tr>`;
     }).join('');
 
+    // Footer pagination (seulement si plus d'une page) : label + ‹ fenêtre ›.
+    let pagerHtml = '';
+    if (pages > 1) {
+        const items = depsPageItems(page, pages).map(it => it === '…'
+            ? '<li class="page-item disabled"><span class="page-link">…</span></li>'
+            : `<li class="page-item ${it === page ? 'active' : ''}"><a class="page-link" href="#" data-deps-page="${it}">${it}</a></li>`).join('');
+        pagerHtml = `
+        <nav class="d-flex justify-content-between align-items-center mt-2" aria-label="Pagination des dépendances">
+            <span class="small text-muted">page ${page} / ${pages}</span>
+            <ul class="pagination pagination-sm mb-0">
+                <li class="page-item ${page <= 1 ? 'disabled' : ''}"><a class="page-link" href="#" data-deps-page="${page - 1}" aria-label="Page précédente">‹</a></li>
+                ${items}
+                <li class="page-item ${page >= pages ? 'disabled' : ''}"><a class="page-link" href="#" data-deps-page="${page + 1}" aria-label="Page suivante">›</a></li>
+            </ul>
+        </nav>`;
+    }
+
     el.innerHTML = `
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
@@ -653,7 +703,13 @@ function renderDependenciesTable() {
                 </thead>
                 <tbody>${rowsHtml}</tbody>
             </table>
-        </div>`;
+        </div>${pagerHtml}`;
+}
+
+/** Navigation paginée (délégation data-deps-page) : borne puis re-render. */
+function depsGoToPage(p) {
+    depsPage = parseInt(p, 10) || 1;
+    renderDependenciesTable();
 }
 
 /**
@@ -769,6 +825,12 @@ function depsBindTableEvents() {
     if (!el || el.dataset.depsBound) return;
     el.dataset.depsBound = '1';
     el.addEventListener('click', (e) => {
+        const pgLink = e.target.closest('[data-deps-page]');
+        if (pgLink) {
+            e.preventDefault();
+            depsGoToPage(pgLink.getAttribute('data-deps-page'));
+            return;
+        }
         const row = e.target.closest('[data-deps-row]');
         if (!row) return;
         const [sourceSlug] = row.getAttribute('data-deps-row').split('|');
@@ -792,6 +854,7 @@ function depsSearchInput(event) {
         if (value !== depsSearchTerm) {
             depsSearchTerm = value;
             depsExcludedFields = new Set();
+            depsPage = 1; // nouveau terme → nouvelle liste → page 1
         }
         renderDependenciesTable();
     }, 150);
@@ -802,6 +865,7 @@ function depsToggleBadge(field) {
     if (!DEPS_FIELD_LABELS[field]) return;
     if (depsExcludedFields.has(field)) depsExcludedFields.delete(field);
     else depsExcludedFields.add(field);
+    depsPage = 1; // la liste filtrée change → page 1
     renderDependenciesTable();
 }
 
@@ -809,6 +873,7 @@ function depsToggleBadge(field) {
 function depsClearBadges() {
     if (!depsExcludedFields.size) return;
     depsExcludedFields = new Set();
+    depsPage = 1; // la liste filtrée change → page 1
     renderDependenciesTable();
 }
 
