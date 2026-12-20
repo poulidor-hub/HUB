@@ -1,3 +1,15 @@
+## [3.146.1] - 20 décembre 2026
+
+### ⚡ Fix — 500 au ré-enregistrement rotatif d'une app (`lazy='raise'`)
+- `register_app` : la rotation du secret M2M lit `sa.applications` (relation `lazy='raise'`) sur le SA choisi par `next()` parmi les SA owner — qui peut être un AUTRE SA que celui du jeton (lui seul a sa relation préchargée par `_service_account_from_m2m_token`). Sans eager-load : `InvalidRequestError` → 500 sur `POST /api/apps/register`, l'app reste en « mode dégradé » côté socle (incident du 20/12/2026 : ré-enregistrement complet d'une app après changement de version).
+- Fix : chargement chaîné `selectinload(Application.service_accounts).selectinload(ServiceAccount.applications)` sur la requête de rechargement — couvre tous les SA de la collection, quel que soit celui sélectionné.
+- Tests : reproduction avec deux SA owner liés à l'app (le premier de la collection n'est pas celui du jeton) — l'ancien code échouait en 500, le fix passe ; suite register/replace/version verte (65 tests).
+
+### ⚡ Tests — exécution parallèle par défaut (`pytest-xdist`)
+- `hub/pytest.ini` : `addopts -n auto` — suite complète (2849 tests) en **2 min 56** contre 20+ min en séquentiel (constat du 20/12/2026). `pytest-xdist` requis côté poste de dev ; désactivation ponctuelle via `-p no:xdist` ou `-n0`. Les tests les plus lents restent les SSE heartbeat (~15 s, attente temps réel) et les throttles M2M/OIDC (4-8 s, sémantique de rate-limit).
+
+---
+
 ## [3.141.0] - 19 décembre 2026
 
 ### ⚡ Temps réel complet : contrat SSE étendu + bus HubEvents réveillé
