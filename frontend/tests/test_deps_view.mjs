@@ -341,4 +341,99 @@ for (const tag of edgeTagsSel) {
     else assert.ok(op <= 0.3, `arête ${dep.source}→${dep.target} atténuée ≤ 0.3 (opacité ${op})`);
 }
 
-console.log('OK — test_deps_view (fraîcheur + recherche à badges + temps réel + graphe orthogonal à couloirs) : toutes les assertions passent.');
+// ===== Pagination du tableau (panneau droit — plan 2026-12-20) =====
+// Nouvelle instance du module avec DOM captif dédié au tableau :
+// depsTable + depsBadgesBar capturent leur innerHTML.
+const tableCode = readFileSync(modulePath, 'utf8') + `
+;globalThis.__depsTableTest = {
+    setState(deps, apps, opts = {}) {
+        depsData = deps; depsAppsIndex = apps;
+        depsSearchTerm = opts.term || ''; depsExcludedFields = new Set(opts.excluded || []);
+        depsPage = opts.page || 1;
+    },
+};`;
+(0, eval)(tableCode);
+const t2 = globalThis.__depsTableTest;
+
+const noClass = { add() {}, remove() {}, toggle() {} };
+const depsTableEl = { innerHTML: '', dataset: {}, classList: noClass, addEventListener() {} };
+const depsBadgesEl = { innerHTML: '', dataset: {}, classList: noClass, addEventListener() {} };
+globalThis.document = {
+    getElementById: (id) => {
+        if (id === 'depsTable') return depsTableEl;
+        if (id === 'depsBadgesBar') return depsBadgesEl;
+        if (id === 'depsGraphContainer') return { innerHTML: '', addEventListener() {} };
+        if (id === 'depsGraphWrapper') return { addEventListener() {} };
+        return null;
+    },
+    addEventListener() {},
+};
+
+// Helpers purs : découpage + fenêtre de numéros
+{
+    const rows = Array.from({ length: 12 }, (_, i) => ({ source: `s${i + 1}`, target: 't', note: '', last_sync_at: null }));
+    const p1 = t2 ? depsPaginate(rows, 1, 10) : undefined;
+    assert.ok(typeof depsPaginate === 'function', 'depsPaginate définie');
+    assert.equal(p1.pages, 2, '12 lignes / 10 → 2 pages');
+    assert.equal(p1.page, 1, 'page demandée 1 → 1');
+    assert.equal(p1.slice.length, 10, 'page 1 : 10 lignes');
+    const p99 = depsPaginate(rows, 99, 10);
+    assert.equal(p99.page, 2, 'page 99 bornée à 2');
+    assert.equal(p99.slice.length, 2, 'page 2 : 2 lignes restantes');
+    const p0 = depsPaginate(rows, 0, 10);
+    assert.equal(p0.page, 1, 'page 0 bornée à 1');
+    const pEmpty = depsPaginate([], 5, 10);
+    assert.deepEqual([pEmpty.page, pEmpty.pages, pEmpty.slice.length], [1, 1, 0], 'liste vide : page 1/1, 0 ligne');
+
+    assert.deepEqual(depsPageItems(1, 3), [1, 2, 3], '3 pages → tous les numéros');
+    assert.deepEqual(depsPageItems(1, 20), [1, 2, '…', 20], '20 pages, page 1 → 1, 2, …, 20');
+    assert.deepEqual(depsPageItems(10, 20), [1, '…', 9, 10, 11, '…', 20], '20 pages, page 10 → fenêtre centrée');
+    assert.deepEqual(depsPageItems(20, 20), [1, '…', 19, 20], '20 pages, page 20 → fin');
+}
+
+// Rendu : fixture 12 dépendances → footer « page 1 / 2 », 10 lignes <tr>
+const pagDeps = Array.from({ length: 12 }, (_, i) => ({
+    source: `app-${String(i + 1).padStart(2, '0')}`,
+    target: 'svc-x',
+    note: `note ${i + 1}`,
+    declared_at: iso(1),
+    last_sync_at: iso(1 / 24)
+}));
+const pagApps = { 'svc-x': { slug: 'svc-x', name: 'Svc X', is_active: true } };
+t2.setState(pagDeps, pagApps, {});
+renderDependenciesTable();
+{
+    const html = depsTableEl.innerHTML;
+    assert.ok(/page\s+1\s+\/\s+2/.test(html), 'footer « page 1 / 2 » présent');
+    const trs = (html.match(/<tr data-deps-row=/g) || []).length;
+    assert.equal(trs, 10, 'page 1 : 10 lignes <tr>');
+    assert.ok(html.includes('data-deps-page="2"'), 'bouton page 2 présent');
+    assert.ok(html.includes('data-deps-page="1"'), 'bouton page 1 présent');
+}
+
+// Navigation : depsGoToPage(2) → 2 lignes, footer page 2 / 2
+t2.setState(pagDeps, pagApps, { page: 1 });
+depsGoToPage(2);
+{
+    const html = depsTableEl.innerHTML;
+    assert.ok(/page\s+2\s+\/\s+2/.test(html), 'footer « page 2 / 2 » après navigation');
+    const trs = (html.match(/<tr data-deps-row=/g) || []).length;
+    assert.equal(trs, 2, 'page 2 : 2 lignes');
+    assert.ok(html.includes('app-12'), 'les dernières lignes triées sont en page 2');
+}
+
+// Reset : aller page 2 puis changer un filtre (badge) → retour page 1
+t2.setState(pagDeps, pagApps, { page: 1 });
+depsGoToPage(2);
+depsToggleBadge('note');
+{
+    const html = depsTableEl.innerHTML;
+    assert.ok(/page\s+1\s+\/\s+2/.test(html), 'changement de filtre (badge) → retour page 1');
+}
+
+// Liste courte (≤ taille de page) : aucun footer de pagination
+t2.setState(pagDeps.slice(0, 5), pagApps, {});
+renderDependenciesTable();
+assert.ok(!depsTableEl.innerHTML.includes('data-deps-page='), '5 lignes : pas de pagination');
+
+console.log('OK — test_deps_view (fraîcheur + recherche à badges + temps réel + graphe orthogonal + pagination) : toutes les assertions passent.');
