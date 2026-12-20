@@ -503,6 +503,7 @@ async function refreshServiceAccountsStatus() {
  * (renderAppsTableRow relit cette variable).
  */
 let selectedAppSlug = null;
+let _splitSyncRunning = false;
 
 /** Media query du split : ≥ 1200px, liste et fiche côte à côte. */
 const APPS_SPLIT_MEDIA = (typeof window.matchMedia === 'function')
@@ -537,39 +538,51 @@ function isAppDetailFullBleedMode() {
  * continuent de rafraîchir liste ET fiche sans état supplémentaire.
  */
 function applyAppsSplitState() {
+    if (_splitSyncRunning) return; // garde anti-réentrance (jamais récursif)
     const grid = document.getElementById('appsSplitGrid');
     const list = document.getElementById('appsListWrap');
     const pane = document.getElementById('appDetailPane');
     if (!grid || !list || !pane) return;
 
-    if (pane.classList.contains('d-none')) {
-        grid.classList.remove('apps-split--full');
-        return;
-    }
+    _splitSyncRunning = true;
+    try {
+        if (pane.classList.contains('d-none')) {
+            grid.classList.remove('apps-split--full');
+            return;
+        }
 
-    const fullBleed = !appsSplitActive() || isAppDetailFullBleedMode();
-    grid.classList.toggle('apps-split--full', fullBleed);
-    list.classList.toggle('d-none', fullBleed);
+        const fullBleed = !appsSplitActive() || isAppDetailFullBleedMode();
+        grid.classList.toggle('apps-split--full', fullBleed);
+        list.classList.toggle('d-none', fullBleed);
+    } finally {
+        _splitSyncRunning = false;
+    }
 }
 
 /**
- * Câblage unique du split : un MutationObserver sur la grille réagit aux
- * bascules d-none posées par admin-app-detail.js (openAppDetail /
- * openAppDetailCreate / hideAppDetailPane — module NON modifié ici) et aux
- * changements de mode de fiche (création → approbation → vue), un écouteur
- * sur la media query couvre les redimensionnements à travers 1200px. Ce
- * câblage générique couvre TOUS les points d'entrée de la fiche (clic
- * ligne, boutons data-action, hash #admin/apps/<slug>, retour de création).
+ * Point d'entrée appelé par admin-app-detail.js après chaque bascule de
+ * visibilité liste/fiche (openAppDetail / openAppDetailCreate /
+ * hideAppDetailPane). L'ancien MutationObserver sur la grille (3.145.x) a
+ * été remplacé par ces appels explicites : l'observateur en subtree
+ * réagissait aux classes qu'applyAppsSplitState écrivait elle-même dans le
+ * même sous-arbre → boucle microtask → page unresponsive
+ * (incident du 20/12/2026, crash du menu admin).
+ */
+function appsSplitSyncAfterDetailChange() {
+    applyAppsSplitState();
+}
+
+/**
+ * Câblage du split : PAS de MutationObserver (voir appsSplitSyncAfterDetailChange
+ * — les bascules appellent explicitement la synchronisation). Seul le
+ * changement de media query (franchissement 1200px) re-déclenche la
+ * synchronisation ici, plus une passe immédiate pour les liens directs
+ * #admin/apps/<slug>.
  */
 function bindAppsSplitSync() {
-    const grid = document.getElementById('appsSplitGrid');
-    if (!grid || grid.dataset.splitSyncBound === '1') return;
-    grid.dataset.splitSyncBound = '1';
+    if (window.__appsSplitSyncBound === '1') return;
+    window.__appsSplitSyncBound = '1';
 
-    if (typeof MutationObserver === 'function') {
-        const observer = new MutationObserver(applyAppsSplitState);
-        observer.observe(grid, { subtree: true, attributes: true, attributeFilter: ['class'] });
-    }
     if (APPS_SPLIT_MEDIA) {
         const onMediaChange = () => applyAppsSplitState();
         if (typeof APPS_SPLIT_MEDIA.addEventListener === 'function') {
