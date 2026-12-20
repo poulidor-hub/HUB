@@ -31,6 +31,36 @@
 
 ---
 
+## [3.145.0] - 20 décembre 2026
+
+### 🆕 Applications : split 30/70 + fiche enrichie + journaux réparés + config cartée
+
+- **Split maître-détail 30/70** : liste compacte à gauche (recherche + statut,
+  filtres repliés, lignes icône/nom/version/état — clic = sélection, fin du
+  bouton « Fiche »), fiche à onglets à droite ; création et approbation en
+  pleine largeur ; repli en vue d'ensemble < 1200px.
+- **Fiche enrichie** — en-tête compact à chips (santé·latence, CPU, RAM,
+  uptime, version, atelier, **état réel du conteneur** — fin du badge
+  « Docker : inconnu » zombie, groupe) et nouvelles cartes : **Versions &
+  changelog** (fusion, dernier déploiement, lien conditionné), **Docker**
+  (image:tag, ports, redémarrages), **Dépendances** (déclarées + fraîcheur
+  4 états, lien vers la vue dédiée), **Sauvegarde** (dernière + taille),
+  **Intégrations** (client OIDC + dernier token, atelier), **État**
+  (actif, auth, utilisateurs). Retraits : réseau ↓↑ (toujours nul), note
+  « rafraîchi 1/10 s », ligne Docker dupliquée.
+- **Journaux réparés** : l'API renvoyait une chaîne là où la fiche attendait
+  une liste → « (aucune ligne de log) » à tort. Contrat normalisé en
+  `lines: List[str]` (les 2 consommateurs mis à jour) ; `restart_count`
+  exposé par docker-info.
+- **Configuration** : formulaire réorganisé en 3 sections cartées — 🪪
+  Identité, 🔗 Accès & URLs, 🛡 Comportement & sécurité (switches alignés) —
+  avec barre **Enregistrer sticky** (IDs et logique de soumission inchangés).
+- Tests : +11 pytest (contrat logs, restart_count, /apps/all enrichi — 2847
+  passed), harnais front étendus (sparklines retirées, stub window),
+  smoke navigateur structurel vert.
+
+---
+
 ## [3.144.1] - 20 décembre 2026
 
 ### 🛠️ Pagination du tableau : contenu effectif (récupération)
