@@ -31,6 +31,14 @@
 
 ---
 
+## [3.145.2] - 20 décembre 2026
+
+### 🧹 Nettoyage CSS — règles mortes du mini-cockpit
+
+- Purge des règles `.mini-monitor`/`.mini*` et `#appDetailUptimeNote`
+  (mortes depuis les chips d'en-tête compact de 3.145.1) + commentaire
+  associé. Aucun usage front vérifié avant suppression.
+
 ## [3.145.1] - 20 décembre 2026
 
 ### 🛠️ Contenu effectif du split 30/70 (récupération)
