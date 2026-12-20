@@ -3227,6 +3227,46 @@ body {
     .apps-split:not(.apps-split--full) .app-detail-back { display: none; }
 }
 
+/* Empty state de la colonne fiche (split 30/70) : indicateur
+   « Sélectionnez une application » quand aucune fiche n'est ouverte —
+   la colonne droite n'est plus une zone blanche. .apps-split--empty est
+   posée/retirée par applyAppsSplitState (admin-apps.js) ; l'affichage
+   est ensuite 100 % CSS, limité au split ≥ 1200px (masqué en pleine
+   largeur .apps-split--full et au repli < 1200px). La tuile reprend le
+   vocabulaire visuel des tuiles de la liste. Statique, aucune
+   animation (PERFORMANCE.md). */
+.apps-empty-state {
+    display: none;
+    min-height: 420px;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: .75rem;
+    padding: 2rem 1.5rem;
+    text-align: center;
+    border: 1px dashed var(--border-color);
+    border-radius: .5rem;
+    background-color: var(--hub-head-bg);
+}
+.apps-split--empty .apps-col-detail { align-self: stretch; }
+.apps-split--empty .apps-empty-state-tile {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    border-radius: .75rem;
+    background-color: var(--hub-muted-bg);
+    color: var(--hub-muted-fg);
+}
+.apps-split--empty .apps-empty-state-tile .hub-icon { width: 1.75rem; height: 1.75rem; }
+.apps-split--empty .apps-empty-state-title { font-weight: 600; color: var(--hub-muted-fg); }
+.apps-split--empty .apps-empty-state-hint { font-size: .8125rem; color: var(--hub-muted-fg); }
+@media (min-width: 1200px) {
+    .apps-split--empty .apps-empty-state { display: flex; }
+}
+
 /* Liste compacte (colonne 30 %) : lignes denses, 3 colonnes
    (application / actif / actions) — le clic-ligne remplace le bouton Fiche. */
 .apps-compact-table { font-size: .8125rem; margin-bottom: 0; }
