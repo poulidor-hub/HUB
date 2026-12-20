@@ -13,6 +13,11 @@
  *  - Task 2 : recherche à badges « Trouvé dans » (depsMatchFields,
  *    depsFilterRows avec l'invariant d'exclusion multi-champs, depsHighlight
  *    échappé AVANT marquage).
+ *  - Graphe SVG (plan 2026-12-20 « deps 2 colonnes / arêtes orthogonales ») :
+ *    rendu sur DOM captif — un couloir .deps-lane par colonne, nœuds pills
+ *    rx=11 sans barre latérale, arêtes orthogonales M…H…Q…V…Q…H (jamais de
+ *    Bézier C), dasharray sur cible hors registre, dimming par voisins,
+ *    paire self→self exclue du graphe.
  *
  * Usage : node frontend/tests/test_deps_view.mjs
  */
@@ -207,4 +212,133 @@ globalThis.api = {
     assert.equal(depsFetches, 1, 'vue fermée → no-op (l\'ouverture refetch déjà — fallback)');
 }
 
-console.log('OK — test_deps_view (fraîcheur + recherche à badges + handler temps réel) : toutes les assertions passent.');
+// ===== Graphe SVG (plan 2026-12-20 « deps 2 colonnes / arêtes orthogonales ») =====
+
+// Rechargement n°3 du module avec shim dédié. Pourquoi un eval frais :
+// dans un eval indirect, les DÉCLARATIONS DE FONCTION deviennent globales
+// (chaque eval écrase les précédentes) tandis que les `let` module-scope
+// restent confinées au scope lexical de LEUR eval — réutiliser l'instance
+// du 1er eval mélangeait les états (render n°1 lisant depsData n°2 via le
+// global). Un eval dédié garantit fonctions globales + état du même eval.
+(0, eval)(
+    readFileSync(modulePath, 'utf8')
+    + `
+;globalThis.__depsGraphTest = {
+    render: renderDependenciesGraph,
+    setState: (data, appsIndex, selected) => {
+        depsData = data;
+        depsAppsIndex = appsIndex;
+        depsSelectedNode = selected;
+    },
+};`
+);
+const g = globalThis.__depsGraphTest;
+
+// DOM captif : depsGraphContainer capte le innerHTML du SVG ; le wrapper +
+// addEventListener no-op suffisent à depsBindGraphEvents (aucun handler
+// n'est déclenché). On remplace le stub document du test SSE ci-dessus.
+const depsGraphContainer = { innerHTML: '', addEventListener() {} };
+const depsGraphWrapper = { addEventListener() {} };
+globalThis.document = {
+    getElementById: (id) => {
+        if (id === 'depsGraphContainer') return depsGraphContainer;
+        if (id === 'depsGraphWrapper') return depsGraphWrapper;
+        return null;
+    },
+    addEventListener() {},
+};
+
+// Fixture : 1 fresh, 1 never, 1 stale, 1 cible hors registre, 1 arête
+// supplémentaire pour rendre la colonne « mixtes » non vide (3 colonnes
+// rendues), et une paire self→self qui ne doit JAMAIS apparaître.
+const iso1h = iso(1 / 24);
+const graphDeps = [
+    { source: 'app-alpha', target: 'svc-alpha', note: '', last_sync_at: iso1h },          // fresh
+    { source: 'app-bravo', target: 'svc-bravo', note: '', last_sync_at: null },  // never
+    { source: 'app-charlie', target: 'svc-charlie', note: '', last_sync_at: iso12j },   // stale
+    { source: 'app-charlie', target: 'inconnu-x', note: '', last_sync_at: iso1h },  // cible hors registre
+    { source: 'svc-charlie', target: 'svc-bravo', note: '', last_sync_at: iso1h },      // → svc-charlie mixte (3 colonnes)
+    { source: 'self-x', target: 'self-x', note: 'paire dégénérée', last_sync_at: iso1h } // exclue du graphe
+];
+const graphAppsIndex = {
+    'app-alpha': { slug: 'app-alpha', name: "Alpha", is_active: true },
+    'svc-alpha': { slug: 'svc-alpha', name: "Svc Alpha", is_active: true },
+    'app-bravo': { slug: 'app-bravo', name: "Bravo", is_active: true },
+    'svc-bravo': { slug: 'svc-bravo', name: "Svc Bravo", is_active: true },
+    'app-charlie': { slug: 'app-charlie', name: "Charlie", is_active: true },
+    'svc-charlie': { slug: 'svc-charlie', name: "Svc Charlie", is_active: true }
+};
+const edgeTagsOf = (svg) => svg.match(/<path\b[^>]*data-deps-edge="\d+"[^>]*>/g) || [];
+const nodeTagsOf = (svg) => svg.match(/<g data-deps-node="[^"]+"[^>]*opacity="[^"]+"/g) || [];
+
+// --- Rendu sans sélection ---
+g.setState(graphDeps, graphAppsIndex, null);
+g.render();
+const svg = depsGraphContainer.innerHTML;
+
+// Couloirs : un rect .deps-lane par colonne rendue (3 : appelantes / mixtes / appelés).
+const laneCount = (svg.match(/class="deps-lane"/g) || []).length;
+assert.equal(laneCount, 3, 'un couloir deps-lane par colonne (3)');
+assert.ok(svg.includes('fill="#f6f8fa"'), 'couloirs alternés #f6f8fa');
+assert.ok(svg.includes('fill="#fbfcfe"'), 'couloirs alternés #fbfcfe');
+
+// En-têtes uppercase avec compteur de nœuds.
+assert.ok(svg.includes('APPS APPELANTES ·3'), 'en-tête uppercase « APPS APPELANTES ·3 »');
+assert.ok(svg.includes('APPS MIXTES ·1'), 'en-tête uppercase « APPS MIXTES ·1 »');
+
+// Nœuds pills : rx=11 + bordure #d5d9df (non sélectionné), barre latérale supprimée.
+assert.ok(svg.includes('rx="11"'), 'nœud pill rx=11');
+assert.ok(svg.includes('stroke="#d5d9df"'), 'bordure non sélectionnée #d5d9df');
+assert.ok(!svg.includes('rx="6"'), 'ancien rx=6 disparu');
+assert.ok(!svg.includes('rx="2.5"') && !svg.includes('width="5"'), 'barre latérale 5px supprimée');
+assert.ok(svg.includes('r="7.5"') && svg.includes('opacity="0.22"'), 'halo de pastille (r=7.5, opacity .22)');
+
+// Arêtes orthogonales : départ M…H, JAMAIS de Bézier C, coins arrondis Q.
+const edgeTags = edgeTagsOf(svg);
+assert.equal(edgeTags.length, 5, '5 arêtes rendues (self→self exclue)');
+for (const tag of edgeTags) {
+    const d = tag.match(/ d="([^"]+)"/)[1];
+    assert.match(d, /^M\s[\d.\s-]+H/, `départ orthogonal M…H (${d.slice(0, 40)}…)`);
+    assert.ok(!d.includes(' C '), 'aucune Bézier C (arête orthogonale)');
+    assert.ok(d.includes(' Q '), 'coins arrondis via Q');
+}
+
+// Cible hors registre → dasharray sur CETTE arête seulement.
+const unknownTag = edgeTags.find(tag => tag.includes('data-deps-edge="3"'));
+assert.ok(unknownTag && unknownTag.includes('stroke-dasharray="6 4"'), 'arête vers inconnu-x : stroke-dasharray');
+assert.ok(edgeTags.filter(tag => !tag.includes('data-deps-edge="3"'))
+    .every(tag => !tag.includes('stroke-dasharray')), 'dasharray réservé à la cible hors registre');
+
+// Paire dégénérée self→self absente du SVG.
+assert.ok(!svg.includes('self-x'), 'paire self→self exclue du graphe');
+
+// --- Rendu avec sélection : app-alpha → seuls ses voisins restent pleins ---
+g.setState(graphDeps, graphAppsIndex, 'app-alpha');
+g.render();
+const svgSel = depsGraphContainer.innerHTML;
+
+const neighborSlugs = new Set(['app-alpha', 'svc-alpha']); // svc-alpha = cible de l'unique arête de app-alpha
+const nodeTags = nodeTagsOf(svgSel);
+assert.equal(nodeTags.length, 7, '7 nœuds rendus');
+for (const tag of nodeTags) {
+    const slug = tag.match(/data-deps-node="([^"]+)"/)[1];
+    const op = parseFloat(tag.match(/opacity="([^"]+)"/)[1]);
+    if (neighborSlugs.has(slug)) {
+        assert.ok(op > 0.3, `nœud voisin ${slug} mis en avant (opacité ${op})`);
+    } else {
+        assert.ok(op <= 0.3, `nœud hors voisins ${slug} atténué (opacité ${op})`);
+    }
+}
+
+const edgeTagsSel = edgeTagsOf(svgSel);
+assert.equal(edgeTagsSel.length, 5, '5 arêtes au re-render sélectionné');
+for (const tag of edgeTagsSel) {
+    const idx = parseInt(tag.match(/data-deps-edge="(\d+)"/)[1], 10);
+    const dep = graphDeps[idx];
+    const op = parseFloat(tag.match(/opacity="([^"]+)"/)[1]);
+    const touches = dep.source === 'app-alpha' || dep.target === 'app-alpha';
+    if (touches) assert.ok(op > 0.3, `arête voisine ${dep.source}→${dep.target} > 0.3 (opacité ${op})`);
+    else assert.ok(op <= 0.3, `arête ${dep.source}→${dep.target} atténuée ≤ 0.3 (opacité ${op})`);
+}
+
+console.log('OK — test_deps_view (fraîcheur + recherche à badges + temps réel + graphe orthogonal à couloirs) : toutes les assertions passent.');
