@@ -31,6 +31,19 @@
 
 ---
 
+## [3.144.1] - 20 décembre 2026
+
+### 🛠️ Pagination du tableau : contenu effectif (récupération)
+
+- **3.144.0 annonçait la pagination sans embarquer son code** : le commit
+  `f8a96cd` (harnais + implémentation, validés par le harnais et le smoke
+  navigateur) n'avait pas été repoussé sur sa branche avant le merge depuis
+  `origin` — le merge était reparti « already up to date » sans le contenu.
+- **Récupération** : commit restauré depuis l'object store et fusionné
+  (73 lignes module + 97 lignes harnais). La pagination est maintenant
+  réellement servie : 10 lignes/page, fenêtre ‹ 1 … 4 5 6 … N ›, retour
+  page 1 sur changement de filtre, pager masqué sur page unique.
+
 ## [3.144.0] - 20 décembre 2026
 
 ### 🆕 Pagination du tableau des dépendances (panneau droit)
@@ -66,7 +79,7 @@
   orthogonal M…H…Q, couloirs, pills, dimming, dash hors registre) + smoke
   navigateur 22 vérifications (structure 2 colonnes sur l'index réel cuit,
   matrice dans la colonne étroite, bascule, légende, tableau).
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -905,7 +918,7 @@
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -941,7 +954,7 @@
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -1018,7 +1031,7 @@
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -1056,7 +1069,7 @@
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
@@ -2049,11 +2062,11 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -2331,11 +2344,11 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -2420,7 +2433,7 @@ Incident : `wg0.conf` a disparu du volume `vpn-config` en prod (18-20/11, suppre
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -3160,11 +3173,11 @@ en prod de la route), email/SMS, codes de secours imprimables, WebAuthn.
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -3185,11 +3198,11 @@ en prod de la route), email/SMS, codes de secours imprimables, WebAuthn.
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -3210,11 +3223,11 @@ Tests unitaires du retry.
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -3482,11 +3495,11 @@ tableau admin).
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -3495,11 +3508,11 @@ tableau admin).
 ### 🆕 Nouvelle version
 
 > ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
-> Veuillez compléter les détails des modifications.
+
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -4681,7 +4694,7 @@ build` → `make up` transitivement via le Makefile de l'app) :
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -5084,7 +5097,7 @@ droits) à venir.
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -5524,7 +5537,7 @@ droits) à venir.
 
 | Fonctionnalité | Description |
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
@@ -5672,7 +5685,7 @@ droits) à venir.
 - `docker-compose.yml` : le `group_add` du hub-api utilise `${HOST_DOCKER_GID:-128}` au lieu d'un GID fixe.
 - `models.py` : correction du commentaire `is_workshop` (slug `-ws`, projet compose `X-ws`).
 |----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
+
 
 ---
 
