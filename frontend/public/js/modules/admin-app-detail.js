@@ -2,7 +2,8 @@
 // Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor)
 
 /**
- * Hub Application - fiche application v6 (maquette « fiche-grid-v6 »)
+ * Hub Application - fiche application v7 (split 30/70 — en-tête compact +
+ * onglet Aperçu en cartes de domaines)
  *
  * Fiche détaillée d'une application, ouverte par clic sur une ligne du
  * tableau ou bouton « Fiche » (openAppDetail — câblé par admin-apps.js,
@@ -12,28 +13,33 @@
  * (#admin/apps/<slug>) géré par admin-hub.js : refresh / lien direct /
  * back-forward rouvrent la fiche ; #admin/apps remet la liste.
  *
- * v6 (fiche en onglets) : le SQUELETTE de la fiche est statique dans
- * index.html (#appDetailPane) — en-tête (tuile, nom + badges, slug/URL,
- * mini-cockpit, Ouvrir), rangée de badges d'état, puis barre d'onglets
- * (Aperçu / Configuration / Journaux) commutant 3 panneaux d-none dont les
- * zones identifiées sont remplies par ce module. Aucun innerHTML global :
- * les listeners posés au DOMContentLoaded (init.js) survivent aux
+ * v7 (Task 3 — plan « Admin Applications split 30/70 ») : l'en-tête remplace
+ * les 4 grandes cartes métriques (sparklines) par une rangée de chips
+ * compactes — santé·latence (existant), CPU %, RAM Mo (x %), uptime (tick
+ * cockpit 10 s), version (update-check), conteneur (docker-info) et groupe
+ * (cache allApps). La carte Réseau ↓/↑, la note « rafraîchi 1×/10 s » et le
+ * résumé Docker dupliqué sont supprimés ; le badge « Docker : inconnu »
+ * laisse place à la chip « conteneur : <statut> ». L'onglet Aperçu regroupe
+ * les cartes de domaines : Versions & changelog (fusion Mises à jour +
+ * Changelog), Docker, Dépendances (helpers globaux du module
+ * admin-app-dependencies.js), Sauvegarde, Intégrations (client OIDC + token,
+ * atelier) et État (Active / Auth / utilisateurs). Les fetchs de domaines
+ * partent à l'ouverture de la fiche et rendent progressivement ; une erreur
+ * produit un état vide discret (jamais de stack visible).
+ *
+ * Le SQUELETTE de la fiche est statique dans index.html (#appDetailPane) —
+ * en-tête (tuile, nom + badges, slug/URL, Ouvrir), rangée de chips, barre
+ * d'onglets (Aperçu / Configuration / Journaux) commutant 3 panneaux d-none
+ * dont les zones identifiées sont remplies par ce module. Aucun innerHTML
+ * global : les listeners posés au DOMContentLoaded (init.js) survivent aux
  * ouvertures/fermetures de la fiche.
  *
- * Mini-cockpit de l'en-tête : 4 chips (CPU %, RAM Mo, Réseau ↓/↑, Latence
- * ms) avec micro-sparklines SVG — buffer de 30 points max par métrique,
- * redessinées à chaque tick, STATIQUES (aucune animation — charte perf).
- * Source unique : GET /apps/{slug}/docker-info (container_stats : cpu_percent,
- * memory_*, uptime_seconds + compteurs réseau CUMULÉS net_rx_bytes /
- * net_tx_bytes — le débit ↓/↑ est calculé ici par delta entre deux ticks
- * rapporté aux secondes écoulées ; garde division par zéro au 1ᵉʳ tick).
- * Polling 10 s UNIQUEMENT tant que la fiche est visible (start/stop aux
- * ouvertures/retours). La carte Mises à jour n'a plus de polling : rendu à
- * l'ouverture + bouton « Actualiser » (choix produit — le re-rendu 2 s
- * refermait les <details> ouverts en pleine lecture).
+ * Tick cockpit 10 s UNIQUEMENT tant que la fiche est visible (start/stop aux
+ * ouvertures/retours) : source unique GET /apps/{slug}/docker-info —
+ * CPU %, RAM Mo (+ % de la limite), uptime_seconds, container_status.
  * Conteneur arrêté/injoignable → chips en état « — » muted (jamais de
- * popup). Latence : runtimeStates (sonde /apps/status + SSE), dernier état
- * connu sinon « — ».
+ * popup). Latence : sonde /apps/status + SSE via runtimeStates, rendue dans
+ * la chip santé de la rangée (aucun buffer dédié).
  *
  * Cas pending/rejected : fiche réduite (workflow d'approbation uniquement),
  * rendue dans #appDetailReducedPane — le squelette n'est jamais détruit.
@@ -72,19 +78,27 @@ let _appDetailActiveTab = 'overview';
 // réouverture d'une fiche, pas à chaque bascule d'onglet.
 let _appDetailLogsLoadedFor = null;
 
-// ===== État du mini-cockpit =====
+// ===== État du tick cockpit (en-tête compact) =====
 
-// Buffer 30 points max par métrique (même principe que le cockpit système) :
-// l'axe X est réparti uniformément, l'axe Y normalisé min/max du buffer.
+// Poll 10 s tant que la fiche est visible (aucune animation — charte perf).
 const APP_DETAIL_COCKPIT_MAX_POINTS = 30;
 const APP_DETAIL_COCKPIT_POLL_MS = 10000;
-let _cockpitPoints = { cpu: [], ram: [], net: [], latency: [] };
-// Dernier relevé exploitable (valeurs affichées des chips CPU/RAM) : null si
-// le conteneur est arrêté/injoignable ou avant le 1ᵉʳ tick utile.
+// Dernier relevé exploitable { cpu, memUse, memLimit, uptime } : null si le
+// conteneur est arrêté/injoignable ou avant le 1ᵉʳ tick utile. (Les buffers
+// sparkline et le delta réseau de v6 sont retirés avec les grandes cartes
+// métriques ; APP_DETAIL_COCKPIT_MAX_POINTS reste déclaré : paramètre par
+// défaut de appDetailPushPoint, helper pur conservé pour le contrat de test
+// test_app_detail_render.mjs.)
 let _cockpitLast = null;
-// Dernier échantillon réseau brut { slug, rx, tx, at } : sert de base au
-// delta du tick suivant. Null au 1ᵉʳ tick → pas de débit affiché (« — »).
-let _cockpitPrevNet = null;
+// Statut conteneur du sujet (container_status de docker-info : « running »,
+// « exited »…) : alimente la chip « conteneur : … » de la rangée d'état.
+// Null = pas encore connu (fetch en cours / conteneur non trouvé) → chip
+// absente (rendu progressif, jamais d'invention).
+let _appDetailContainerStatus = null;
+// Dernier HTML de badge version rendu (réponse update-check) : réutilisé par
+// updateAppDetailStatusBadges pour que un re-rendu SSE ne fasse pas
+// clignoter la chip « version… » — null avant le 1ᵉʳ résultat.
+let _appDetailVersionBadgeHtml = null;
 
 // ===== Helpers purs (formats, badges, sparklines) =====
 
@@ -147,7 +161,8 @@ function formatAppDetailFrNumber(value, maxDigits = 1) {
 
 /**
  * Débit o/s → chaîne fr auto Ko/s–Mo/s (« 340 o/s », « 2,1 Ko/s », « 1,2 Mo/s »).
- * « — » si non fini/négatif (inclut le 1ᵉʳ tick sans échantillon précédent).
+ * « — » si non fini/négatif. Helper PUR conservé pour le contrat de test
+ * test_app_detail_render.mjs (la carte Réseau v6 est retirée en v7).
  */
 function formatAppDetailRate(bytesPerSec) {
     if (bytesPerSec === null || bytesPerSec === undefined || bytesPerSec === '') return '—';
@@ -159,8 +174,10 @@ function formatAppDetailRate(bytesPerSec) {
 }
 
 /**
- * Poussé dans un buffer sparkline : valeurs non finies ignorées, taille
- * plafonnée (FIFO) à `max` points (30 par défaut — mini-cockpit fiche).
+ * Poussé dans un buffer de points : valeurs non finies ignorées, taille
+ * plafonnée (FIFO) à `max` points (30 par défaut). Les buffers sparkline de
+ * l'en-tête v6 sont retirés (chips texte compactes) — helper PUR conservé
+ * pour le contrat de test test_app_detail_render.mjs.
  */
 function appDetailPushPoint(buffer, value, max = APP_DETAIL_COCKPIT_MAX_POINTS) {
     if (!Array.isArray(buffer)) return buffer;
@@ -176,6 +193,8 @@ function appDetailPushPoint(buffer, value, max = APP_DETAIL_COCKPIT_MAX_POINTS) 
  * n-1 intervalles, y normalisé min/max du buffer inversé (haut = valeur
  * haute). < 2 points → '' (polyline vide) ; palier constant → ligne médiane
  * (min/max écartés artificiellement pour éviter une division par 0).
+ * Helper PUR conservé pour le contrat de test test_app_detail_render.mjs
+ * (aucune sparkline rendue dans la fiche v7).
  */
 function appDetailSparkPoints(values, width = 100, height = 22, pad = 2) {
     const pts = (Array.isArray(values) ? values : [])
@@ -234,7 +253,12 @@ function renderAppDetailMarkdown(markdown) {
     return out.join('');
 }
 
-/** Badge Docker de la rangée d'état v6 : « Docker : en marche » / « arrêté » / « inconnu ». */
+/**
+ * Badge Docker (« Docker : en marche » / « arrêté » / « inconnu »). Le
+ * badge d'en-tête v6 est remplacé par la chip « conteneur : <statut brut> »
+ * (docker-info) — fonction PUR conservée pour le contrat de test
+ * test_app_detail_render.mjs.
+ */
 function appDetailDockerBadgeHtml(state) {
     const docker = state ? state.docker : null;
     if (!docker) return '<span class="badge text-bg-light border">Docker : inconnu</span>';
@@ -665,7 +689,6 @@ function setAppDetailMode(mode) {
     show('appDetailMiniMonitor', isView);
     show('appDetailHeaderActions', isView);
     show('appDetailStatusBadges', isView);
-    show('appDetailUptimeNote', isView);
     show('appDetailCreateNote', isCreate);
     show('appDetailTabs', isView);
     show('appDetailSettingsCard', mode !== 'approval');
@@ -687,23 +710,25 @@ function setAppDetailMode(mode) {
         show('appDetailTabConfig', false);
         show('appDetailTabLogs', false);
     }
-    if (!isView) {
-        const note = document.getElementById('appDetailUptimeNote');
-        if (note) note.textContent = '';
-    }
 }
 
-// ===== Mini-cockpit (en-tête) =====
+// ===== Tick cockpit (en-tête compact) =====
 
-/** Réinitialise buffers + dernier relevé + échantillon réseau du cockpit. */
+/**
+ * Réinitialise le dernier relevé cockpit, la chip conteneur et le HTML de
+ * badge version mémorisé, puis remet les chips CPU/RAM/uptime à « — ».
+ * Appelé à chaque ouverture/fermeture de fiche : aucune valeur de l'app
+ * précédente ne peut fuiter dans l'en-tête.
+ */
 function resetAppDetailCockpit() {
-    _cockpitPoints = { cpu: [], ram: [], net: [], latency: [] };
     _cockpitLast = null;
-    _cockpitPrevNet = null;
+    _appDetailContainerStatus = null;
+    _appDetailVersionBadgeHtml = null;
+    renderAppDetailCockpitChips({ unavailable: true });
 }
 
 /**
- * Poll 10 s du mini-cockpit TANT QUE la fiche est visible (garde à chaque
+ * Poll 10 s du cockpit TANT QUE la fiche est visible (garde à chaque
  * tick : fiche masquée, autre outil, slug changé, mode création → stop).
  * Démarré à l'ouverture d'une fiche active (loadAppDetailSections), stoppé
  * par stopAppDetailPolling à chaque fermeture/retour.
@@ -730,7 +755,7 @@ function startAppDetailCockpitPoll(slug) {
     }, APP_DETAIL_COCKPIT_POLL_MS);
 }
 
-/** Stoppe le poll mini-cockpit s'il tourne (idempotent). */
+/** Stoppe le poll cockpit s'il tourne (idempotent). */
 function stopAppDetailCockpitPoll() {
     if (_appDetailCockpitTimer) {
         clearInterval(_appDetailCockpitTimer);
@@ -740,10 +765,24 @@ function stopAppDetailCockpitPoll() {
 }
 
 /**
- * Un tick du mini-cockpit : fetch docker-info, pousse CPU/RAM/débit réseau
- * dans les buffers 30 points et re-rend les chips. Erreur réseau /
- * conteneur arrêté → état « — » muted (jamais de popup). Met aussi à jour
- * le résumé Docker (section repliée) et la note uptime de la rangée badges.
+ * Mémorise le statut conteneur du sujet et re-rend la rangée d'état (la
+ * chip « conteneur : … »). Null = conteneur non trouvé / fetch en cours →
+ * chip absente. Aucun re-rendu si inchangé (les SSE rappellent souvent
+ * updateAppDetailStatusBadges — on évite les réécritures inutiles).
+ */
+function setAppDetailContainerStatus(status) {
+    const next = (typeof status === 'string' && status) ? status : null;
+    if (next === _appDetailContainerStatus) return;
+    _appDetailContainerStatus = next;
+    updateAppDetailStatusBadges();
+}
+
+/**
+ * Un tick du cockpit : fetch docker-info, met à jour les chips CPU/RAM/
+ * uptime (sans sparkline — chips texte, aucune animation) et la chip
+ * « conteneur : … ». Erreur réseau / conteneur arrêté → chips « — » muted
+ * (jamais de popup) ; la chip santé garde le dernier état connu
+ * (runtimeStates, rendu par updateAppDetailStatusBadges).
  */
 async function loadAppDetailCockpit() {
     const slug = _appDetailSlug;
@@ -772,174 +811,98 @@ async function loadAppDetailCockpit() {
         && stats);
 
     if (!running) {
-        // Conteneur arrêté / scan désactivé / stats absentes : chips « — »
-        // muted, buffers techniques vidés (redémarrage → repart à zéro).
-        // La latence garde le dernier état connu (runtimeStates).
+        // Conteneur arrêté / scan désactivé / stats absentes : chips « — » ;
+        // la chip conteneur affiche le statut Docker RÉEL s'il est connu
+        // (« exited »…) — jamais « running » inventé.
         _cockpitLast = null;
-        _cockpitPoints.cpu = [];
-        _cockpitPoints.ram = [];
-        _cockpitPoints.net = [];
-        _cockpitPrevNet = null;
-        renderAppDetailMiniCockpit({ unavailable: true });
-        updateAppDetailDockerSummary(null);
-        updateAppDetailUptimeNote(null);
+        setAppDetailContainerStatus(info && info.container_found ? (info.container_status || null) : null);
+        renderAppDetailCockpitChips({ unavailable: true });
         return;
     }
 
     const cpu = Number(stats.cpu_percent);
     const memUse = Number(stats.memory_usage_mb);
     const memLimit = Number(stats.memory_limit_mb);
-    if (Number.isFinite(cpu)) appDetailPushPoint(_cockpitPoints.cpu, Math.max(0, cpu));
-    if (Number.isFinite(memUse)) appDetailPushPoint(_cockpitPoints.ram, Math.max(0, memUse));
     _cockpitLast = {
         cpu: Number.isFinite(cpu) ? Math.max(0, cpu) : null,
         memUse: Number.isFinite(memUse) ? Math.max(0, memUse) : null,
         memLimit: Number.isFinite(memLimit) ? Math.max(0, memLimit) : null,
         uptime: stats.uptime_seconds,
     };
-
-    // Débit réseau : delta des compteurs CUMULÉS entre deux ticks rapporté
-    // aux secondes écoulées (horloge murale). Garde division par zéro au
-    // 1ᵉʳ tick : sans échantillon précédent (ou après un changement de
-    // fiche), pas de débit — on ne mémorise que les compteurs pour le tick
-    // suivant. Compteurs qui reculent (redémarrage conteneur) → pas de
-    // débit affiché ce tick (les compteurs repartent de zéro).
-    const now = Date.now();
-    const rx = Number(stats.net_rx_bytes);
-    const tx = Number(stats.net_tx_bytes);
-    let rxRate = null;
-    let txRate = null;
-    if (_cockpitPrevNet && _cockpitPrevNet.slug === slug) {
-        const elapsedSec = (now - _cockpitPrevNet.at) / 1000;
-        const countersOk = Number.isFinite(rx) && Number.isFinite(tx)
-            && Number.isFinite(_cockpitPrevNet.rx) && Number.isFinite(_cockpitPrevNet.tx)
-            && rx >= _cockpitPrevNet.rx && tx >= _cockpitPrevNet.tx;
-        if (elapsedSec > 0 && countersOk) {
-            rxRate = Math.max(0, (rx - _cockpitPrevNet.rx) / elapsedSec);
-            txRate = Math.max(0, (tx - _cockpitPrevNet.tx) / elapsedSec);
-        }
-    }
-    _cockpitPrevNet = { slug, rx, tx, at: now };
-    if (rxRate !== null && txRate !== null) {
-        appDetailPushPoint(_cockpitPoints.net, Math.max(0, rxRate + txRate));
-    }
-
-    renderAppDetailMiniCockpit({ rxRate, txRate });
-    updateAppDetailDockerSummary(stats);
-    updateAppDetailUptimeNote(stats.uptime_seconds);
+    setAppDetailContainerStatus(info.container_status || 'running');
+    renderAppDetailCockpitChips({});
 }
 
 /**
- * Écrit une chip du mini-cockpit (valeur, sous-titre, polyline sparkline,
- * état muted/up/down). Toutes les zones sont statiques (index.html) :
- * seule la polyline voit son attribut points redessiné par tick.
+ * Re-rend les 3 chips ressources STATIQUES de l'en-tête (CPU / RAM / uptime,
+ * squelette index.html — IDs inchangés). opts.unavailable : conteneur
+ * arrêté/injoignable ou reset → « — » muted ; la valeur manque dans le
+ * relevé → « — » (jamais de 0 inventé).
  */
-function appDetailSetChip(chipId, valId, subId, sparkId, text, subText, points, muted, tone) {
-    const chip = document.getElementById(chipId);
-    if (!chip) return;
-    chip.classList.toggle('muted', !!muted);
-    chip.classList.toggle('up', tone === 'up');
-    chip.classList.toggle('down', tone === 'down');
-    const val = document.getElementById(valId);
-    if (val) val.textContent = text;
-    const sub = subId ? document.getElementById(subId) : null;
-    if (sub) {
-        sub.textContent = subText || '';
-        sub.classList.toggle('d-none', !subText);
+function renderAppDetailCockpitChips(opts = {}) {
+    const last = opts.unavailable ? null : _cockpitLast;
+
+    const cpuEl = document.getElementById('appDetailCpuVal');
+    if (cpuEl) cpuEl.textContent = (last && last.cpu !== null) ? formatAppDetailFrNumber(last.cpu, 1) + ' %' : '—';
+
+    const ramEl = document.getElementById('appDetailRamVal');
+    if (ramEl) ramEl.textContent = (last && last.memUse !== null) ? Math.round(last.memUse) + ' Mo' : '—';
+    const ramSubEl = document.getElementById('appDetailRamSub');
+    if (ramSubEl) {
+        const pct = (last && last.memUse !== null && last.memLimit > 0)
+            ? '(' + Math.round((last.memUse / last.memLimit) * 100) + ' %)' : '';
+        ramSubEl.textContent = pct;
     }
-    const poly = document.getElementById(sparkId);
-    if (poly) poly.setAttribute('points', points || '');
+
+    const uptimeEl = document.getElementById('appDetailUptimeVal');
+    if (uptimeEl) {
+        uptimeEl.textContent = (last && Number.isFinite(Number(last.uptime)))
+            ? formatAppDetailUptime(last.uptime) : '—';
+    }
 }
+
+// ===== Rangée de chips d'état =====
 
 /**
- * Re-rend les 4 chips du mini-cockpit depuis les buffers + dernier relevé.
- * opts.rxRate/txRate : débits calculés au tick courant (null → « — »).
- * opts.unavailable : conteneur arrêté/injoignable → CPU/RAM/Réseau « — »
- * muted ; la latence reste au dernier état connu (runtimeStates).
- */
-function renderAppDetailMiniCockpit(opts = {}) {
-    const unavailable = !!opts.unavailable;
-    const state = (typeof runtimeStates !== 'undefined') ? runtimeStates[_appDetailSlug] : null;
-    const last = unavailable ? null : _cockpitLast;
-
-    // CPU %
-    appDetailSetChip('appDetailChipCpu', 'appDetailCpuVal', null, 'appDetailCpuSpark',
-        last && last.cpu !== null ? formatAppDetailFrNumber(last.cpu, 1) + ' %' : '—', '',
-        unavailable ? '' : appDetailSparkPoints(_cockpitPoints.cpu),
-        unavailable || !last, null);
-
-    // RAM Mo + « sur X Mo · N % »
-    const ramSub = (last && last.memUse !== null && last.memLimit > 0)
-        ? 'sur ' + Math.round(last.memLimit) + ' Mo · '
-            + Math.round((last.memUse / last.memLimit) * 100) + ' %'
-        : '';
-    appDetailSetChip('appDetailChipRam', 'appDetailRamVal', 'appDetailRamSub', 'appDetailRamSpark',
-        last && last.memUse !== null ? Math.round(last.memUse) + ' Mo' : '—', ramSub,
-        unavailable ? '' : appDetailSparkPoints(_cockpitPoints.ram),
-        unavailable || !last, null);
-
-    // Réseau ↓ / ↑ (débits calculés par delta entre 2 ticks)
-    const rxRate = Number.isFinite(Number(opts.rxRate)) ? Number(opts.rxRate) : null;
-    const txRate = Number.isFinite(Number(opts.txRate)) ? Number(opts.txRate) : null;
-    const netText = (rxRate !== null && txRate !== null)
-        ? '↓ ' + formatAppDetailRate(rxRate) + ' · ↑ ' + formatAppDetailRate(txRate)
-        : '—';
-    appDetailSetChip('appDetailChipNet', 'appDetailNetVal', null, 'appDetailNetSpark',
-        netText, '',
-        unavailable ? '' : appDetailSparkPoints(_cockpitPoints.net),
-        unavailable || (rxRate === null && txRate === null), null);
-
-    // Latence : runtimeStates (sonde + SSE) — dernier état connu sinon « — ».
-    // App volontairement arrêtée (stopped) : sous-titre neutre, pas de tone
-    // down (rouge) — un arrêt délibéré n'est pas une alerte.
-    const latency = state && state.health === 'healthy' && Number.isFinite(Number(state.latency_ms))
-        ? Number(state.latency_ms) : null;
-    const latencySub = state
-        ? (state.health === 'healthy' ? 'en ligne'
-            : (state.health === 'stopped' ? 'stoppée' : 'hors ligne'))
-        : '';
-    appDetailSetChip('appDetailChipLatency', 'appDetailLatencyVal', 'appDetailLatencySub', 'appDetailLatencySpark',
-        latency !== null ? Math.round(latency) + ' ms' : '—', latencySub,
-        appDetailSparkPoints(_cockpitPoints.latency),
-        latency === null && !latencySub,
-        state ? (state.health === 'healthy' ? 'up' : (state.health === 'stopped' ? null : 'down')) : null);
-}
-
-/** Note uptime à droite de la rangée de badges (maquette v6). */
-function updateAppDetailUptimeNote(uptimeSeconds) {
-    const note = document.getElementById('appDetailUptimeNote');
-    if (!note) return;
-    note.textContent = uptimeSeconds === null || uptimeSeconds === undefined
-        ? ''
-        : 'Uptime conteneur : ' + formatAppDetailUptime(uptimeSeconds)
-            + ' · rafraîchi 1×/10 s tant que la fiche est ouverte';
-}
-
-// ===== Rangée de badges d'état =====
-
-/**
- * Rangée allégée v6 : Docker, Health (si sonde dispo), version, utilisateurs
- * (+ note uptime à droite, remplie par le cockpit). Conteneur
- * #appDetailStatusBadges — ré-appelé par les SSE via renderAppRuntimeState
- * (admin-apps.js) et à chaque tick de latence.
+ * Rangée de chips compactes v7 (en-tête, remplace les 4 grandes cartes
+ * métriques) : ● santé·latence (runtimeStates — sonde + SSE), version
+ * (update-check, mémoire _appDetailVersionBadgeHtml pour éviter le
+ * clignotement « version… » au re-rendu SSE), conteneur (docker-info,
+ * statut brut) et groupe (cache allApps). Le compteur d'utilisateurs vit
+ * dans la carte État de l'Aperçu ; le badge « Docker : … » est remplacé par
+ * la chip conteneur. Conteneur #appDetailStatusBadges — ré-appelé par les
+ * SSE via renderAppRuntimeState (admin-apps.js).
  */
 function updateAppDetailStatusBadges() {
     const container = document.getElementById('appDetailStatusBadges');
     if (!container || _appDetailSlug === null || _appDetailSlug === '__new__') return;
+    const app = _appDetailApp;
     const state = (typeof runtimeStates !== 'undefined') ? runtimeStates[_appDetailSlug] : null;
-    const healthHtml = appDetailHealthBadgeHtml(state);
-    container.innerHTML = ''
-        + appDetailDockerBadgeHtml(state)
-        + healthHtml
-        + '<span id="appDetailVersionBadge"><span class="badge text-bg-light border">version…</span></span>'
-        + appDetailUsersBadgeHtml(_appDetailApp ? _appDetailApp.users : null);
+    const parts = [];
 
-    // Sparkline latence : chaque relevé de sonde alimente le buffer (la
-    // sonde /apps/status et les SSE passent tous deux par ici).
-    if (state && state.health === 'healthy' && Number.isFinite(Number(state.latency_ms))) {
-        appDetailPushPoint(_cockpitPoints.latency, Number(state.latency_ms));
+    // Chip santé·latence (badge existant — en ligne · N ms / hors ligne / stoppée).
+    const healthHtml = appDetailHealthBadgeHtml(state);
+    if (healthHtml) parts.push(healthHtml);
+
+    // Chip version (remplie par update-check ; placeholder tant que le
+    // fetch n'a pas répondu, HTML mémorisé après — pas de clignotement SSE).
+    parts.push(_appDetailVersionBadgeHtml
+        || '<span id="appDetailVersionBadge"><span class="badge text-bg-light border">version…</span></span>');
+
+    // Chip conteneur : statut Docker brut, seulement s'il est connu.
+    if (_appDetailContainerStatus) {
+        parts.push('<span class="badge text-bg-light border" title="Statut du conteneur (docker-info)">conteneur : '
+            + escapeHtml(_appDetailContainerStatus) + '</span>');
     }
-    renderAppDetailMiniCockpit();
+
+    // Chip groupe (cache allApps — group {id, name, icon, color}).
+    const group = app && app.group;
+    if (group && group.name) {
+        parts.push('<span class="badge text-bg-light border" title="Groupe de l\'application">groupe : '
+            + escapeHtml(group.name) + '</span>');
+    }
+
+    container.innerHTML = parts.join('');
 }
 
 /**
@@ -960,8 +923,10 @@ function ensureAppDetailStatusFetched(slug) {
 // ===== Chargement des sections + badges =====
 
 /**
- * Lance les chargements de la fiche active (badges d'état, update-check,
- * déploiements, changelog, docker, mini-cockpit). Chaque consommateur
+ * Lance les chargements de la fiche active (chips d'état, update-check,
+ * déploiements, changelog, docker, cockpit 10 s) ET les fetchs de domaines
+ * de l'onglet Aperçu (dépendances, sauvegarde, intégrations — rendu
+ * progressif, chaque carte a son état vide discret). Chaque consommateur
  * re-vérifie _appDetailSlug : changer de fiche/outil en cours de route ne
  * rend rien. (Les logs ne sont PAS ici : chargement lazy au premier
  * affichage de l'onglet Journaux — switchAppDetailTab.)
@@ -975,27 +940,231 @@ function loadAppDetailSections() {
     updateAppDetailStatusBadges();
     refreshAppDetailDeployments();
     loadAppDetailChangelog(slug);
+    renderAppDetailLastDeploy(app);
+    renderAppDetailStateCard(app);
     startAppDetailCockpitPoll(slug);
 
-    // Docker : état de chargement explicite puis fetch (le body n'est rendu
-    // qu'à l'ouverture — les ticks cockpit rafraîchissent ensuite le résumé
-    // replié + les chips sans re-rendre le corps).
+    // Docker : état de chargement explicite puis fetch (le corps est rendu à
+    // l'ouverture ; les ticks cockpit rafraîchissent ensuite la chip
+    // conteneur et les chips ressources sans re-rendre ce corps).
     const dockerBody = document.getElementById('appDetailDockerBody');
     if (dockerBody) dockerBody.innerHTML = '<span class="text-muted">Chargement…</span>';
-    const dockerSummary = document.getElementById('appDetailDockerSummary');
-    if (dockerSummary) dockerSummary.textContent = 'chargement…';
     loadAppDetailDocker(slug);
 
-    // Badge version via update-check (comparaison semver enregistré vs live).
+    // Aperçu : cartes de domaines en parallèle (rendu progressif — aucune
+    // carte n'attend les autres).
+    loadAppDetailDeps(slug);
+    loadAppDetailBackup(slug);
+    loadAppDetailIntegrations(slug);
+
+    // Badge version + ligne « Version installée » via update-check
+    // (comparaison semver enregistré vs live). Le wrapper
+    // #appDetailVersionBadge reste en place (innerHTML) : un re-rendu SSE
+    // (updateAppDetailStatusBadges) réécrit la chip via le HTML mémorisé —
+    // jamais de clignotement « version… ».
+    const renderVersion = updateInfo => {
+        const badge = appDetailVersionBadgeHtml(app.version, updateInfo);
+        _appDetailVersionBadgeHtml = '<span id="appDetailVersionBadge">' + badge + '</span>';
+        const box = document.getElementById('appDetailVersionBadge');
+        if (box) box.innerHTML = badge;
+        const line = document.getElementById('appDetailVersionLine');
+        if (line) line.innerHTML = '<span class="text-muted">Version installée :</span> ' + badge;
+    };
     api.checkUpdate(slug).then(updateInfo => {
         if (_appDetailSlug !== slug) return;
-        const box = document.getElementById('appDetailVersionBadge');
-        if (box) box.innerHTML = appDetailVersionBadgeHtml(app.version, updateInfo);
+        renderVersion(updateInfo);
     }).catch(() => {
         if (_appDetailSlug !== slug) return;
-        const box = document.getElementById('appDetailVersionBadge');
-        if (box) box.innerHTML = appDetailVersionBadgeHtml(app.version, null);
+        renderVersion(null);
     });
+}
+
+// ===== Carte Versions & changelog : lignes d'en-tête =====
+
+/**
+ * Ligne « Dernier déploiement » de la carte Versions & changelog — source
+ * allApps.last_deployment {status, finished_at} (cache déjà chargé, aucun
+ * fetch). Absent → « — » (jamais d'invention).
+ */
+function renderAppDetailLastDeploy(app) {
+    const line = document.getElementById('appDetailLastDeployLine');
+    if (!line) return;
+    const dep = app && app.last_deployment;
+    if (!dep || (!dep.status && !dep.finished_at)) {
+        line.innerHTML = '<span class="text-muted">Dernier déploiement : —</span>';
+        return;
+    }
+    line.innerHTML = '<span class="text-muted">Dernier déploiement :</span> '
+        + (dep.status ? appDetailDeployBadgeHtml(dep.status) : '—')
+        + (dep.finished_at
+            ? ' <span class="text-muted">· ' + escapeHtml(formatAppDetailDateTime(dep.finished_at)) + '</span>'
+            : '');
+}
+
+// ===== Carte Dépendances (onglet Aperçu) =====
+
+/**
+ * Dépendances dont le SUJET est l'app courante : GET /apps/dependencies →
+ * filtrer source === slug (helpers globaux du module admin-app-dependencies.js
+ * — classic scripts partagent le scope global : depsEdgeFreshness,
+ * DEPS_FRESH_LABELS, DEPS_FRESH_BADGE_CLS, depsFmtDate, avec gardes typeof
+ * pour ne jamais crasher si le module n'est pas chargé). Erreur → état vide
+ * discret. Le lien « voir la vue Dépendances » (data-action openHubTool,
+ * squelette statique) bascule vers l'onglet admin existant.
+ */
+async function loadAppDetailDeps(slug) {
+    const body = document.getElementById('appDetailDepsBody');
+    if (!body) return;
+    try {
+        const data = await api.getAppDependencies();
+        if (_appDetailSlug !== slug) return; // fiche changée entre-temps
+        const deps = (data && Array.isArray(data.dependencies) ? data.dependencies : [])
+            .filter(d => d && d.source === slug);
+        if (deps.length === 0) {
+            body.innerHTML = '<span class="text-muted">Aucune dépendance déclarée.</span>';
+            return;
+        }
+        body.innerHTML = deps.map(dep => {
+            const fresh = (typeof depsEdgeFreshness === 'function') ? depsEdgeFreshness(dep) : 'never';
+            const label = (typeof DEPS_FRESH_LABELS !== 'undefined' && DEPS_FRESH_LABELS[fresh])
+                ? DEPS_FRESH_LABELS[fresh] : fresh;
+            const cls = (typeof DEPS_FRESH_BADGE_CLS !== 'undefined' && DEPS_FRESH_BADGE_CLS[fresh])
+                ? DEPS_FRESH_BADGE_CLS[fresh] : 'bg-secondary';
+            const note = (typeof dep.note === 'string' && dep.note.trim()) || '';
+            const noteHtml = note
+                ? '<span class="text-muted text-truncate" style="max-width:280px" title="'
+                    + escapeAttr(note) + '">' + escapeHtml(note) + '</span>'
+                : '';
+            return '<div class="d-flex flex-wrap align-items-center gap-2 py-1 border-bottom">'
+                + '<code>' + escapeHtml(dep.source || '—') + ' → ' + escapeHtml(dep.target || '—') + '</code>'
+                + '<span class="badge ' + cls + '">' + escapeHtml(label) + '</span>'
+                + '<span class="text-muted">' + escapeHtml(depsFmtDate(dep.last_sync_at)) + '</span>'
+                + noteHtml
+                + '</div>';
+        }).join('');
+    } catch (error) {
+        if (_appDetailSlug !== slug) return;
+        body.innerHTML = '<span class="text-muted">Dépendances indisponibles.</span>';
+    }
+}
+
+// ===== Carte Sauvegarde (onglet Aperçu) =====
+
+/**
+ * Dernière sauvegarde de l'app : GET /apps/{slug}/backup/latest (api.request
+ * — pas de méthode dédiée dans api.js). 200 → date + taille + statut ;
+ * 404/vide/erreur → « jamais sauvegardée » (état vide discret, pas d'erreur).
+ */
+async function loadAppDetailBackup(slug) {
+    const body = document.getElementById('appDetailBackupBody');
+    if (!body) return;
+    const BACKUP_STATUS_LABELS = {
+        success: 'réussie',
+        pending: 'en cours',
+        running: 'en cours',
+        failed: 'échouée',
+        error: 'échouée',
+    };
+    try {
+        const data = await api.request('/apps/' + encodeURIComponent(slug) + '/backup/latest');
+        if (_appDetailSlug !== slug) return;
+        if (!data || !data.created_at) {
+            body.innerHTML = '<span class="text-muted">Jamais sauvegardée.</span>';
+            return;
+        }
+        const statusLabel = data.status
+            ? (BACKUP_STATUS_LABELS[String(data.status).toLowerCase()] || String(data.status))
+            : '—';
+        body.innerHTML = '<div>Dernière sauvegarde : <strong>'
+            + escapeHtml(formatAppDetailDateTime(data.created_at)) + '</strong></div>'
+            + '<div class="text-muted">Taille : ' + escapeHtml(data.total_size_human || '—')
+            + ' · statut : ' + escapeHtml(statusLabel) + '</div>';
+    } catch (error) {
+        if (_appDetailSlug !== slug) return;
+        body.innerHTML = '<span class="text-muted">Jamais sauvegardée.</span>';
+    }
+}
+
+// ===== Carte Intégrations (onglet Aperçu) =====
+
+/**
+ * Intégrations de l'app : client OIDC associé (GET /oidc/clients, filtre
+ * app_id === id numérique) + date de son dernier token (GET /audit/logs
+ * action=oidc_token, première entrée — vide/erreur → « aucun ») ; atelier
+ * (ws_slug + opération active — booléen côté backend) SEULEMENT si
+ * is_workshop. Rendu progressif : chaque ligne se remplit quand sa réponse
+ * arrive ; erreur → état vide discret.
+ */
+async function loadAppDetailIntegrations(slug) {
+    const body = document.getElementById('appDetailIntegrationsBody');
+    if (!body) return;
+    const app = _appDetailApp;
+    const appNumericId = app ? Number(app.id) : NaN;
+
+    const oidcJob = (async () => {
+        try {
+            const clients = await api.getOidcClients();
+            if (_appDetailSlug !== slug) return '';
+            const client = (Array.isArray(clients) ? clients : [])
+                .find(c => c && Number(c.app_id) === appNumericId);
+            if (!client) {
+                return '<div class="py-1 border-bottom"><span class="text-muted">OIDC : aucun client associé</span></div>';
+            }
+            let lastToken = 'aucun';
+            try {
+                const logs = await api.getAuditLogs({
+                    action: 'oidc_token', target: client.client_id, pageSize: 10,
+                });
+                if (_appDetailSlug !== slug) return '';
+                const entry = logs && Array.isArray(logs.logs) ? logs.logs[0] : null;
+                if (entry && entry.created_at) lastToken = formatAppDetailDateTime(entry.created_at);
+            } catch (e) { /* audit indisponible → « aucun » */ }
+            return '<div class="py-1 border-bottom">OIDC : <code>' + escapeHtml(client.client_id || '—') + '</code>'
+                + '<span class="text-muted"> · dernier token : ' + escapeHtml(lastToken) + '</span></div>';
+        } catch (error) {
+            if (_appDetailSlug !== slug) return '';
+            return '<div class="py-1 border-bottom"><span class="text-muted">OIDC : indisponible</span></div>';
+        }
+    })();
+
+    const workshopJob = (app && app.is_workshop) ? (async () => {
+        try {
+            const ws = await api.getWorkshopState(slug);
+            if (_appDetailSlug !== slug) return '';
+            const opActive = Boolean(ws && ws.active_operation);
+            return '<div class="py-1">Atelier : <code>' + escapeHtml((ws && ws.ws_slug) || '—') + '</code>'
+                + '<span class="text-muted"> · opération active : '
+                + (opActive ? 'oui' : 'aucune') + '</span></div>';
+        } catch (error) {
+            if (_appDetailSlug !== slug) return '';
+            return '<div class="py-1"><span class="text-muted">Atelier : indisponible</span></div>';
+        }
+    })() : Promise.resolve('');
+
+    const parts = await Promise.all([oidcJob, workshopJob]);
+    if (_appDetailSlug !== slug) return;
+    body.innerHTML = parts.filter(Boolean).join('')
+        || '<span class="text-muted">Aucune intégration.</span>';
+}
+
+// ===== Carte État (onglet Aperçu) =====
+
+/**
+ * Carte État — rendu STATIQUE depuis le cache allApps (aucun fetch) :
+ * Active, Auth requise, nombre d'utilisateurs (badge existant — la puce
+ * utilisateurs a quitté l'en-tête compact).
+ */
+function renderAppDetailStateCard(app) {
+    const body = document.getElementById('appDetailStateBody');
+    if (!body) return;
+    if (!app) { body.innerHTML = ''; return; }
+    body.innerHTML = '<div class="d-flex flex-wrap gap-1 align-items-center">'
+        + '<span class="badge ' + (app.is_active ? 'bg-success' : 'bg-secondary') + '">'
+        + (app.is_active ? 'Active' : 'Inactive') + '</span>'
+        + '<span class="badge ' + (app.requires_auth ? 'text-bg-info' : 'text-bg-light border') + '">'
+        + (app.requires_auth ? 'Auth requise' : 'Sans authentification') + '</span>'
+        + appDetailUsersBadgeHtml(app.users)
+        + '</div>';
 }
 
 // ===== Section Mises à jour =====
@@ -1088,21 +1257,27 @@ function renderAppDetailDeployments(slug, data) {
 
 /** Changelog (markdown minimal) + 3 dernières releases (tag + date). */
 async function loadAppDetailChangelog(slug) {
-    // Lien « CHANGELOG complet ↗ » dans l'en-tête de carte (squelette statique).
-    const linkBox = document.getElementById('appDetailChangelogLink');
-    if (linkBox) {
-        const repoUrl = appDetailGithubUrl(_appDetailApp ? _appDetailApp.git_repo_url : null);
-        linkBox.innerHTML = repoUrl
-            ? '<a class="small" href="' + escapeAttr(repoUrl + '/blob/HEAD/CHANGELOG.md') + '" target="_blank" rel="noopener"'
-                + ' title="CHANGELOG.md sur GitHub">CHANGELOG complet ↗</a>'
-            : '';
-    }
-
     const results = await Promise.allSettled([
         api.getChangelog(slug),
         api.getReleases(slug),
     ]);
     if (_appDetailSlug !== slug) return; // fiche changée entre-temps
+
+    // Lien « CHANGELOG complet ↗ » dans l'en-tête de carte (squelette
+    // statique) : UNIQUEMENT si un changelog existe réellement — pas juste
+    // parce qu'un dépôt GitHub est configuré.
+    const changelogOk = results[0].status === 'fulfilled'
+        && results[0].value && results[0].value.ok && results[0].value.markdown;
+    const linkBox = document.getElementById('appDetailChangelogLink');
+    if (linkBox) {
+        const repoUrl = changelogOk
+            ? appDetailGithubUrl(_appDetailApp ? _appDetailApp.git_repo_url : null)
+            : null;
+        linkBox.innerHTML = repoUrl
+            ? '<a class="small" href="' + escapeAttr(repoUrl + '/blob/HEAD/CHANGELOG.md') + '" target="_blank" rel="noopener"'
+                + ' title="CHANGELOG.md sur GitHub">CHANGELOG complet ↗</a>'
+            : '';
+    }
 
     const body = document.getElementById('appDetailChangelogBody');
     if (body) {
@@ -1165,30 +1340,16 @@ async function loadAppDetailLogs() {
     }
 }
 
-// ===== Section Docker =====
+// ===== Section Docker (carte Aperçu) =====
 
 /**
- * Résumé replié de l'en-tête Docker : « CPU 2,1 % · RAM 86 Mo · uptime 3 j ».
- * Rempli au fetch d'ouverture ET à chaque tick du mini-cockpit (même source
- * docker-info). stats null → « conteneur non trouvé ».
- */
-function updateAppDetailDockerSummary(stats) {
-    const summary = document.getElementById('appDetailDockerSummary');
-    if (!summary) return;
-    if (!stats) {
-        summary.textContent = 'conteneur non trouvé';
-        return;
-    }
-    summary.textContent = 'CPU ' + formatAppDetailFrNumber(stats.cpu_percent, 1)
-        + ' % · RAM ' + formatAppDetailFrNumber(stats.memory_usage_mb, 1)
-        + ' Mo · uptime ' + formatAppDetailUptime(stats.uptime_seconds);
-}
-
-/**
- * Corps du collapse Docker (déplié via data-bs-toggle) : résumé conteneur
- * (nom, image, ports) + bouton « Détails complets » (modale existante
- * showDockerDetails, admin-app-form.js — aucune duplication). Un seul fetch
- * à l'ouverture ; les ticks cockpit ne re-rendent PAS ce corps.
+ * Corps de la carte Docker (Task 3 — plus de collapse ni de résumé
+ * dupliqué : la chip « conteneur : … » de l'en-tête porte l'état) : image
+ * (tag principal), ports formatés host→container/proto, état + nombre de
+ * redémarrages (« — » si null — jamais 0 inventé), uptime, et bouton
+ * « Détails complets » (modale existante showDockerDetails,
+ * admin-app-form.js — aucune duplication). Un seul fetch à l'ouverture ;
+ * les ticks cockpit mettent à jour la chip conteneur, pas ce corps.
  */
 async function loadAppDetailDocker(slug) {
     let info = null;
@@ -1200,11 +1361,10 @@ async function loadAppDetailDocker(slug) {
     }
     if (_appDetailSlug !== slug) return; // fiche changée entre-temps
 
-    const summary = document.getElementById('appDetailDockerSummary');
     const body = document.getElementById('appDetailDockerBody');
 
     if (fetchError) {
-        if (summary) summary.textContent = '';
+        setAppDetailContainerStatus(null);
         if (body) {
             body.innerHTML = '<span class="text-muted">Informations Docker indisponibles : '
                 + escapeHtml(fetchError.message || 'erreur réseau') + '</span>';
@@ -1212,10 +1372,8 @@ async function loadAppDetailDocker(slug) {
         return;
     }
 
-    const stats = info && info.container_stats ? info.container_stats : null;
     const containerFound = Boolean(info && info.container_found);
-    if (containerFound) updateAppDetailDockerSummary(stats);
-    else if (summary) summary.textContent = (info && info.docker_available === false) ? 'scan désactivé' : 'conteneur non trouvé';
+    setAppDetailContainerStatus(containerFound ? (info.container_status || null) : null);
 
     if (!body) return;
 
@@ -1228,19 +1386,33 @@ async function loadAppDetailDocker(slug) {
         return;
     }
 
+    const stats = info.container_stats || null;
     const ports = Array.isArray(info.ports) ? info.ports : [];
+    // Format host→container/proto (host en gras — c'est l'entrée publique).
     const portsHtml = ports.length > 0
-        ? ports.map(p => '<div>' + escapeHtml(String(p.container_port ?? '—')) + ' → '
-            + (p.host_port ? '<strong>' + escapeHtml(String(p.host_port)) + '</strong>' : '<span class="text-muted">—</span>')
-            + ' <span class="badge text-bg-light border">' + escapeHtml(String(p.protocol || 'tcp')) + '</span>'
+        ? ports.map(p => '<div><strong>' + escapeHtml(String(p.host_port ?? '—')) + '</strong> → '
+            + escapeHtml(String(p.container_port ?? '—')) + '/'
+            + escapeHtml(String(p.protocol || 'tcp'))
             + '</div>').join('')
         : '<span class="text-muted">Aucun port exposé</span>';
+
+    // Redémarrages : null/absent → « — » (le backend ne renvoie le compte
+    // que s'il est disponible — jamais de 0 inventé côté fiche).
+    const restartCount = info.restart_count;
+    const restartHtml = (restartCount === null || restartCount === undefined)
+        ? '—'
+        : escapeHtml(String(restartCount));
+    const uptimeHtml = (stats && Number.isFinite(Number(stats.uptime_seconds)))
+        ? escapeHtml(formatAppDetailUptime(stats.uptime_seconds))
+        : '—';
 
     body.innerHTML = ''
         + '<div class="row g-2">'
         + '<div class="col-md-6">'
-        + '<div class="text-muted">Conteneur</div><div><code>' + escapeHtml(info.container_name || '—') + '</code></div>'
-        + '<div class="text-muted mt-1">Image</div><div class="text-break"><code>' + escapeHtml(info.container_image || '—') + '</code></div>'
+        + '<div class="text-muted">Image</div><div class="text-break"><code>' + escapeHtml(info.container_image || '—') + '</code></div>'
+        + '<div class="text-muted mt-1">État</div><div><code>' + escapeHtml(info.container_status || '—') + '</code>'
+        + ' <span class="text-muted">· redémarrages : ' + restartHtml + '</span></div>'
+        + '<div class="text-muted mt-1">Uptime</div><div>' + uptimeHtml + '</div>'
         + '</div>'
         + '<div class="col-md-6"><div class="text-muted">Ports</div>' + portsHtml + '</div>'
         + '</div>'

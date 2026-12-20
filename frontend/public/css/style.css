@@ -3222,3 +3222,77 @@ body {
 .deps-col-left { min-width: 0; }
 .deps-col-right { min-width: 0; }
 @media (max-width: 1199.98px) { .deps-split { grid-template-columns: 1fr; } }
+
+/* ===== Vue Applications : split maître-détail 30/70 (design 2026-12-20) =====
+   Liste compacte à gauche, fiche à droite. En split (≥ 1200px) la liste reste
+   visible quand une fiche est ouverte ; création (__new__), fiche réduite
+   d'approbation et repli < 1200px basculent en pleine largeur via la classe
+   .apps-split--full (posée par admin-apps.js — applyAppsSplitState).
+   Aucune animation/transition (PERFORMANCE.md). */
+.apps-split { display: grid; grid-template-columns: minmax(300px, 30%) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+.apps-col-list { grid-column: 1; min-width: 0; }
+.apps-col-detail { grid-column: 2; min-width: 0; }
+/* Pleine largeur : la fiche remplace la liste (création, approbation, repli).
+   Le display:none de secours sur la liste garantit la bascule même si le
+   d-none JS n'a pas encore été reconcilié. */
+.apps-split--full { grid-template-columns: minmax(0, 1fr); }
+.apps-split--full .apps-col-list { display: none; }
+.apps-split--full .apps-col-detail { grid-column: 1; }
+@media (max-width: 1199.98px) { .apps-split { grid-template-columns: 1fr; } }
+
+/* Bouton « ← Applications » de la fiche : inutile en mode split (la liste
+   reste à l'écran) ; rendu au repli < 1200px et sur les fiches pleine
+   largeur (création / approbation) pour revenir à la liste. */
+@media (min-width: 1200px) {
+    .apps-split:not(.apps-split--full) .app-detail-back { display: none; }
+}
+
+/* Liste compacte (colonne 30 %) : lignes denses, 3 colonnes
+   (application / actif / actions) — le clic-ligne remplace le bouton Fiche. */
+.apps-compact-table { font-size: .8125rem; margin-bottom: 0; }
+.apps-compact-table > :not(caption) > * > * { padding: .35rem .45rem; }
+.apps-compact-table thead th {
+    font-size: .68rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: #64748b;
+}
+.apps-row-main { min-width: 0; }
+.apps-row-line { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.apps-row-icon {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    border-radius: .25rem;
+    color: #fff;
+    font-size: .85rem;
+}
+.apps-row-name {
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+.apps-row-sub {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    margin-top: .1rem;
+    padding-left: calc(24px + .4rem); /* aligné sous le nom, après l'icône */
+    font-size: .72rem;
+    color: #64748b;
+}
+.apps-col-toggle,
+.apps-col-actions { width: 1%; white-space: nowrap; }
+.apps-compact-table .badge { font-size: .62rem; font-weight: 600; vertical-align: middle; }
+/* Survol discret des lignes cliquables (.table-hover écarté : la teinte de
+   hover ne doit jamais recouvrir le surlignage de la ligne sélectionnée). */
+.apps-compact-table tbody tr:not(.apps-row-selected):not(.table-warning):not(.table-danger):hover > td { background-color: rgba(13, 110, 253, .05); }
+/* Ligne sélectionnée : fond #e7f1ff + liseré gauche #0d6efd (design §2-1). */
+.apps-compact-table tbody tr.apps-row-selected > td { background-color: #e7f1ff; }
+.apps-compact-table tbody tr.apps-row-selected > td:first-child { box-shadow: inset 3px 0 0 #0d6efd; }
