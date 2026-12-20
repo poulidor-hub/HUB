@@ -31,6 +31,23 @@
 
 ---
 
+## [3.144.0] - 20 décembre 2026
+
+### 🆕 Pagination du tableau des dépendances (panneau droit)
+
+- **10 lignes par page** avec footer `page p / N` et fenêtre de numéros
+  ‹ 1 … 4 5 6 … N › (Bootstrap existant, zéro animation) — la recherche à
+  badges et le tableau restent utilisables avec de longues listes (54+
+  déclarations).
+- **Retour page 1** dès que le terme de recherche ou les badges d'exclusion
+  changent ; la page courante survit à l'Actualiser et au refetch SSE, bornée
+  au nombre de pages. Pager masqué sur liste tenant en une page.
+- Harnais étendu (helpers purs `depsPaginate`/`depsPageItems` : bornes,
+  fenêtres, liste vide/courte) + smoke navigateur (clic réel page 2, reset
+  par recherche).
+
+---
+
 ## [3.143.0] - 20 décembre 2026
 
 ### 🆕 Vue dépendances en 2 colonnes + graphe « schéma d'archi »
