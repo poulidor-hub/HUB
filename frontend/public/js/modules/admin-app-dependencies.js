@@ -44,11 +44,12 @@ let depsSearchTimer = null;         // debounce de la recherche (150 ms)
 
 const DEPS_FRESH_DAYS = 7;   // ≤ 7 j : fraîche (vert)
 const DEPS_STALE_DAYS = 30;  // > 30 j : périmé (rouge)
-const DEPS_NODE_W = 160;
-const DEPS_NODE_H = 34;
-const DEPS_ROW_H = 46;
-const DEPS_COL_STEP = 260;
-const DEPS_MARGIN = 24;
+const DEPS_NODE_W = 150;
+const DEPS_NODE_H = 30;
+const DEPS_ROW_H = 42;
+const DEPS_COL_STEP = 250;
+const DEPS_MARGIN = 28;
+const DEPS_CORNER_R = 8;     // rayon des coudes des arêtes orthogonales
 
 // ===== Chargement =====
 
@@ -457,6 +458,18 @@ function renderDependenciesGraph() {
     // Ancrages étalés : chaque arête a son propre point d'entrée/sortie
     const { anchorOut, anchorIn } = depsComputeAnchors(pos);
 
+    // (a) Couloirs de colonnes : une bande verticale par colonne, fills
+    // alternés — structure « schéma d'archi » sans lib externe.
+    let lanesSvg = '';
+    columns.forEach((col, ci) => {
+        lanesSvg += `
+            <rect class="deps-lane" x="${colLeft(ci) - 10}" y="8" width="${DEPS_NODE_W + 20}" height="${graphH}"
+                  rx="10" fill="${ci % 2 === 0 ? '#f6f8fa' : '#fbfcfe'}"/>`;
+    });
+
+    // (c) Arêtes orthogonales : M…H → quart de coude (Q) → V → quart (Q) →
+    // H — remplace la Bézier (lisibilité schéma d'archi). Couleurs,
+    // épaisseurs, opacités, dasharray hors registre et tooltips inchangés.
     let edgesSvg = '';
     depsData.forEach((dep, i) => {
         if (dep.source === dep.target) return;
@@ -469,13 +482,25 @@ function renderDependenciesGraph() {
         const sx = colLeft(from.col) + DEPS_NODE_W, sy = anchorOut[dep.source].get(i);
         const tx = colLeft(to.col), ty = anchorIn[dep.target].get(i);
         const mx = (sx + tx) / 2;
+        // Rayon borné à la moitié de chaque segment pour ne jamais dépasser
+        // le coude (arêtes quasi alignées) ; dirX/dirY selon la position
+        // relative des extrémités.
+        const r = Math.min(DEPS_CORNER_R, Math.abs(tx - mx), Math.abs(ty - sy) / 2);
+        const dirX = tx >= sx ? 1 : -1;
+        const dirY = ty >= sy ? 1 : -1;
+        const d = `M ${sx} ${sy} H ${mx - dirX * r}`
+            + ` Q ${mx} ${sy} ${mx} ${sy + dirY * r}`
+            + ` V ${ty - dirY * r}`
+            + ` Q ${mx} ${ty} ${mx + dirX * r} ${ty}`
+            + ` H ${tx}`;
         edgesSvg += `
-            <path d="M ${sx} ${sy} C ${mx} ${sy}, ${mx} ${ty}, ${tx} ${ty}"
+            <path d="${d}"
                   fill="none" stroke="${color}" stroke-width="${dimmed ? 1 : depsEdgeWeight(fresh)}"
                   opacity="${depsEdgeOpacity(fresh, dimmed)}" ${unknown ? 'stroke-dasharray="6 4"' : ''}
                   marker-end="url(#depsArrow)" data-deps-edge="${i}" style="cursor:help"/>`;
     });
 
+    // (e) Nœuds pills : halo + pastille de statut, plus de barre latérale.
     let nodesSvg = '';
     Object.keys(pos).forEach(slug => {
         const p = pos[slug];
@@ -486,33 +511,37 @@ function renderDependenciesGraph() {
         const dimmed = depsSelectedNode && !selected &&
             !depsData.some(d => (d.source === depsSelectedNode && d.target === slug) || (d.target === depsSelectedNode && d.source === slug));
         const title = app?.name ? escapeHtml(app.name) : 'Hors registre';
+        const cy = p.y + DEPS_NODE_H / 2;
         nodesSvg += `
             <g data-deps-node="${escapeHtml(slug)}" style="cursor:pointer" opacity="${dimmed ? 0.3 : 1}">
-                <rect x="${p.x}" y="${p.y}" width="${DEPS_NODE_W}" height="${DEPS_NODE_H}" rx="6"
-                      fill="#ffffff" stroke="${selected ? '#0d6efd' : '#ced4da'}" stroke-width="${selected ? 2 : 1}"/>
-                <rect x="${p.x}" y="${p.y}" width="5" height="${DEPS_NODE_H}" rx="2.5" fill="${statusColor}"/>
-                <circle cx="${p.x + 16}" cy="${p.y + DEPS_NODE_H / 2}" r="4" fill="${statusColor}"/>
-                <text x="${p.x + 26}" y="${p.y + DEPS_NODE_H / 2 + 4}"
+                <rect x="${p.x}" y="${p.y}" width="${DEPS_NODE_W}" height="${DEPS_NODE_H}" rx="11"
+                      fill="#ffffff" stroke="${selected ? '#0d6efd' : '#d5d9df'}" stroke-width="${selected ? 2 : 1}"/>
+                <circle cx="${p.x + 16}" cy="${cy}" r="7.5" fill="${statusColor}" opacity="0.22"/>
+                <circle cx="${p.x + 16}" cy="${cy}" r="4" fill="${statusColor}"/>
+                <text x="${p.x + 26}" y="${cy + 4}"
                       font-size="12" font-family="system-ui, sans-serif" fill="#212529">${escapeHtml(depsTruncate(slug, 18))}<title>${escapeHtml(slug)} — ${title}</title></text>
             </g>`;
     });
 
-    // En-têtes de colonnes
+    // (b) En-têtes : uppercase + compteur de nœuds, centrés sur le couloir,
+    // en tête de bande.
     let headersSvg = '';
     columns.forEach((col, ci) => {
         headersSvg += `
             <text x="${colLeft(ci) + DEPS_NODE_W / 2}" y="${DEPS_MARGIN - 8}" text-anchor="middle"
-                  font-size="11" font-weight="600" fill="#6c757d" font-family="system-ui, sans-serif">${escapeHtml(col.title)}</text>`;
+                  letter-spacing="1.5" font-size="9" font-weight="600" fill="#8b949e"
+                  font-family="system-ui, sans-serif">${escapeHtml(col.title.toUpperCase())} ·${col.slugs.length}</text>`;
     });
 
     container.innerHTML = `
         <svg viewBox="0 0 ${graphW} ${graphH}" style="width:100%;height:auto;min-height:${Math.min(graphH, 420)}px;display:block">
             <defs>
-                <marker id="depsArrow" viewBox="0 0 10 10" refX="9" refY="5"
-                        markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <marker id="depsArrow" viewBox="0 0 10 10" refX="8" refY="5"
+                        markerWidth="6" markerHeight="5" orient="auto-start-reverse">
                     <path d="M 0 0 L 10 5 L 0 10 z" fill="#6c757d"/>
                 </marker>
             </defs>
+            ${lanesSvg}
             ${headersSvg}
             ${edgesSvg}
             ${nodesSvg}
