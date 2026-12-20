@@ -31,6 +31,31 @@
 
 ---
 
+## [3.146.0] - 20 décembre 2026
+
+### ⚡ Applications — indicateur « Sélectionnez une application » (empty state du split 30/70)
+
+- **Ajout** : la colonne droite du split 30/70 (≥ 1200px) affiche un
+  indicateur « Sélectionnez une application » (tuile iconique + consigne)
+  quand aucune fiche n'est ouverte — plus de zone blanche à l'ouverture
+  de la vue admin Applications.
+- **Implémentation 100 % CSS** : bloc `.apps-empty-state` statique dans la
+  colonne fiche ; visibilité pilotée par la classe `.apps-split--empty`
+  posée/retirée par `applyAppsSplitState` (point de réconciliation
+  existant, appelé après chaque bascule liste/fiche et au franchissement
+  1200px) — aucun listener ni polling ajouté.
+- **Champ d'affichage** : masqué au repli < 1200px et en pleine largeur
+  (création, fiche réduite d'approbation) où liste/fiche occupent déjà
+  tout l'écran ; tuile au vocabulaire visuel des tuiles de la liste
+  (tokens `--hub-*`, sprite lucide `icon-app-window`), aucune animation
+  (PERFORMANCE.md).
+- Vérification : build image frontend depuis le worktree + harnais
+  standalone nginx (port isolé, sans toucher la stack en route) — 11/11
+  PASS à 1440px (flex fiche fermée / none fiche ouverte / flex au
+  refermée, bordure dashed, min-height, tuile+icône).
+
+---
+
 ## [3.145.3] - 20 décembre 2026
 
 ### 🛠️ Correctif — crash du menu admin (page unresponsive)
