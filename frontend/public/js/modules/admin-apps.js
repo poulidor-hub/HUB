@@ -527,8 +527,10 @@ function isAppDetailFullBleedMode() {
 
 /**
  * Reconcilie l'état du split après chaque ouverture/fermeture de fiche :
- * - fiche fermée : grille normale (hideAppDetailPane a déjà restauré la
- *   liste — rien d'autre à faire) ;
+ * - fiche fermée : grille normale + .apps-split--empty → indicateur
+ *   « Sélectionnez une application » dans la colonne droite (affichage
+ *   100 % CSS, .apps-empty-state, split ≥ 1200px uniquement —
+ *   hideAppDetailPane a déjà restauré la liste) ;
  * - split (≥ 1200px) + fiche consultable : la liste RESTE visible à gauche
  *   (openAppDetail la masque via d-none — on l'annule ici) ;
  * - création / approbation / repli < 1200px : .apps-split--full rend la
@@ -548,8 +550,13 @@ function applyAppsSplitState() {
     try {
         if (pane.classList.contains('d-none')) {
             grid.classList.remove('apps-split--full');
+            // Aucune fiche ouverte : indicateur « Sélectionnez une
+            // application » dans la colonne droite (affichage 100 % CSS,
+            // split ≥ 1200px — .apps-empty-state). Idempotent.
+            grid.classList.add('apps-split--empty');
             return;
         }
+        grid.classList.remove('apps-split--empty');
 
         const fullBleed = !appsSplitActive() || isAppDetailFullBleedMode();
         grid.classList.toggle('apps-split--full', fullBleed);

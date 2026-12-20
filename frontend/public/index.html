@@ -1620,6 +1620,24 @@
                              ci-dessus n'est jamais détruit. -->
                         <div id="appDetailReducedPane" class="d-none"></div>
                     </div><!-- /appDetailPane -->
+
+                    <!-- Empty state du split (≥ 1200px) : indicateur
+                         « Sélectionnez une application » quand aucune fiche
+                         n'est ouverte — la colonne droite n'est plus une zone
+                         blanche. Affichage 100 % CSS : .apps-split--empty est
+                         posée/retirée par applyAppsSplitState (admin-apps.js),
+                         le media query ≥ 1200px masque le bloc au repli et en
+                         pleine largeur (création / approbation). Statique,
+                         sans animation (PERFORMANCE.md), aucun listener :
+                         le clic-ligne de la liste reste le seul point
+                         d'entrée. -->
+                    <div id="appDetailEmptyState" class="apps-empty-state">
+                        <div class="apps-empty-state-tile" aria-hidden="true">
+                            <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-app-window"></use></svg>
+                        </div>
+                        <p class="apps-empty-state-title mb-0">Sélectionnez une application</p>
+                        <p class="apps-empty-state-hint mb-0">Cliquez sur une ligne de la liste pour afficher sa fiche ici.</p>
+                    </div>
                     </div><!-- /apps-col-detail -->
                     </div><!-- /appsSplitGrid -->
                 </div>
