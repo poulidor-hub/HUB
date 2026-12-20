@@ -858,7 +858,10 @@ async function showLogs(slug) {
     var modal = _showModal('Logs — ' + slug, '<div class="text-center py-4"><div class="spinner-border spinner-border-sm"></div> Chargement…</div>');
     try {
         var result = await api.getAppLogs(slug, 150, 'api');
-        var lines = result.lines || '(aucun log)';
+        // Contrat backend : data.lines est une LISTE de lignes (Task 1) —
+        // jointe ici ; fallback chaîne brute (ancien contrat) sinon message vide.
+        var raw = result && result.lines;
+        var lines = Array.isArray(raw) ? raw.join('\n') : (raw || '(aucun log)');
         modal.querySelector('.modal-body').innerHTML =
             '<pre style="font-size:11px;line-height:1.4;max-height:60vh;overflow:auto;background:#1e293b;color:#e2e8f0;padding:12px;border-radius:6px;">' + escapeHtml(lines) + '</pre>';
     } catch (error) {

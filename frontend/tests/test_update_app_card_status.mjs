@@ -37,7 +37,11 @@ let selectedCards = [];      // ce que document.querySelectorAll renvoie
 const unavailableCalls = []; // applyAppCardUnavailableState : [{ card, reason }]
 let badgeCalls = 0;          // refreshGroupBadges
 
-// --- Stubs (le module n'accède pas au DOM au chargement) ---
+// --- Stubs (le module n'accède pas au DOM au chargement, mais lit
+// window.matchMedia pour la media query du split 30/70 — Task 2) ---
+globalThis.window = {
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+};
 globalThis.document = {
     querySelectorAll: () => selectedCards,
 };

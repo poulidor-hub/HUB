@@ -270,9 +270,11 @@ assert.equal(t.appDetailSparkPoints([3, 3, 3]).split(' ').length, 3, 'palier con
 }
 
 // Squelette statique v6 : zones du mini-cockpit présentes dans index.html
-assert.ok(indexSource.includes('id="appDetailMiniMonitor"'), 'mini-cockpit dans le squelette');
-assert.ok(indexSource.includes('id="appDetailCpuSpark"') && indexSource.includes('id="appDetailNetSpark"'),
-    'sparklines CPU/Réseau statiques dans le squelette');
+// (2026-12-20 — les sparklines CPU/Réseau statiques sont remplacées par les
+// chips compactes de l'en-tête : mini-monitor = conteneur des chips ressources)
+assert.ok(indexSource.includes('id="appDetailMiniMonitor"'), 'mini-cockpit (chips ressources) dans le squelette');
+assert.ok(!indexSource.includes('id="appDetailCpuSpark"') && !indexSource.includes('id="appDetailNetSpark"'),
+    'sparklines CPU/Réseau retirées du squelette (remplacées par les chips)');
 
 // Fiche en onglets (Task 5) : barre + 3 panneaux présents, chaque zone
 // critique UNE seule fois et DANS le bon panneau (cartes déplacées telles

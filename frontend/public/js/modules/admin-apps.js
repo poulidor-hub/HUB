@@ -234,8 +234,10 @@ const runtimeStates = {};
  * « Hors ligne » (rouge) / « Stoppée » (gris neutre — app volontairement
  * arrêtée, pas une erreur) / « Vérification » (gris, état inconnu).
  * Le title combine connectivité (+ latence), Docker et erreur de sonde.
+ * Variante `compact` (liste 30/70) : pastille seule — le libellé disparaît,
+ * le détail complet reste dans le title (même contrat SSE).
  */
-function appRuntimeStateHtml(state) {
+function appRuntimeStateHtml(state, compact = false) {
     const health = state?.health || null;   // 'healthy' | 'unhealthy' | 'stopped' | null
     const docker = state?.docker || null;   // 'running' | autre statut | null
     const latency = state?.latency_ms || null;
@@ -269,22 +271,37 @@ function appRuntimeStateHtml(state) {
     }
     titleParts.push(docker ? `Docker : ${docker}` : 'Docker : inconnu');
 
+    const dot = '<span aria-hidden="true" style="width:.5rem;height:.5rem;border-radius:50%;background-color:currentColor;display:inline-block;flex:0 0 auto;"></span>';
+
+    // Variante compacte (lignes du split 30/70) : pastille seule, libellé
+    // reporté en aria-label — le title garde le détail (latence, Docker).
+    if (compact) {
+        return '<span class="app-status-dot d-inline-flex align-items-center ' + tone + '"'
+            + ' role="img" aria-label="' + escapeHtml(label) + '"'
+            + ' title="' + escapeHtml(titleParts.join(' · ')) + '"'
+            + ' style="flex:0 0 auto">'
+            + dot
+            + '</span>';
+    }
+
     return '<span class="d-inline-flex align-items-center gap-1 ' + tone + '"'
         + ' title="' + escapeHtml(titleParts.join(' · ')) + '">'
-        + '<span aria-hidden="true" style="width:.5rem;height:.5rem;border-radius:50%;background-color:currentColor;display:inline-block;flex:0 0 auto;"></span>'
+        + dot
         + '<span>' + label + '</span>'
         + '</span>';
 }
 
 /**
  * Re-rend la pastille composite d'une app (cellule .app-status-cell —
- * même cible que les hooks SSE).
+ * même cible que les hooks SSE). Variante compacte : la liste 30/70
+ * n'affiche que la pastille (les SSE re-rendent le même format que le
+ * rendu initial — pas de bascule visuelle au premier event).
  */
 function renderAppRuntimeState(slug) {
     if (!slug) return;
     const cell = document.querySelector(`.app-status-cell[data-app-slug="${slug}"]`);
     if (cell) {
-        cell.innerHTML = appRuntimeStateHtml(runtimeStates[slug]);
+        cell.innerHTML = appRuntimeStateHtml(runtimeStates[slug], true);
     }
     // Fiche application ouverte : même alimentation que la cellule du tableau
     // (SSE docker_status_changed / app_health_changed, test de connectivité) —
@@ -477,11 +494,116 @@ async function refreshServiceAccountsStatus() {
     }
 }
 
+// ===== Split 30/70 liste / fiche (design 2026-12-20) =====
+
 /**
- * Clic sur une ligne active : ouvre la fiche application (openAppDetail,
- * fournie par le module de fiche — passe 2). Les lignes pending/rejected ne
- * sont pas cliquables (flux d'approbation uniquement via leurs boutons) et
- * les clics interactifs (boutons, toggle switch, menu déroulant) sont
+ * Slug de l'application sélectionnée dans la liste compacte (colonne gauche
+ * du split 30/70) ; null = aucune sélection. La ligne correspondante est
+ * surlignée (.apps-row-selected) et l'état survit aux re-rendus du tableau
+ * (renderAppsTableRow relit cette variable).
+ */
+let selectedAppSlug = null;
+
+/** Media query du split : ≥ 1200px, liste et fiche côte à côte. */
+const APPS_SPLIT_MEDIA = (typeof window.matchMedia === 'function')
+    ? window.matchMedia('(min-width: 1200px)')
+    : null;
+
+function appsSplitActive() {
+    return Boolean(APPS_SPLIT_MEDIA && APPS_SPLIT_MEDIA.matches);
+}
+
+/**
+ * Fiche « pleine largeur » (comportement historique : la fiche remplace la
+ * liste) : mode création (__new__ — hash dédié posé par openAppDetailCreate)
+ * et fiche réduite d'approbation pending/rejected (#appDetailReducedPane).
+ */
+function isAppDetailFullBleedMode() {
+    if ((window.location.hash || '').startsWith('#admin/apps/new')) return true;
+    const reduced = document.getElementById('appDetailReducedPane');
+    return Boolean(reduced && !reduced.classList.contains('d-none'));
+}
+
+/**
+ * Reconcilie l'état du split après chaque ouverture/fermeture de fiche :
+ * - fiche fermée : grille normale (hideAppDetailPane a déjà restauré la
+ *   liste — rien d'autre à faire) ;
+ * - split (≥ 1200px) + fiche consultable : la liste RESTE visible à gauche
+ *   (openAppDetail la masque via d-none — on l'annule ici) ;
+ * - création / approbation / repli < 1200px : .apps-split--full rend la
+ *   fiche pleine largeur et la liste reste masquée.
+ * Idempotent. Les cellules .app-status-cell de la liste restant dans le
+ * DOM, les handlers SSE (app_health_changed, docker_status_changed…)
+ * continuent de rafraîchir liste ET fiche sans état supplémentaire.
+ */
+function applyAppsSplitState() {
+    const grid = document.getElementById('appsSplitGrid');
+    const list = document.getElementById('appsListWrap');
+    const pane = document.getElementById('appDetailPane');
+    if (!grid || !list || !pane) return;
+
+    if (pane.classList.contains('d-none')) {
+        grid.classList.remove('apps-split--full');
+        return;
+    }
+
+    const fullBleed = !appsSplitActive() || isAppDetailFullBleedMode();
+    grid.classList.toggle('apps-split--full', fullBleed);
+    list.classList.toggle('d-none', fullBleed);
+}
+
+/**
+ * Câblage unique du split : un MutationObserver sur la grille réagit aux
+ * bascules d-none posées par admin-app-detail.js (openAppDetail /
+ * openAppDetailCreate / hideAppDetailPane — module NON modifié ici) et aux
+ * changements de mode de fiche (création → approbation → vue), un écouteur
+ * sur la media query couvre les redimensionnements à travers 1200px. Ce
+ * câblage générique couvre TOUS les points d'entrée de la fiche (clic
+ * ligne, boutons data-action, hash #admin/apps/<slug>, retour de création).
+ */
+function bindAppsSplitSync() {
+    const grid = document.getElementById('appsSplitGrid');
+    if (!grid || grid.dataset.splitSyncBound === '1') return;
+    grid.dataset.splitSyncBound = '1';
+
+    if (typeof MutationObserver === 'function') {
+        const observer = new MutationObserver(applyAppsSplitState);
+        observer.observe(grid, { subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
+    if (APPS_SPLIT_MEDIA) {
+        const onMediaChange = () => applyAppsSplitState();
+        if (typeof APPS_SPLIT_MEDIA.addEventListener === 'function') {
+            APPS_SPLIT_MEDIA.addEventListener('change', onMediaChange);
+        } else if (typeof APPS_SPLIT_MEDIA.addListener === 'function') {
+            APPS_SPLIT_MEDIA.addListener(onMediaChange); // anciens WebKit
+        }
+    }
+    // État déjà en place avant le premier rendu de la liste (lien direct
+    // #admin/apps/<slug>) : synchronisation immédiate.
+    applyAppsSplitState();
+}
+
+/**
+ * Sélection d'une ligne (split 30/70, applications actives/approuvées
+ * uniquement — les lignes pending/rejected n'ont pas de data-app-slug) :
+ * surlignage de la ligne + ouverture de la fiche dans la colonne droite.
+ * openAppDetail est réutilisée telle quelle ; la visibilité liste/fiche
+ * est reconciliée par bindAppsSplitSync (observateur DOM).
+ */
+function selectAppRow(slug, row) {
+    selectedAppSlug = slug;
+    document.querySelectorAll('#appsTable tr.apps-row-selected')
+        .forEach(el => el.classList.remove('apps-row-selected'));
+    if (row) row.classList.add('apps-row-selected');
+    openAppDetail(slug);
+}
+
+/**
+ * Clic sur une ligne active : sélectionne la ligne et ouvre la fiche
+ * application dans la colonne droite du split (openAppDetail, fournie par
+ * le module de fiche — passe 2). Les lignes pending/rejected ne sont pas
+ * cliquables (flux d'approbation uniquement via leurs boutons) et les
+ * clics interactifs (boutons, toggle switch, menu déroulant) sont
  * exclus pour ne pas déclencher la fiche. Liaison unique au conteneur
  * #appsTable — elle survit aux re-rendus innerHTML.
  */
@@ -500,15 +622,17 @@ function bindAppsTableRowClick(container) {
             console.warn('[admin-apps] Fiche application indisponible (openAppDetail non chargée).');
             return;
         }
-        openAppDetail(slug);
+        selectAppRow(slug, row);
     });
 }
 
 /**
- * Ligne du tableau (5 colonnes) : Application (pastille + nom + badges de
- * workflow), Version, État (pastille composite), Actif (toggle), Actions.
- * Les badges ATELIER et « Non gérée » ont quitté le tableau : l'info vit
- * désormais dans la fiche application (openAppDetail).
+ * Ligne compacte de la liste 30/70 (3 colonnes) : Application (icône + nom +
+ * badge « partagé » + pastille d'état, version + badges de workflow en
+ * sous-ligne), Actif (toggle), Actions. Les lignes hors workflow
+ * d'approbation sont cliquables (sélection + fiche — plus de bouton
+ * « Fiche ») ; le menu « … » et le toggle Actif restent. L'info ATELIER /
+ * « Non gérée » vit dans la fiche application (openAppDetail).
  */
 function renderAppsTableRow(app) {
     const approvalStatus = app.approval_status;
@@ -516,16 +640,17 @@ function renderAppsTableRow(app) {
     const isRejected = approvalStatus === 'rejected';
     const needsApproval = isPending || isRejected;
 
-    // Badge de workflow : pending/rejeté restent visibles dans le tableau.
+    // Badge de workflow : pending/rejeté restent visibles (sous-ligne).
     let approvalBadge = '';
     if (isPending) {
-        approvalBadge = '<span class="badge bg-warning text-dark ms-1">En attente</span>';
+        approvalBadge = '<span class="badge bg-warning text-dark">En attente</span>';
     } else if (isRejected) {
-        approvalBadge = '<span class="badge bg-danger ms-1">Rejeté</span>';
+        approvalBadge = '<span class="badge bg-danger">Rejeté</span>';
     }
 
-    // Actions : flux d'approbation pour pending/rejected (pas de clic-ligne),
-    // fiche + menu contextuel pour les autres.
+    // Actions : flux d'approbation inline pour pending/rejected (pas de
+    // clic-ligne) ; pour les autres, menu « … » seul — le clic-ligne ouvre
+    // la fiche (le bouton « Fiche » disparaît, design §2-5).
     let actionsHtml;
     if (isPending) {
         actionsHtml = `
@@ -549,15 +674,12 @@ function renderAppsTableRow(app) {
             </button>
         `;
     } else {
-        // Mettre à jour via le moteur : même condition d'affichage que
-        // l'ancien bouton ; le plan puis la confirmation sont gérés par
-        // triggerDeploy (admin-app-deploy.js) — une app déjà à jour est
-        // refusée par le moteur (409/422 verbalisés).
+        // Menu « … » : mise à jour via le moteur (même condition d'affichage
+        // que l'ancien item ; le plan puis la confirmation sont gérés par
+        // triggerDeploy — admin-app-deploy.js, une app à jour est refusée
+        // par le moteur 409/422 verbalisés) + suppression.
         const canDeploy = Boolean(app.git_repo_url) && (!app.last_deployment || app.last_deployment.status !== 'success');
         actionsHtml = `
-            <button class="btn btn-sm btn-primary me-1" data-action="openAppDetail" data-arg1="${escapeHtml(app.slug)}" title="Ouvrir la fiche de l'application">
-                ${hubIcon('eye')}<span class="ms-1">Fiche</span>
-            </button>
             <div class="dropdown d-inline-block">
                 <button class="btn btn-sm btn-secondary" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Autres actions">
                     <i class="bi bi-three-dots"></i>
@@ -591,32 +713,35 @@ function renderAppsTableRow(app) {
         </div>
     `;
 
-    const rowClass = isPending ? 'table-warning' : (isRejected ? 'table-danger' : '');
+    const rowClass = [
+        isPending ? 'table-warning' : (isRejected ? 'table-danger' : ''),
+        // Surlignage de la ligne sélectionnée (split 30/70) : jamais sur une
+        // ligne en workflow (non cliquable — statu quo approbation).
+        needsApproval ? '' : (selectedAppSlug === app.slug ? 'apps-row-selected' : '')
+    ].filter(Boolean).join(' ');
 
-    // Clic-ligne → fiche : uniquement les lignes hors workflow d'approbation
-    // (voir bindAppsTableRowClick).
+    // Clic-ligne → sélection + fiche : uniquement les lignes hors workflow
+    // d'approbation (voir bindAppsTableRowClick).
     const rowAttrs = needsApproval
         ? ''
         : ` data-app-slug="${escapeHtml(app.slug)}" title="Ouvrir la fiche" style="cursor:pointer"`;
 
     return `
         <tr data-app-id="${app.id}"${rowAttrs} class="${rowClass}">
-            <td>
-                <div class="d-flex align-items-center">
-                    <span class="me-2 rounded p-1" style="background-color: ${app.color}; color: white;">
-                        <i class="${app.icon}"></i>
-                    </span>
-                    <div>
-                        <strong>${escapeHtml(app.name)}</strong>
-                        ${app.is_shared_service ? '<span class="badge bg-info text-dark ms-1" title="API partagée accessible par tous les SA">partagé</span>' : ''}
-                        ${approvalBadge}
-                    </div>
+            <td class="apps-row-main">
+                <div class="apps-row-line">
+                    <span class="apps-row-icon" style="background-color: ${app.color};"><i class="${app.icon}"></i></span>
+                    <span class="apps-row-name" title="${escapeHtml(app.name)}">${escapeHtml(app.name)}</span>
+                    ${app.is_shared_service ? '<span class="badge bg-info text-dark" title="API partagée accessible par tous les SA">partagé</span>' : ''}
+                    <span class="app-status-cell ms-auto" data-app-slug="${escapeHtml(app.slug)}">${appRuntimeStateHtml(runtimeStates[app.slug], true)}</span>
+                </div>
+                <div class="apps-row-sub">
+                    <span>${app.version ? escapeHtml(app.version) : '—'}</span>
+                    ${approvalBadge}
                 </div>
             </td>
-            <td>${app.version ? `<code>${escapeHtml(app.version)}</code>` : '<span class="text-muted">—</span>'}</td>
-            <td class="app-status-cell" data-app-slug="${escapeHtml(app.slug)}">${appRuntimeStateHtml(runtimeStates[app.slug])}</td>
-            <td class="text-center">${toggleSwitch}</td>
-            <td class="text-end text-nowrap">${actionsHtml}</td>
+            <td class="text-center apps-col-toggle">${toggleSwitch}</td>
+            <td class="text-end text-nowrap apps-col-actions">${actionsHtml}</td>
         </tr>
     `;
 }
@@ -624,6 +749,9 @@ function renderAppsTableRow(app) {
 function renderAppsTable(apps) {
     const container = document.getElementById('appsTable');
     bindAppsTableRowClick(container);
+    // Câblage du split 30/70 (observateur + media query) : une seule fois,
+    // puis synchronisation de l'état déjà en place (lien direct #admin/apps).
+    bindAppsSplitSync();
     const sortedApps = [...apps].sort(compareAdminAppsByName);
     const totalApps = allApps.length;
     const hasActiveFilters = Boolean(adminAppsSearchQuery.trim()) || adminAppsStatusFilter !== 'all' || adminAppsCategoryFilter !== 'all' || adminAppsWorkshopFilter !== 'false' || adminAppsUnmanagedFilter !== 'all';
@@ -666,12 +794,10 @@ function renderAppsTable(apps) {
                 <i class="bi bi-arrow-clockwise me-1"></i>Tester connectivité
             </button>
         </div>
-        <table class="table table-hover align-middle">
+        <table class="table align-middle apps-compact-table">
             <thead>
                 <tr>
                     <th>Application</th>
-                    <th>Version</th>
-                    <th>État</th>
                     <th class="text-center">Actif</th>
                     <th class="text-end">Actions</th>
                 </tr>
