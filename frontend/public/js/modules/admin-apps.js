@@ -147,6 +147,8 @@ function getFilteredAdminApps() {
 
 function filterAdminApps() {
     const previousWorkshopFilter = adminAppsWorkshopFilter;
+    // Nouvelle recherche/filtre = retour page 1 (pagination 15/page).
+    adminAppsCurrentPage = 1;
     adminAppsSearchQuery = document.getElementById('adminAppsSearch')?.value || '';
     adminAppsStatusFilter = document.getElementById('adminAppsStatusFilter')?.value || 'all';
     adminAppsCategoryFilter = document.getElementById('adminAppsCategoryFilter')?.value || 'all';
@@ -188,6 +190,8 @@ function focusPendingApps() {
 
 function clearAdminAppsSearch() {
     adminAppsSearchQuery = '';
+    // Nouvelle recherche = retour page 1 (pagination 15/page).
+    adminAppsCurrentPage = 1;
     const searchInput = document.getElementById('adminAppsSearch');
     if (searchInput) {
         searchInput.value = '';
@@ -201,6 +205,8 @@ function resetAdminAppsFilters() {
     // Le reset peut changer le Mode (cf. filterAdminApps) : re-fetch serveur
     // nécessaire, sinon la liste affichée reste celle de l'ancien filtre.
     const workshopFilterChanged = adminAppsWorkshopFilter !== 'false';
+    // Réinitialisation = retour page 1 (pagination 15/page).
+    adminAppsCurrentPage = 1;
     adminAppsSearchQuery = '';
     adminAppsStatusFilter = 'all';
     adminAppsCategoryFilter = 'all';
@@ -766,6 +772,24 @@ function renderAppsTableRow(app) {
     `;
 }
 
+// ===== Pagination de la liste (colonne gauche du split 30/70) =====
+
+/**
+ * Pagination client-side de la liste compacte : 15 applications par page
+ * (choix 2026-12-21 — pager compact « ‹ Précédent | Page X/Y | Suivant › »,
+ * tient dans la colonne de 30 % même si le parc grandit). Le filtrage et le
+ * tri restent client-side : renderAppsTable tranche simplement la liste
+ * triée-filtrée. La page courante est préservée lors des re-rendus données
+ * (loadAdminData, SSE) et clampée à l'intervalle valide ; les changements
+ * de filtre/recherche la ramènent à 1 (filterAdminApps,
+ * clearAdminAppsSearch, resetAdminAppsFilters). Les handlers SSE restent
+ * null-safe sur les lignes hors page (renderAppRuntimeState garde son
+ * `if (cell)`) — perf : ~15 lignes dans le DOM au lieu de N
+ * (PERFORMANCE.md).
+ */
+const APPS_PAGE_SIZE = 15;
+let adminAppsCurrentPage = 1;
+
 function renderAppsTable(apps) {
     const container = document.getElementById('appsTable');
     bindAppsTableRowClick(container);
@@ -775,6 +799,16 @@ function renderAppsTable(apps) {
     const sortedApps = [...apps].sort(compareAdminAppsByName);
     const totalApps = allApps.length;
     const hasActiveFilters = Boolean(adminAppsSearchQuery.trim()) || adminAppsStatusFilter !== 'all' || adminAppsCategoryFilter !== 'all' || adminAppsWorkshopFilter !== 'false' || adminAppsUnmanagedFilter !== 'all';
+
+    // Pagination (15/page) : clamp de la page courante puis tranche.
+    // maxPage ≥ 1 même liste vide (les branches « aucune application »
+    // ci-dessous n'affichent pas de pager).
+    const maxPage = Math.max(1, Math.ceil(sortedApps.length / APPS_PAGE_SIZE));
+    if (adminAppsCurrentPage > maxPage) adminAppsCurrentPage = maxPage;
+    const pageStart = (adminAppsCurrentPage - 1) * APPS_PAGE_SIZE;
+    const pageApps = sortedApps.slice(pageStart, pageStart + APPS_PAGE_SIZE);
+    const pageEnd = pageStart + pageApps.length;
+    const hasPager = sortedApps.length > APPS_PAGE_SIZE;
 
     syncAdminAppsFilterControls();
 
@@ -809,7 +843,7 @@ function renderAppsTable(apps) {
 
     container.innerHTML = `
         <div class="d-flex justify-content-between align-items-center mb-2">
-            <small class="text-muted">${countLabel} • triées de A à Z</small>
+            <small class="text-muted">${countLabel} • triées de A à Z${hasPager ? ` • affichage ${pageStart + 1}–${pageEnd}` : ''}</small>
             <button class="btn btn-sm btn-outline-secondary" data-action="refreshAppsStatus" title="Vérifier la connectivité">
                 <i class="bi bi-arrow-clockwise me-1"></i>Tester connectivité
             </button>
@@ -823,9 +857,19 @@ function renderAppsTable(apps) {
                 </tr>
             </thead>
             <tbody id="appsTableBody">
-                ${sortedApps.map(app => renderAppsTableRow(app)).join('')}
+                ${pageApps.map(app => renderAppsTableRow(app)).join('')}
             </tbody>
         </table>
+        ${hasPager ? `
+        <nav class="apps-pager d-flex justify-content-between align-items-center mt-2" aria-label="Pagination des applications">
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-action="adminAppsPagePrev" ${adminAppsCurrentPage <= 1 ? 'disabled' : ''} title="15 applications précédentes">
+                <i class="bi bi-chevron-left me-1"></i>Précédent
+            </button>
+            <small class="text-muted">Page ${adminAppsCurrentPage}/${maxPage}</small>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-action="adminAppsPageNext" ${adminAppsCurrentPage >= maxPage ? 'disabled' : ''} title="15 applications suivantes">
+                Suivant<i class="bi bi-chevron-right ms-1"></i>
+            </button>
+        </nav>` : ''}
     `;
 
     // État (connectivité/Docker) : les pastilles composites sont alimentées
@@ -833,6 +877,22 @@ function renderAppsTable(apps) {
     // appelé à l'ouverture) et par les SSE docker_status_changed /
     // app_health_changed — aucun polling automatique ici.
 }
+
+/**
+ * Navigation du pager compact (« ‹ Précédent | Page X/Y | Suivant › ») :
+ * borne la page demandée puis re-rend la liste tranchée. Les boutons sont
+ * désactivés aux bornes par renderAppsTable — double garde ici (HTML
+ * périmé, raccourci clavier). Handlers globaux : résolus par le dispatcher
+ * data-action de app.js (window.adminAppsPagePrev / adminAppsPageNext).
+ */
+function adminAppsGoToPage(page) {
+    const target = Math.max(1, Math.floor(Number(page) || 1));
+    if (target === adminAppsCurrentPage) return;
+    adminAppsCurrentPage = target;
+    renderAppsTable(getFilteredAdminApps());
+}
+function adminAppsPagePrev() { adminAppsGoToPage(adminAppsCurrentPage - 1); }
+function adminAppsPageNext() { adminAppsGoToPage(adminAppsCurrentPage + 1); }
 
 /**
  * Bascule l'état actif/inactif d'une application (toggle switch)
