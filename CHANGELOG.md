@@ -10,6 +10,19 @@
 
 ---
 
+## [3.147.0] - 21 décembre 2026
+
+### 🆕 Nouvelle version
+
+> ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
+> Veuillez compléter les détails des modifications.
+
+| Fonctionnalité | Description |
+|----------------|-------------|
+| **Ajout** | Admin › Gestion des Applications : pagination de la liste compacte (colonne gauche du split 30/70) — 15 applications/page, pager compact « ‹ Précédent | Page X/Y | Suivant › » et compteur « affichage X–Y ». Tranche client de la liste triée-filtrée (aucun changement d'API) ; page courante préservée et clampée lors des re-rendus données (SSE, loadAdminData), retour page 1 sur changement de filtre/recherche ; pager masqué si ≤ 15 résultats. ~15 lignes dans le DOM au lieu de N (PERFORMANCE.md). |
+
+---
+
 ## [3.146.2] - 21 décembre 2026
 
 ### 🆕 Nouvelle version
