@@ -167,13 +167,16 @@ function showAdminPane(panelId) {
 }
 
 // Sortie propre de la vue courante (stop des pollings hérités des onglets,
-// + polling cockpit démarré par showAdminHub). NB : le polling VPN n'est
-// volontairement pas stoppé ici — parité avec l'ancien comportement
-// (démarré par init/toggle, jamais par l'ouverture). Le polling routing a
-// disparu (temps réel — Task 3) : plus rien à stopper.
+// + polling cockpit démarré par showAdminHub). Le poll VPN est démarré à
+// l'ouverture de la vue (loadAdminHubTool 'vpn') : une connexion WireGuard
+// (handshake) n'est PAS une mutation → pas d'event sse:vpn_changed, le poll
+// 10 s est le seul rafraîchissement live — il est donc stoppé ici à la
+// sortie, comme le cockpit. Le polling routing a disparu (temps réel —
+// Task 3) : plus rien à stopper.
 function leaveAdminHubView() {
     if (typeof stopConnectivityRefresh === 'function') stopConnectivityRefresh();
     if (typeof stopCockpitPolling === 'function') stopCockpitPolling();
+    if (typeof stopVpnPolling === 'function') stopVpnPolling();
     // Fiche application ouverte (vue apps) : fermée à la sortie de l'outil
     // (poll « déploiement en cours » compris) — admin-app-detail.js.
     if (typeof leaveAppDetail === 'function') leaveAppDetail();
@@ -214,6 +217,16 @@ function loadAdminHubTool(key) {
             if (typeof loadGithubApps === 'function') loadGithubApps();
             break;
         case 'vpn':
+            // Temps réel « état système » : une connexion peer (handshake)
+            // n'est PAS une mutation → pas d'event sse:vpn_changed. Le poll
+            // 10 s (statut, métriques, handshakes) est le seul
+            // rafraîchissement live : démarré à l'ouverture de la vue — le
+            // serveur est le plus souvent déjà activé au chargement, les
+            // seuls déclencheurs init/toggle laissaient la vue figée (F5
+            // obligatoire, bug 21/12). Stoppé à la sortie via
+            // leaveAdminHubView. sse:vpn_changed reste le canal des
+            // mutations (refetch immédiat).
+            if (typeof startVpnPolling === 'function') startVpnPolling();
             // Parité avec l'ancien listener shown.bs.tab de admin-vpn.js
             (async () => {
                 if (typeof initVpnFilters === 'function') initVpnFilters();

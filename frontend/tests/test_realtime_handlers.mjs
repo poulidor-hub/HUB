@@ -52,6 +52,14 @@
  *     toast discret (info pour poussée/adoption, warning pour
  *     refus/échec), AUCUN refetch (la liste des service accounts n'en
  *     dépend pas).
+ *  I. cycle de vie du poll VPN (fix 21/12) : une CONNEXION peer
+ *     (handshake) n'est pas une mutation → pas d'event sse:vpn_changed ;
+ *     le poll 10 s est le seul rafraîchissement live. Il doit être
+ *     démarré à l'ouverture de la vue (loadAdminHubTool 'vpn' — le serveur
+ *     est le plus souvent déjà activé au chargement, l'init/toggle de la
+ *     session ne suffit pas : vue figée, F5 obligatoire), son tick doit
+ *     refetcher status+peers, et la sortie de vue (leaveAdminHubView)
+ *     doit l'arrêter — mirroir du pattern cockpit.
  *
  * Usage : node frontend/tests/test_realtime_handlers.mjs
  */
@@ -240,6 +248,11 @@ globalThis.refreshGroupBadges = () => { dashEffects.badges++; };
 (0, eval)(src('admin-vpn.js'));
 globalThis.renderVpnKpi = () => {};
 globalThis.renderPeersGrouped = () => {};
+// Section I : admin-hub.js (routage des vues outils). Top-level sans risque
+// (function declarations + document.addEventListener stubbé) ; les loaders
+// vpn appelés par loadAdminHubTool('vpn') résolvent les globales de
+// admin-vpn.js déjà chargé au-dessus.
+(0, eval)(src('admin-hub.js'));
 // workshop-ui.js en dernier (ordre index.html : apps-health puis workshop-ui).
 // Stubs modale posés juste avant (showToast/AppHealthActivity au-dessus).
 globalThis.loadAppsHealth = () => { calls.appsHealth++; };
@@ -925,6 +938,48 @@ check('H3 : refused/failed → toast WARNING (sobre), AUCUN refetch associé', (
         'aucun refetch snapshots (la consommation est un toast, rien d’autre)');
     assert.equal(auditRefreshes, refsBeforeH.audit,
         'aucun refetch audit (la consommation est un toast, rien d’autre)');
+});
+
+// ===== I. Cycle de vie du poll VPN (fix 21/12 : vue figée, F5 obligatoire) =====
+//
+// Une connexion peer (handshake) n'est PAS une mutation → pas d'event
+// sse:vpn_changed. Le poll 10 s est le seul rafraîchissement live : il doit
+// démarrer à l'ouverture de la vue (loadAdminHubTool 'vpn'), son tick doit
+// refetcher status+peers, et la sortie de vue (leaveAdminHubView) doit
+// l'arrêter — mirroir du pattern cockpit (startCockpitPolling/stopCockpitPolling).
+
+const beforeI = {
+    created: timers.created.length,
+    cleared: timers.cleared.length,
+    vpnCalls: calls.vpn.length,
+};
+
+loadAdminHubTool('vpn');
+
+const vpnPollTimers = timers.created.slice(beforeI.created);
+const vpnPoll = vpnPollTimers[0];
+
+check('I1 : ouverture vue vpn → poll 10 s démarré', () => {
+    assert.equal(vpnPollTimers.length, 1, 'un seul interval créé à l\'ouverture');
+    assert.ok(vpnPoll, 'un timer de poll existe');
+    assert.equal(vpnPoll.ms, 10000, 'intervalle de 10 s (VPN_POLL_INTERVAL)');
+});
+
+if (vpnPoll) vpnPoll.fn(); // tick manuel (handle factice, jamais tiré)
+await sleep(20); // le tick est async (status puis peers) — laisse fetcher
+
+check('I2 : tick poll → refetch /vpn/status + /vpn/peers (données live)', () => {
+    const fetched = calls.vpn.slice(beforeI.vpnCalls);
+    assert.ok(fetched.includes('/vpn/status'), 'statut VPN refetché par le tick');
+    assert.ok(fetched.includes('/vpn/peers'), 'peers VPN refetchés par le tick');
+});
+
+leaveAdminHubView(); // sortie de vue (autre outil ou retour hub) : chemin réel unique
+
+check('I3 : sortie de vue → poll vpn arrêté (pas de martèlement caché)', () => {
+    assert.ok(vpnPoll, 'un timer de poll existe');
+    assert.ok(timers.cleared.slice(beforeI.cleared).includes(vpnPoll.id),
+        'l\'interval du poll vpn a été cleared');
 });
 
 await sleep(300); // laisse les micro-tâches résiduelles retomber sans exception

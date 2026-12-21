@@ -1,3 +1,14 @@
+## [3.148.1] - 21 décembre 2026
+
+### ⚡ Fix — vue admin VPN figée : poll 10 s au cycle de vie de la vue
+- **Symptôme** : dans Administration → VPN, le statut de connexion des peers ne se mettait pas à jour en direct (F5 obligatoire) — badge « N/M connecté(s) », état par peer et trafic figés tant que la page n'était pas rechargée.
+- **Cause racine** : une connexion peer (handshake WireGuard) n'est **pas une mutation** → aucun event `vpn_changed` SSE (celui-ci ne couvre que toggle/CRUD peers, cf. `routes/events.py`). Le seul rafraîchissement live était le poll 10 s (`admin-vpn.js`), mais `startVpnPolling()` n'était appelé que par l'init serveur ou le toggle ON **pendant** la session — un VPN déjà activé au chargement (cas nominal) ne poll jamais. Gap historique (déjà présent avant le refactoring cockpit), rendu visible par l'usage.
+- **Fix** (`admin-hub.js`) : `loadAdminHubTool('vpn')` démarre le poll à l'ouverture de la vue ; `leaveAdminHubView()` l'arrête à la sortie (autre outil ou retour hub) — mirroir exact du pattern cockpit (`startCockpitPolling`/`stopCockpitPolling`), zéro martèlement d'API vue fermée. Le comportement 403 (arrêt définitif du poll, commit `12a523f`) est inchangé. `sse:vpn_changed` reste le canal des mutations (refetch immédiat).
+- Commentaires `admin-vpn.js` alignés sur le cycle de vie réel (le poll n'est plus un « fallback conservé », il est le canal live des états système).
+- Tests : section I de `frontend/tests/test_realtime_handlers.mjs` — ouverture → un seul interval 10 s créé, tick → refetch `/vpn/status` + `/vpn/peers`, sortie → interval cleared (rouge sans le fix, prouvé) ; suite temps réel + 17 tests frontend verts. Vérification runtime : image `hub-frontend` rebuildée depuis le worktree, contenu servi = code fixé (smoke curl, technique verify-feature du 28/11/2026).
+
+---
+
 ## [3.148.0] - 21 décembre 2026
 
 ### ⚡ Vue « Dépendances inter-apps » en 70/30 — graphe élargi, tableau compact
