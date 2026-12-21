@@ -3233,15 +3233,15 @@ body {
    posée/retirée par applyAppsSplitState (admin-apps.js) ; l'affichage
    est ensuite 100 % CSS, limité au split ≥ 1200px (masqué en pleine
    largeur .apps-split--full et au repli < 1200px). La tuile reprend le
-   vocabulaire visuel des tuiles de la liste. Statique, aucune
-   animation (PERFORMANCE.md). */
+   vocabulaire visuel des tuiles de la liste. Carte compacte épinglée en
+   HAUT de la colonne (2026-12-21 : plus de centrage vertical — la cellule
+   étirée à la hauteur de la liste plaçait l'indicateur à ~500px avec un
+   grand vide au-dessus) ; hauteur = contenu, le reste de la colonne
+   reste en fond de page. Statique, aucune animation (PERFORMANCE.md). */
 .apps-empty-state {
     display: none;
-    min-height: 420px;
-    height: 100%;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
     gap: .75rem;
     padding: 2rem 1.5rem;
     text-align: center;
