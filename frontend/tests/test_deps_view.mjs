@@ -56,6 +56,7 @@ globalThis.window = globalThis;
     depsMatchFields: (typeof depsMatchFields !== 'undefined') ? depsMatchFields : undefined,
     depsFilterRows: (typeof depsFilterRows !== 'undefined') ? depsFilterRows : undefined,
     depsHighlight: (typeof depsHighlight !== 'undefined') ? depsHighlight : undefined,
+    depsGraphGeometry: (typeof depsGraphGeometry !== 'undefined') ? depsGraphGeometry : undefined,
 };`
 );
 const t = globalThis.__depsViewTest;
@@ -162,6 +163,30 @@ const appsIndex = {
     const xss = t.depsHighlight('du texte', '<img src=x onerror=alert(1)>');
     assert.ok(!xss.includes('<img'), 'terme XSS neutralisé (échappé avant recherche)');
     assert.ok(!xss.includes('<mark>'), 'aucun mark inventé pour un terme absent');
+}
+
+// ===== Vue 70/30 (graphe élargi) : géométrie du graphe à largeur étalée =====
+
+// depsGraphGeometry(nCols, availW) : quand la colonne graphe offre plus de
+// place que la géométrie naturelle, l'écart inter-couloirs absorbe l'excédent
+// (pills à taille constante, viewBox rendu 1:1 — pas de zoom viewBox).
+// Fallback : availW <= 0 (DOM captif, panneau non mesurable) ou place
+// insuffisante → géométrie historique (DEPS_COL_STEP), comportement inchangé.
+{
+    const nat = t.depsGraphGeometry(3, 0);
+    assert.equal(nat.colStep, 250, 'availW=0 (non mesurable) → colStep historique (fallback)');
+    assert.equal(nat.graphW, 28 * 2 + 3 * 150 + 2 * (250 - 150), 'availW=0 → graphW naturel (706)');
+
+    assert.equal(t.depsGraphGeometry(3, 500).colStep, 250, 'place insuffisante (< naturel) → colStep historique');
+
+    const spread = t.depsGraphGeometry(3, 900);
+    assert.ok(spread.colStep > 250, 'place excédentaire → couloirs étalés');
+    assert.equal(spread.graphW, 900, 'le viewBox suit exactement la largeur disponible (rendu 1:1)');
+    assert.ok(t.depsGraphGeometry(3, 1200).graphW <= 1200, 'jamais plus large que la place disponible');
+
+    const one = t.depsGraphGeometry(1, 900);
+    assert.equal(one.colStep, 250, '1 colonne → pas d étalement (comportement inchangé)');
+    assert.equal(one.graphW, 28 * 2 + 150, '1 colonne → graphW naturel');
 }
 
 // ===== Task 3 (plan temps réel) : sse:deps_freshness_changed → refetch si vue ouverte =====

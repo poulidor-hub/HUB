@@ -3197,10 +3197,24 @@ body {
     background: var(--bs-tertiary-bg);
 }
 
-/* Vue dépendances : split 2 colonnes (graphe compact gauche / résultats droite) */
-.deps-split { display: grid; grid-template-columns: minmax(320px, 38%) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
+/* Vue dépendances : split 2 colonnes 70/30 (graphe large gauche / tableau droite) */
+.deps-split { display: grid; grid-template-columns: minmax(0, 70%) minmax(0, 1fr); gap: 1.25rem; align-items: start; }
 .deps-col-left { min-width: 0; }
 .deps-col-right { min-width: 0; }
+/* Tableau à 30 % : police réduite, cellules resserrées, césure des notes
+   longues (chemins, URLs) pour ne jamais déborder de la colonne droite. */
+#depsTable { font-size: .8rem; }
+#depsTable td { overflow-wrap: anywhere; }
+#depsTable .table > :not(caption) > * > * { padding: .3rem .45rem; }
+/* table-layout:auto affame la colonne Note (min-content ≈ 1 mot) au profit
+   des colonnes courtes : on fixe les largeurs — la Note prend le reste. */
+#depsTable .table { table-layout: fixed; }
+#depsTable th:nth-child(1) { width: 16%; }  /* App source */
+#depsTable th:nth-child(2) { width: 18%; }  /* Dépend de */
+#depsTable th:nth-child(3) { width: 21%; }  /* Fraîcheur (badges) */
+#depsTable th:nth-child(4) { width: 14%; }  /* Dernière synchro (wrap 2 lignes) */
+#depsTable th:nth-child(5) { width: auto; } /* Note : tout le reste */
+#depsTable .badge { white-space: normal; }  /* « À resynchroniser » peut wrappper */
 @media (max-width: 1199.98px) { .deps-split { grid-template-columns: 1fr; } }
 
 /* ===== Vue Applications : split maître-détail 30/70 (design 2026-12-20) =====

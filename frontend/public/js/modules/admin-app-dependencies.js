@@ -370,6 +370,24 @@ function depsEdgeOpacity(fresh, dimmed) {
     return DEPS_EDGE_OPACITIES[fresh] ?? 0.9;
 }
 
+// Géométrie du graphe selon la largeur disponible (vue 70/30) : quand la
+// colonne graphe offre plus de place que la géométrie naturelle, l'écart
+// inter-couloirs absorbe l'excédent — pills à taille constante et viewBox
+// rendu 1:1 (au lieu d'un zoom viewBox qui grossirait textes et pills).
+// Fallback : availW <= 0 (panneau non mesurable, DOM captif des tests) ou
+// place insuffisante, ou une seule colonne → géométrie historique.
+function depsGraphGeometry(nCols, availW) {
+    const gap = DEPS_COL_STEP - DEPS_NODE_W;
+    const extraCols = Math.max(nCols - 1, 0);
+    const natural = DEPS_MARGIN * 2 + nCols * DEPS_NODE_W + extraCols * gap;
+    let colStep = DEPS_COL_STEP;
+    if (availW > natural && nCols > 1) {
+        colStep = DEPS_NODE_W + gap + (availW - natural) / extraCols;
+    }
+    const graphW = DEPS_MARGIN * 2 + nCols * DEPS_NODE_W + extraCols * (colStep - DEPS_NODE_W);
+    return { colStep, graphW };
+}
+
 function depsEmptyAlertHtml() {
     return `
         <div class="alert alert-info mb-0">
@@ -466,7 +484,7 @@ function renderDependenciesGraph() {
     depsComputeOrderedColumns(columns).forEach((slugs, ci) => { columns[ci].slugs = slugs; });
 
     const maxRows = Math.max(...columns.map(c => c.slugs.length), 1);
-    const graphW = DEPS_MARGIN * 2 + columns.length * DEPS_NODE_W + (columns.length - 1) * (DEPS_COL_STEP - DEPS_NODE_W);
+    const { colStep, graphW } = depsGraphGeometry(columns.length, container.clientWidth || 0);
     const graphH = DEPS_MARGIN * 2 + maxRows * DEPS_ROW_H;
 
     // Position des nœuds
@@ -474,7 +492,7 @@ function renderDependenciesGraph() {
     columns.forEach((col, ci) => {
         col.slugs.forEach((slug, ri) => {
             pos[slug] = {
-                x: DEPS_MARGIN + ci * DEPS_COL_STEP,
+                x: DEPS_MARGIN + ci * colStep,
                 y: DEPS_MARGIN + DEPS_ROW_H * ri,
                 col: ci
             };
@@ -482,7 +500,7 @@ function renderDependenciesGraph() {
     });
 
     // Position de départ des colonnes pour les flèches (entrée/sortie de nœud)
-    const colLeft = ci => DEPS_MARGIN + ci * DEPS_COL_STEP;
+    const colLeft = ci => DEPS_MARGIN + ci * colStep;
 
     // Ancrages étalés : chaque arête a son propre point d'entrée/sortie
     const { anchorOut, anchorIn } = depsComputeAnchors(pos);
