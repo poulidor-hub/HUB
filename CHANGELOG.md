@@ -1,3 +1,13 @@
+## [3.148.0] - 21 décembre 2026
+
+### ⚡ Vue « Dépendances inter-apps » en 70/30 — graphe élargi, tableau compact
+- `.deps-split` (`frontend/public/css/style.css`) : grille `minmax(320px, 38%) / minmax(0, 1fr)` → `minmax(0, 70%) / minmax(0, 1fr)` — le graphe passe de ~38 % à 70 % de la largeur (maquette Visual Companion validée le 21/12/2026) ; l'empilement < 1200 px (media query) est conservé.
+- Tableau à 30 % : police réduite à 0.8rem (`#depsTable`), cellules resserrées (`.3rem/.45rem`), `overflow-wrap: anywhere` sur les notes (chemins, URLs), `table-layout: fixed` avec largeurs explicites (16/18/21/14 % + Note en reste) — sans lui, l'auto-layout affame la colonne Note (1 mot par ligne, constaté sur capture du harnais). Badges de fraîcheur wrappables (« À resynchroniser »).
+- Graphe : nouvelle fonction pure `depsGraphGeometry(nCols, availW)` — quand la colonne graphe offre plus de place que la géométrie naturelle (706 px pour 3 couloirs), l'écart inter-couloirs absorbe l'excédent et le viewBox est rendu 1:1 (pills et textes à taille constante) au lieu d'un zoom viewBox. Fallback historique (`DEPS_COL_STEP`) si largeur non mesurable (panneau caché, DOM captif des tests) ou place insuffisante, et pour une colonne unique.
+- Tests : `frontend/tests/test_deps_view.mjs` — couverture `depsGraphGeometry` (fallback availW=0, place insuffisante, étalement exact, 1 colonne) ; vérification runtime par harnais nginx standalone (technique verify-feature du 28/11/2026) : grille 71/29, police 12.8 px, viewBox = conteneur (958 px), 3 couloirs, 7 arêtes, alignement th/td exact.
+
+---
+
 ## [3.146.1] - 20 décembre 2026
 
 ### ⚡ Fix — 500 au ré-enregistrement rotatif d'une app (`lazy='raise'`)
@@ -10,13 +20,6 @@
 
 ---
 
-## [3.148.0] - 21 décembre 2026
-
-### ⚡ Vue « Dépendances inter-apps » en 70/30 — graphe élargi, tableau compact
-- `.deps-split` (`frontend/public/css/style.css`) : grille `minmax(320px, 38%) / minmax(0, 1fr)` → `minmax(0, 70%) / minmax(0, 1fr)` — le graphe passe de ~38 % à 70 % de la largeur (maquette Visual Companion validée le 21/12/2026) ; l'empilement < 1200 px (media query) est conservé.
-- Tableau à 30 % : police réduite à 0.8rem (`#depsTable`), cellules resserrées (`.3rem/.45rem`), `overflow-wrap: anywhere` sur les notes (chemins, URLs), `table-layout: fixed` avec largeurs explicites (16/18/21/14 % + Note en reste) — sans lui, l'auto-layout affame la colonne Note (1 mot par ligne, constaté sur capture du harnais). Badges de fraîcheur wrappables (« À resynchroniser »).
-- Graphe : nouvelle fonction pure `depsGraphGeometry(nCols, availW)` — quand la colonne graphe offre plus de place que la géométrie naturelle (706 px pour 3 couloirs), l'écart inter-couloirs absorbe l'excédent et le viewBox est rendu 1:1 (pills et textes à taille constante) au lieu d'un zoom viewBox. Fallback historique (`DEPS_COL_STEP`) si largeur non mesurable (panneau caché, DOM captif des tests) ou place insuffisante, et pour une colonne unique.
-- Tests : `frontend/tests/test_deps_view.mjs` — couverture `depsGraphGeometry` (fallback availW=0, place insuffisante, étalement exact, 1 colonne) ; vérification runtime par harnais nginx standalone (technique verify-feature du 28/11/2026) : grille 71/29, police 12.8 px, viewBox = conteneur (958 px), 3 couloirs, 7 arêtes, alignement th/td exact.
 
 ---
 
