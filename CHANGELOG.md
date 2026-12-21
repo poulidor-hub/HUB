@@ -10,6 +10,19 @@
 
 ---
 
+## [3.146.2] - 21 décembre 2026
+
+### 🆕 Nouvelle version
+
+> ⚠️ Cette entrée a été créée automatiquement par `sync_version.py`.
+> Veuillez compléter les détails des modifications.
+
+| Fonctionnalité | Description |
+|----------------|-------------|
+| **Fix** | Admin › Gestion des Applications : l'indicateur « Sélectionnez une application » (empty state du split 30/70) est épinglé en haut de la colonne fiche au lieu d'être centré verticalement dans une cellule étirée à la hauteur de la liste (grand vide au-dessus). Carte compacte hauteur contenu ; règles `.apps-empty-state` : suppression de `height: 100%`, `min-height: 420px` et `justify-content: center`. Aucun changement JS/DOM, aucun listener. |
+
+---
+
 ## [3.141.0] - 19 décembre 2026
 
 ### ⚡ Temps réel complet : contrat SSE étendu + bus HubEvents réveillé
