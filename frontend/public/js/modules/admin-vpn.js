@@ -9,9 +9,11 @@
  * - Toggle ON/OFF
  * - CRUD des peers (créer, supprimer, activer/désactiver)
  * - Téléchargement .conf + QR code
- * - Temps réel : sse:vpn_changed (mutations) → refetch immédiat
- * - Polling métriques 10 s conservé volontairement (fallback Review Focus 1,
- *   arrêté définitivement sur 403 : session refusée)
+ * - Temps réel : sse:vpn_changed (mutations) → refetch immédiat ;
+ *   les connexions (handshakes) ne sont pas des mutations → poll 10 s
+ *   démarré à l'ouverture de la vue (loadAdminHubTool 'vpn', admin-hub.js)
+ *   et arrêté à la sortie (leaveAdminHubView), fallback Review Focus 1,
+ *   arrêté définitivement sur 403 : session refusée
  */
 
 const VPN_POLL_INTERVAL = 10000;
@@ -711,10 +713,12 @@ function stopVpnPolling() {
 
 // ── Temps réel : sse:vpn_changed (mutations) — Task 3 plan temps réel ─────
 // Chaque mutation VPN (toggle / peers) émet `vpn_changed` CIBLÉ admins :
-// refetch immédiat statut + peers. Le poll 10 s est CONSERVÉ volontairement
-// pour les métriques (trafic, handshakes) et sert de fallback si un event est
-// manqué pendant une reconnexion SSE (Review Focus 1). La donnée de l'event
-// n'est pas lue : refetch inconditionnel, jamais de patch DOM manuel.
+// refetch immédiat statut + peers. Une CONNEXION peer (handshake) n'est
+// pas une mutation : pas d'event — le poll 10 s ci-dessous est le seul
+// rafraîchissement live, démarré à l'ouverture de la vue (loadAdminHubTool
+// 'vpn', admin-hub.js) et arrêté à la sortie (leaveAdminHubView). La donnée
+// de l'event n'est pas lue : refetch inconditionnel, jamais de patch DOM
+// manuel.
 function onSSEVpnChanged() {
     // Vue fermée : no-op — l'ouverture refetch déjà (loadAdminHubTool 'vpn').
     const panel = document.getElementById('vpnPanel');
