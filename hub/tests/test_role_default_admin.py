@@ -70,6 +70,17 @@ async def test_admin_pas_de_fallback_sur_app_systeme(async_session, admin_user):
     assert "hub-interne" not in apps
 
 
+async def test_admin_pas_de_fallback_sur_app_desactivee(async_session, admin_user):
+    # Alignement AN-2 (claim SA) : une app désactivée n'entre pas dans le
+    # fallback admin — le launch la refuserait de toute façon (403).
+    off_app = Application(name="Archivée", slug="app-archivee",
+                          api_url="http://x:9", is_active=False)
+    async_session.add(off_app)
+    await async_session.commit()
+    apps = await get_apps_with_roles_and_workshops(admin_user, async_session)
+    assert "app-archivee" not in apps
+
+
 # ── Règle 3 : héritage atelier (helper JWT central) ──
 
 

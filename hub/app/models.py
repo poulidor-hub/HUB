@@ -418,11 +418,14 @@ async def get_apps_with_roles_and_workshops(user: "User",
     apps = {slug: role for slug, role in roles_result.all()}
 
     if user.is_admin:
-        # Règle 2a : apps non-atelier -> viewer par défaut.
+        # Règle 2a : apps actives non-atelier -> viewer par défaut.
+        # Les apps désactivées sont exclues (alignement AN-2 du claim SA) :
+        # le launch les refuserait de toute façon (403 « Application désactivée »).
         all_apps = await db.execute(
             select(Application.slug).where(
                 Application.is_system_app == False,  # noqa: E712
                 Application.is_workshop == False,    # noqa: E712
+                Application.is_active == True,       # noqa: E712
             )
         )
         for (slug,) in all_apps.all():
