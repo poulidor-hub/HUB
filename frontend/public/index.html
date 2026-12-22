@@ -662,6 +662,7 @@
                                     <select class="form-select form-select-sm" id="errorsFilterType" data-action="loadAuditPageErrors">
                                         <option value="">Tous</option>
                                         <option value="authentication">Authentification</option>
+                                        <option value="auth_cycle">Cycle auth (bruit)</option>
                                         <option value="authorization">Autorisation</option>
                                         <option value="validation">Validation</option>
                                         <option value="not_found">Non trouvé</option>
@@ -683,10 +684,19 @@
                                         <i class="bi bi-x-circle me-1"></i>Réinitialiser
                                     </button>
                                 </div>
+                                <div class="col-md-2">
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" role="switch" id="errorsShowNoise" data-action="toggleErrorsShowNoise">
+                                        <label class="form-check-label small" for="errorsShowNoise">Afficher le bruit du cycle auth</label>
+                                    </div>
+                                </div>
                             </div>
                         </div>
                     </div>
-                    
+
+                    <!-- Bandeau bruit cycle auth masqué (affiché via JS, caché par défaut) -->
+                    <div class="alert alert-secondary mb-4 d-none" id="errorsNoiseBanner"></div>
+
                     <!-- Table des erreurs -->
                     <div class="card">
                         <div class="card-header d-flex justify-content-between align-items-center">
