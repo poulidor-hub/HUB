@@ -1,3 +1,17 @@
+## [3.149.0] - 22 décembre 2026
+
+### ⚡ Feature — bruit du cycle auth masqué par défaut dans les logs d'erreurs HTTP
+- **Contexte** : à des centaines d'utilisateurs/sessions, les 401 bénins du cycle d'authentification (access token expiré → refresh → replay, ~1-2 lignes/session/jour) saturaient visuellement la page « Logs d'erreurs HTTP » et noyaient le signal utile (403, 5xx, tokens révoqués, erreurs métier).
+- **Marquage** (`hub/app/error_noise.py`, `main.py`) : règle pure `is_auth_cycle_noise(path, message)` (match exact, fail-safe) — les 401 self-service (`/api/auth/me`, `/api/auth/token`, `/api/auth/token/refresh`) dont le message correspond au cycle normal (« Token expiré », « Token invalide », « Refresh token invalide ou expiré », « Not authenticated ») reçoivent `error_type="auth_cycle"`. **Jamais classés bruit** : « Token révoqué », « Utilisateur non trouvé », échecs M2M (403/401 avec `attempted_client_id` — incident 09/11/2026 toujours traçable), messages dict-like, tout autre chemin ou code ; la détection de vol (réutilisation de refresh post-grâce) reste tracée. Insertion DB inconditionnelle : zéro perte d'audit, rétention 30 j inchangée, **aucune migration**.
+- **SSE** : `audit_updated` n'est plus émis pour une erreur `auth_cycle` — le badge « nouvelles erreurs » des admins ne s'allume que sur du signal (garde testée dans les deux sens, preuve par mutation).
+- **API** (`routes/audit.py`) : paramètre `exclude_noise` (bool, **défaut true**, filtre NULL-safe `or_(!=, IS NULL)`) + `noise_count` sur `GET /api/audit/errors`, `/errors/stats`, `/errors/new-count` et `/export/errors`. Le compteur de bruit applique les filtres secondaires mais **jamais le filtre error_type** (ruling verrouillé par `test_errors_noise_count_ignores_error_type_filter`).
+- **Front** (`audit-errors.js`, `api.js`, `index.html`) : switch « Afficher le bruit du cycle auth » (préférence localStorage, off par défaut), bandeau « N événements de cycle auth masqués sur la période » avec bouton Afficher, badge type atténué, option de filtre Type « Cycle auth (bruit) » ; garde UX : Type=auth_cycle force l'affichage du bruit et reflète le switch (sinon contradiction SQL → table vide à jamais).
+- **Bonus** : 404 chemin exact `/api/version` exclu du logging (sonde hôte — même précédent que 404 hors `/api/` et 401 SSE).
+- **Tests** : 2905 passed / 0 failed — 44 unitaires/intégration règle+handler (TDD rouge→vert), 10 tests endpoints (contre-cas `exclude_noise=false` sur les 4), régressions M2M/KPI/alertes/logs IP ; vérification intégrée sur instances jetables (exercice API a→g, SSE live : zéro event sur bruit / un sur signal, UI navigateur : bandeau, toggle, persistance F5, badge, filtre croisé). Design : `docs/DESIGN_LOGS_BRUIT_AUTH.md`.
+- **Exploitation** : les lignes 401 de cycle antérieures au déploiement restent visibles jusqu'à purge (≤ 30 j) — backfill `UPDATE` one-shot optionnel si apaisement immédiat souhaité.
+
+---
+
 ## [3.148.1] - 21 décembre 2026
 
 ### ⚡ Fix — vue admin VPN figée : poll 10 s au cycle de vie de la vue
