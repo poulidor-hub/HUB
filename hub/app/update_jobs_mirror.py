@@ -64,7 +64,7 @@ fois. `log_action` ne commite pas : `sync_once` commite son passage entier
 """
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select
@@ -84,6 +84,26 @@ _task: Optional[asyncio.Task] = None
 # Origine posée à la découverte d'un job que le miroir n'a pas encore :
 # tout job qui n'est pas né d'une soumission UI est un job CLI.
 CLI_ORIGIN = "cli"
+
+# Réconciliation des morts-vivants — les états d'attente que le moteur
+# expire LUI-MÊME au bout de 24 h (`_JOB_EXPIRE_AFTER`,
+# update_serve._expire_waited_jobs : `cancelled` « expiré après 24 h
+# d'attente »). Ce sont les seuls que le miroir peut conclure sans inventer
+# un verdict : un état ACTIF (queued/preparing/running/rolling_back) absent
+# du listing est du ressort de `recover_jobs` côté moteur (reprise après
+# coupure), jamais du miroir.
+RECONCILABLE_STATES = frozenset(
+    {"awaiting_approval", "blocked_host_step", "interrupted"})
+
+# Marge au-dessus de l'expiration moteur : on ne conclut une ligne absente
+# du listing qu'une fois CERTAIN qu'elle ne peut plus vivre — sinon un job
+# d'attente caché par un listing tronqué serait tué à tort.
+RECONCILE_AFTER_SECONDS = 26 * 3600.0
+
+# Verdict posé aux lignes réconciliées — lisible dans l'historique UI.
+RECONCILE_VERDICT = {"reason": "expired",
+                     "detail": "attente expirée (24 h) puis job disparu du "
+                               "moteur (sujet supprimé ou journal purgé)"}
 
 
 def _parse_utc(raw) -> Optional[datetime]:
@@ -424,6 +444,16 @@ async def sync_once(client, db: AsyncSession) -> dict:
     jobs dont CE passage constate le verdict (audit `update_job_finished`
     et notification aux admins émis ici, une fois par job).
 
+    Réconciliation des morts-vivants : une ligne d'attente
+    (`awaiting_approval` / `blocked_host_step` / `interrupted` — les états
+    que le moteur expire lui-même à 24 h) absente du listing moteur au-delà
+    du seuil `RECONCILE_AFTER_SECONDS` est conclue `cancelled` avec la
+    sémantique exacte d'une expiration observée (`refused=False`, verdict
+    `expired`, audit + notification une fois). Cas : le moteur a expiré le
+    job puis son journal a disparu du disque (sujet supprimé, purge) —
+    sans cela la ligne restait en attente pour toujours, invidable
+    (l'action UI renvoie 404 « job inconnu »).
+
     Moteur injoignable (EngineUnreachable) ou réponse hors contrat
     (EngineError — états inconnus : lecture hors 200, 502, corps illisible) :
     renonciation AVANT toute écriture — aucune ligne modifiée, rend
@@ -448,6 +478,7 @@ async def sync_once(client, db: AsyncSession) -> dict:
     finished: list[str] = []
     upserted = 0
     transitions: list[tuple[dict, Optional[int]]] = []
+    listed_ids = {str(view.get("id") or "") for view in views} - {""}
     for view in views:
         values = job_from_view(view)
         job_id = values["id"]
@@ -529,6 +560,48 @@ async def sync_once(client, db: AsyncSession) -> dict:
                 except Exception as e:  # noqa: BLE001 — impunité du miroir
                     logger.warning(
                         f"⚠️ Notification d'approbation du job {job_id} non envoyée : {e}")
+    # Réconciliation des morts-vivants (fix 22/12/2026) : le moteur expire
+    # les attentes à 24 h et le journal peut ensuite disparaître du disque
+    # (sujet supprimé, purge) — la ligne du miroir restait en attente pour
+    # toujours, invidable. Toute ligne d'attente au-delà du seuil et
+    # absente du listing est conclue `cancelled`, sémantique exacte d'une
+    # expiration observée : `refused=False` (une expiration n'est pas un
+    # refus humain), audit + notification une fois, event temps réel.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    stale = await db.execute(
+        select(UpdateJob).where(
+            UpdateJob.state.in_(RECONCILABLE_STATES),
+            UpdateJob.updated_at.is_not(None),
+            UpdateJob.updated_at < now - timedelta(seconds=RECONCILE_AFTER_SECONDS)))
+    for row in stale.scalars():
+        if str(row.id) in listed_ids:
+            continue   # le moteur connaît encore ce job : il reste le chef
+        prev_state = row.state
+        row.state = "cancelled"
+        row.updated_at = now
+        if row.finished_at is None:
+            row.finished_at = now
+        row.verdict = dict(RECONCILE_VERDICT)
+        row.refused = False
+        finished.append(str(row.id))
+        await log_action(
+            db, None, "update_job_finished",
+            target=str(row.subject)[:100],
+            details=f"{row.kind} {row.state} (réconcilié : job disparu du "
+                    "moteur)")
+        if row.state != prev_state:
+            transitions.append(
+                (update_job_changed_payload_from_row(row),
+                 await submitter_user_id(db, row.triggered_by)))
+        if not row.notified and _notifying_transition(prev_state, row.state):
+            notification = verdict_notification(row, {})
+            if notification is not None:
+                row.notified = True
+                try:
+                    await _notify_update_job_status(db, notification)
+                except Exception as e:  # noqa: BLE001 — impunité du miroir
+                    logger.warning(
+                        f"⚠️ Notification du job {row.id} non envoyée : {e}")
     await db.commit()
     # Events temps réel APRÈS le commit (Task 5) : un event annoncé est un
     # fait committé. emit_update_job_changed est best-effort (pannes
