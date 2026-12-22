@@ -1247,10 +1247,13 @@ def test_latest_semver_tag_drops_malformed_semverish():
 
 
 # ─── Champs socle (socle_version / socle_server_version) ───────────────
-# Approche : les deux fonctions de lecture sont monkeypatchées dans le
-# namespace de la route (aucune I/O filesystem ici) — le comportement
+# Approche : pour le payload sans host_path patché, les deux fonctions de
+# lecture sont monkeypatchées dans le namespace de la route — le comportement
 # dégradé des valeurs None (chip « Socle ? ») est prouvé par
-# test_socle_versions.py (Task 1).
+# test_socle_versions.py (Task 1). Pour le fallback sans host_path (fiches
+# jamais passées par une mise à jour moteur ni le scan d'adoption), la
+# lecture du .env est RÉELLE sur un dossier APPS de tmp_path (isolation via
+# monkeypatch de apps_host_path) — cf. _socle_health_disk ci-dessous.
 
 async def _socle_health(client, admin_token, monkeypatch, *,
                         server="2.50.0", app_socle="2.48.1"):
@@ -1285,22 +1288,125 @@ async def test_health_payload_carries_socle_versions(client, admin_token,
     assert item["socle_version"] == "2.48.1"
 
 
-async def test_health_socle_none_for_system_and_hostless(client, admin_token,
-                                                         async_session,
-                                                         monkeypatch):
-    """Review Focus 1/2 : app système et app sans host_path → socle_version
-    None (chip « Socle ? » côté front), AUCUNE lecture .env déclenchée ;
-    la référence serveur commune reste portée par le payload."""
+async def _socle_health_disk(client, admin_token, monkeypatch, apps_dir):
+    """Probe HTTP mocké + lecture socle RÉELLE (disque) sur un dossier APPS tmp.
+
+    Contrairement à _socle_health, app_socle_version n'est PAS patché : le
+    fallback sans host_path lit le vrai .env sous apps_dir (isolation via
+    monkeypatch de apps_host_path). Cache socle app purgé pour l'hygiène
+    inter-tests (clé = str(dossier), tmp_path unique par test).
+    """
+    from app import socle_versions
+    from app.config import get_settings
+    monkeypatch.setattr(get_settings(), "apps_host_path", str(apps_dir))
+    socle_versions._APP_CACHE.clear()
+    monkeypatch.setattr(apps_health, "server_socle_version", lambda: "2.50.0")
+    routes = {
+        "/api/health": _MockResp(200, {"status": "healthy", "version": "1.0.0"}),
+        "/api/health/detailed": _MockResp(404),
+    }
+    with _patch(apps_health, routes), \
+         patch.object(apps_health, "get_container_states_batch",
+                      _container_state_mock("running")[0]):
+        return await _get_health(client, admin_token)
+
+
+async def test_health_socle_fallback_reads_env_when_no_host_path(
+        client, admin_token, async_session, monkeypatch, tmp_path):
+    """App locale sans host_path : le socle est lu via le fallback _app_dir
+    — .env déclarant APP_SLUG=<slug> résolu par scan, dossier NON dérivé du
+    slug (cas canonique des fiches jamais passées par une mise à jour moteur
+    ni par le scan d'adoption)."""
+    from app.models import Application
+    app_row = Application(name="Fallback", slug="socled-fallback",
+                          api_url="http://127.0.0.1:4", is_active=True,
+                          requires_auth=True, host_path=None)
+    async_session.add(app_row)
+    await async_session.commit()
+
+    app_dir = tmp_path / "custom-app-dir"  # nom volontairement ≠ slug
+    app_dir.mkdir()
+    (app_dir / ".env").write_text(
+        "APP_SLUG=socled-fallback\nAPP_SOCLE_VERSION=2.48.1\n"
+    )
+
+    resp = await _socle_health_disk(client, admin_token, monkeypatch, tmp_path)
+    assert resp.status_code == 200
+    item = _find(resp.json(), "socled-fallback")
+    assert item["socle_version"] == "2.48.1"
+
+
+async def test_health_socle_fallback_none_without_matching_dir(
+        client, admin_token, async_session, monkeypatch, tmp_path):
+    """App locale sans host_path, aucun dossier correspondant (APPS tmp vide)
+    : socle_version None, pas d'exception (repli canonique APPS/<slug> sans
+    .env → None, chip « Socle ? » inchangé)."""
+    from app.models import Application
+    app_row = Application(name="Orpheline", slug="orphan-app",
+                          api_url="http://127.0.0.1:5", is_active=True,
+                          requires_auth=True, host_path=None)
+    async_session.add(app_row)
+    await async_session.commit()
+
+    resp = await _socle_health_disk(client, admin_token, monkeypatch, tmp_path)
+    assert resp.status_code == 200
+    item = _find(resp.json(), "orphan-app")
+    assert item["socle_version"] is None
+
+
+async def test_health_socle_fallback_rejects_foreign_dir(
+        client, admin_token, async_session, monkeypatch, tmp_path):
+    """Garde anti-dossier-étranger : dossier nommé <slug> mais .env déclarant
+    un AUTRE APP_SLUG → socle_version None (le .env d'un dossier étranger
+    n'est jamais attribué à cette app)."""
+    from app.models import Application
+    app_row = Application(name="Étrangère", slug="foreign-target",
+                          api_url="http://127.0.0.1:6", is_active=True,
+                          requires_auth=True, host_path=None)
+    async_session.add(app_row)
+    await async_session.commit()
+
+    foreign = tmp_path / "foreign-target"  # nom == slug mais…
+    foreign.mkdir()
+    (foreign / ".env").write_text("APP_SLUG=another-app\n")  # …APP_SLUG ≠ slug
+
+    resp = await _socle_health_disk(client, admin_token, monkeypatch, tmp_path)
+    assert resp.status_code == 200
+    item = _find(resp.json(), "foreign-target")
+    assert item["socle_version"] is None
+
+
+async def test_health_socle_exclusions_kept_and_hostless_fallback(
+        client, admin_token, async_session, monkeypatch, tmp_path):
+    """Nouveau contrat (remplace test_health_socle_none_for_system_and_hostless)
+    : les exclusions système / atelier / distante / non gérée restent sans
+    AUCUNE lecture .env, mais une app locale sans host_path déclenche
+    désormais une lecture via le fallback _app_dir (ici APPS tmp vide →
+    None) ; la référence serveur commune reste portée par le payload."""
+    from app.config import get_settings
     from app.models import Application
     system_app = Application(name="Hub Sys", slug="hub-systeme",
                              api_url="http://127.0.0.1:1", is_active=True,
                              requires_auth=True, is_system_app=True)
+    workshop_app = Application(name="Atelier", slug="atelier-socle",
+                               api_url="http://127.0.0.1:7", is_active=True,
+                               requires_auth=True, is_workshop=True)
+    remote_app = Application(name="Distante", slug="remote-socle",
+                             api_url="http://127.0.0.1:8", is_active=True,
+                             requires_auth=True, is_remote=True)
+    unmanaged_app = Application(name="Non gérée", slug="unmanaged-socle",
+                                api_url="http://127.0.0.1:9", is_active=True,
+                                requires_auth=True, is_unmanaged=True)
     hostless = Application(name="Hostless", slug="hostless-app",
                            api_url="http://127.0.0.1:2", is_active=True,
                            requires_auth=True, host_path=None)
-    async_session.add(system_app)
-    async_session.add(hostless)
+    for row in (system_app, workshop_app, remote_app, unmanaged_app, hostless):
+        async_session.add(row)
     await async_session.commit()
+
+    monkeypatch.setattr(get_settings(), "apps_host_path", str(tmp_path))
+    from app import socle_versions
+    socle_versions._APP_CACHE.clear()
 
     calls: list[str] = []
 
@@ -1320,9 +1426,18 @@ async def test_health_socle_none_for_system_and_hostless(client, admin_token,
         resp = await _get_health(client, admin_token)
 
     assert resp.status_code == 200
-    sys_item = _find(resp.json(), "hub-systeme")
-    assert sys_item["socle_version"] is None
-    hostless_item = _find(resp.json(), "hostless-app")
-    assert hostless_item["socle_version"] is None
+    data = resp.json()
+    assert _find(data, "hub-systeme")["socle_version"] is None
+    assert _find(data, "atelier-socle")["socle_version"] is None
+    assert _find(data, "remote-socle")["socle_version"] is None
+    # App non gérée : filtrée par l'endpoint (is_unmanaged) — jamais dans la
+    # réponse, et surtout jamais lue.
+    assert "unmanaged-socle" not in {a["slug"] for a in data["apps"]}
+    hostless_item = _find(data, "hostless-app")
+    # Fallback déclenché : le spy est interrogé sur le repli canonique et sa
+    # valeur alimente le payload (le contrat « None » n'est plus figé).
+    assert hostless_item["socle_version"] == "2.48.1"
     assert hostless_item["socle_server_version"] == "2.50.0"
-    assert calls == []  # aucune lecture .env pour ces apps (exclusions)
+    # Exclusions intacts : seule l'app locale sans host_path lit (fallback
+    # sur le repli canonique APPS/<slug>, aucune entrée pour les exclusions).
+    assert calls == [str(tmp_path / "hostless-app")]
