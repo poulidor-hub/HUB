@@ -155,3 +155,63 @@ class TestHandlerMarksAuthCycle:
         logs = await _error_logs(async_session)
         assert len(logs) == 1
         assert logs[0].error_type == "not_found"
+
+    # --- Non-émission SSE audit_updated pour le bruit (review I1) ---
+
+    @staticmethod
+    def _sse_counter():
+        """Fake send_to_admins compteur : [(event_type, data), …]."""
+        calls: list[tuple[str, dict | None]] = []
+
+        async def _count_send_to_admins(event_type: str, data=None):
+            calls.append((event_type, data))
+            return 0
+
+        return calls, _count_send_to_admins
+
+    async def test_auth_cycle_emits_no_audit_updated_sse(
+        self, client: AsyncClient, async_session, monkeypatch
+    ):
+        """Bruit auth_cycle (/api/auth/me, token invalide) : AUCUN audit_updated
+        émis — le badge admin ne s'allume plus pour du bruit (design §2).
+
+        L'insertion DB reste inconditionnelle (assertée par le test du dessus) ;
+        seule la notification SSE temps réel est supprimée. Le patch vise la
+        SOURCE (app.routes.events.send_to_admins) : l'import local de
+        _log_error_to_db résout à l'appel, il voit donc le fake."""
+        calls, fake = self._sse_counter()
+        monkeypatch.setattr("app.routes.events.send_to_admins", fake)
+
+        resp = await client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {_forged_signature_token()}"},
+        )
+        assert resp.status_code == 401
+
+        # La ligne est bien tracée (marquée bruit), mais rien n'est émis.
+        logs = await _error_logs(async_session)
+        assert len(logs) == 1
+        assert logs[0].error_type == "auth_cycle"
+        assert len(calls) == 0
+
+    async def test_non_noise_401_still_emits_audit_updated_sse(
+        self, client: AsyncClient, async_session, monkeypatch
+    ):
+        """Contre-test : un 401 HORS règle (/api/users/ → "authentication")
+        émet toujours audit_updated (le vrai signal ne doit pas être tu)."""
+        calls, fake = self._sse_counter()
+        monkeypatch.setattr("app.routes.events.send_to_admins", fake)
+
+        resp = await client.get(
+            "/api/users/",
+            headers={"Authorization": f"Bearer {_forged_signature_token()}"},
+        )
+        assert resp.status_code == 401
+
+        logs = await _error_logs(async_session)
+        assert len(logs) == 1
+        assert logs[0].error_type == "authentication"
+        assert len(calls) == 1
+        event_type, data = calls[0]
+        assert event_type == "audit_updated"
+        assert data == {"action": "new_errors", "count": 1}
