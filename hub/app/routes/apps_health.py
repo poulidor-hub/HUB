@@ -29,7 +29,9 @@ from app.github_client import (
 from app.health_checker import (
     get_container_states_batch, find_containers_for_app, count_containers_batch,
 )
-from app.workshop_service import get_workshop_state, _app_dir, _git_state
+from app.workshop_service import (
+    get_workshop_state, _app_dir, _git_state, _read_env_file,
+)
 from app.socle_versions import app_socle_version, server_socle_version
 from app.update_engine import EngineError, EngineUnreachable
 from app.update_cache import TTLCache
@@ -262,6 +264,26 @@ def _action_message(action: str, app_name: str, results) -> str:
 
 # ─── Routes ───────────────────────────────────────────────────────────
 
+def _socle_dir_for_app(app: Application) -> Optional[Path]:
+    """Dossier local à lire pour la version de socle d'une app (lecture seule).
+
+    host_path renseigné → prioritaire (contrat historique). Sinon — fiches
+    jamais passées par une mise à jour moteur ni par le scan d'adoption —
+    repli _app_dir(slug), avec garde anti-dossier-étranger : le dossier
+    n'est accepté que si son .env déclare APP_SLUG == slug, ou si son .env
+    est absent / muet sur APP_SLUG et que le nom du dossier == slug (repli
+    canonique APPS/<slug>). Un .env déclarant un AUTRE APP_SLUG → None :
+    le .env d'un dossier étranger n'est jamais attribué à cette app.
+    """
+    if getattr(app, "host_path", None):
+        return Path(app.host_path)
+    candidate = _app_dir(app.slug)
+    declared = _read_env_file(candidate / ".env").get("APP_SLUG")
+    if declared == app.slug or (declared is None and candidate.name == app.slug):
+        return candidate
+    return None
+
+
 async def _workshop_state_for_app(slug: str) -> Optional[dict]:
     """État atelier lite pour le payload /apps/health (chargement unifié).
 
@@ -341,14 +363,17 @@ async def get_apps_health(
 
         # Socle de l'APP : une seule lecture .env (cachée, module
         # socle_versions), réservée aux apps locales gérées — système,
-        # atelier, distante ou sans host_path → None (chip « Socle ? »).
+        # atelier, distante ou non gérée → None (chip « Socle ? »).
+        # host_path prioritaire ; sans host_path, repli _app_dir(slug)
+        # avec garde anti-dossier-étranger (cf. _socle_dir_for_app).
         app_socle = None
         if (not is_system
                 and not bool(getattr(app, "is_workshop", False))
                 and not is_remote
-                and not bool(getattr(app, "is_unmanaged", False))
-                and app.host_path):
-            app_socle = app_socle_version(Path(app.host_path))
+                and not bool(getattr(app, "is_unmanaged", False))):
+            socle_dir = _socle_dir_for_app(app)
+            if socle_dir is not None:
+                app_socle = app_socle_version(socle_dir)
 
         # Docker-first : une app dont le conteneur est off n'est pas sondée en
         # HTTP — elle paierait PROBE_TIMEOUT x len(HEALTH_PATHS) (jusqu'à 15 s)
