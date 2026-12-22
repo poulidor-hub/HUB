@@ -1,3 +1,33 @@
+## [3.149.2] - 22 décembre 2026
+
+### ⚡ Miroir des jobs : réconciliation des attentes disparues du moteur
+
+- **`hub/app/update_jobs_mirror.py`** (`sync_once`) : une ligne d'attente
+  (`awaiting_approval` / `blocked_host_step` / `interrupted` — les états que
+  le moteur expire lui-même à 24 h, `_JOB_EXPIRE_AFTER`) absente du listing
+  moteur au-delà de 26 h (24 h + marge : jamais devancer l'expiration) est
+  conclue `cancelled` avec la sémantique exacte d'une expiration observée —
+  `refused=False` (une expiration n'est pas un refus humain), verdict
+  `{"reason": "expired", "detail": …}` lisible dans l'historique, audit
+  `update_job_finished` et notification UNE fois, event temps réel
+  `update_job_changed`. Motif : le moteur expire l'attente puis son journal
+  peut disparaître du disque (sujet supprimé, purge) — la ligne restait
+  `awaiting_approval` pour toujours et la file « Plans en attente
+  d'approbation » devenait invidable (l'action UI renvoie 404 « job
+  inconnu » du moteur ; corps `{"erreur": …}` non lu par le front → toast
+  générique « Erreur serveur »).
+- **Jamais** pour un job récent (< seuil : le moteur peut encore le conclure
+  lui-même, et un listing tronqué peut le cacher) ni pour un état ACTIF
+  (`queued`/`preparing`/`running`/`rolling_back` : du ressort de
+  `recover_jobs` côté moteur, reprise après coupure — conclure ici serait
+  inventer un verdict).
+- **`hub/tests/test_update_jobs_mirror.py`** : 5 nouveaux tests (TDD, rouge
+  prouvé avant fix) — réconciliation stale absente du listing, job récent
+  préservé, job `running` jamais conclu, job listé préservé, `interrupted`
+  conclu. Suite complète 2911 passed / 0 failed.
+
+---
+
 ## [3.149.1] - 22 décembre 2026
 
 ### ⚡ Claim admin JWT : apps désactivées exclues du fallback viewer
