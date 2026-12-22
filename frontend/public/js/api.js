@@ -1180,8 +1180,8 @@ class HubAPI {
     
     // Liste les logs d'erreurs HTTP
     async getErrorLogs(params = {}) {
-        const { page = 1, perPage = 50, errorCode, errorType, sourceApp, path, hours = 24 } = params;
-        let url = `/audit/errors?page=${page}&per_page=${perPage}&hours=${hours}`;
+        const { page = 1, perPage = 50, errorCode, errorType, sourceApp, path, hours = 24, showNoise = false } = params;
+        let url = `/audit/errors?page=${page}&per_page=${perPage}&hours=${hours}&exclude_noise=${!showNoise}`;
         if (errorCode) url += `&error_code=${errorCode}`;
         if (errorType) url += `&error_type=${encodeURIComponent(errorType)}`;
         if (sourceApp) url += `&source_app=${encodeURIComponent(sourceApp)}`;
@@ -1190,8 +1190,8 @@ class HubAPI {
     }
     
     // Statistiques des erreurs
-    async getErrorStats(hours = 24) {
-        return this.request(`/audit/errors/stats?hours=${hours}`);
+    async getErrorStats(hours = 24, showNoise = false) {
+        return this.request(`/audit/errors/stats?hours=${hours}&exclude_noise=${!showNoise}`);
     }
     
     // Détail d'une erreur
@@ -1200,8 +1200,8 @@ class HubAPI {
     }
     
     // Export CSV des erreurs
-    async exportErrors(hours = 24, errorCode = null) {
-        let url = `${API_BASE}/audit/export/errors?hours=${hours}`;
+    async exportErrors(hours = 24, errorCode = null, showNoise = false) {
+        let url = `${API_BASE}/audit/export/errors?hours=${hours}&exclude_noise=${!showNoise}`;
         if (errorCode) url += `&error_code=${errorCode}`;
         
         const response = await fetch(url, {

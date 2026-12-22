@@ -111,6 +111,20 @@ async function loadAuditPageErrors() {
     const errorType = document.getElementById('errorsFilterType')?.value || null;
     const sourceApp = document.getElementById('errorsFilterApp')?.value || null;
     const path = document.getElementById('errorsFilterPath')?.value || null;
+    // Préférence de vue persistée (défaut : bruit du cycle auth masqué).
+    // envoyée telle quelle aux fonctions api (showNoise) ; l'API reçoit
+    // exclude_noise = !showNoise (inversion dans api.js).
+    let showNoise = localStorage.getItem('errorsShowAuthNoise') === 'true';
+    // Type = auth_cycle + bruit masqué = filtres contradictoires côté API
+    // (exclude_noise ET error_type = auth_cycle → table vide garantie).
+    // On montre le bruit pour ce chargement et le switch reflète l'état
+    // effectif (cochage programmatique, sans événement change — pas de
+    // boucle de rechargement ; pattern de showErrorsAuthNoise). La
+    // préférence stockée n'est pas modifiée : au retour de Type = « Tous »,
+    // le prochain chargement la réapplique (switch re-décoché si off).
+    if (errorType === 'auth_cycle') showNoise = true;
+    const switchEl = document.getElementById('errorsShowNoise');
+    if (switchEl) switchEl.checked = showNoise;
     
     try {
         // Charger les apps pour le filtre si pas encore fait
@@ -118,7 +132,7 @@ async function loadAuditPageErrors() {
         
         // Charger stats et logs en parallèle
         const [stats, errors] = await Promise.all([
-            api.getErrorStats(hours),
+            api.getErrorStats(hours, showNoise),
             api.getErrorLogs({
                 page: errorsPage,
                 perPage: 50,
@@ -126,7 +140,8 @@ async function loadAuditPageErrors() {
                 errorType,
                 sourceApp,
                 path,
-                hours
+                hours,
+                showNoise
             })
         ]);
         
@@ -163,6 +178,10 @@ async function loadAuditPageErrors() {
         // Afficher la table
         renderErrorsTable(errors);
         
+        // Bandeau « bruit masqué » : visible si le toggle est off et qu'il
+        // existe du bruit auth_cycle sur la période (noise_count, Task 2)
+        updateErrorsNoiseBanner(errors.noise_count, showNoise);
+        
         // Marquer les erreurs comme consultées (acquittement automatique)
         // L'admin a vu la page, on considère les erreurs comme prises en compte
         try {
@@ -178,6 +197,52 @@ async function loadAuditPageErrors() {
         console.error('Erreur chargement erreurs:', error);
         showToast('Erreur', 'Impossible de charger les logs d\'erreurs', 'danger');
     }
+}
+
+/**
+ * Bandeau « bruit du cycle auth masqué » au-dessus de la table :
+ * affiche le compteur (noise_count) et un bouton « Afficher » quand
+ * le toggle est off ; caché sinon (toggle on ou aucun bruit).
+ */
+function updateErrorsNoiseBanner(noiseCount, showNoise) {
+    const banner = document.getElementById('errorsNoiseBanner');
+    if (!banner) return;
+    if (!showNoise && noiseCount > 0) {
+        banner.innerHTML = `
+            <div class="d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-eye-slash me-2"></i>${noiseCount} événements de cycle auth masqués sur la période</span>
+                <button class="btn btn-sm btn-outline-secondary" data-action="showErrorsAuthNoise"><i class="bi bi-eye me-1"></i>Afficher</button>
+            </div>
+        `;
+        banner.classList.remove('d-none');
+    } else {
+        banner.classList.add('d-none');
+        banner.innerHTML = '';
+    }
+}
+
+/**
+ * Switch « Afficher le bruit du cycle auth » (data-action change) :
+ * persiste la préférence puis recharge la vue.
+ */
+async function toggleErrorsShowNoise() {
+    const checked = document.getElementById('errorsShowNoise')?.checked || false;
+    localStorage.setItem('errorsShowAuthNoise', checked ? 'true' : 'false');
+    errorsPage = 1;
+    loadAuditPageErrors();
+}
+
+/**
+ * Bouton « Afficher » du bandeau : coche #errorsShowNoise, persiste
+ * la préférence puis recharge la vue (cochage programmatique, sans
+ * événement change — pas de double rechargement).
+ */
+async function showErrorsAuthNoise() {
+    const switchEl = document.getElementById('errorsShowNoise');
+    if (switchEl) switchEl.checked = true;
+    localStorage.setItem('errorsShowAuthNoise', 'true');
+    errorsPage = 1;
+    loadAuditPageErrors();
 }
 
 async function loadErrorsAppFilter() {
@@ -245,7 +310,7 @@ function renderErrorsTable(data) {
                     <tr class="${e.error_code >= 500 ? 'table-danger' : ''}">
                         <td><small>${formatDateTime(e.created_at)}</small></td>
                         <td>${getErrorCodeBadge(e.error_code)}</td>
-                        <td><small class="text-muted">${e.error_type || '-'}</small></td>
+                        <td>${e.error_type === 'auth_cycle' ? '<span class="badge bg-secondary">cycle auth</span>' : `<small class="text-muted">${e.error_type || '-'}</small>`}</td>
                         <td><code class="small">${e.request_method || '-'}</code></td>
                         <td><code class="small" title="${escapeHtml(e.request_path || '')}">${truncateText(e.request_path, 30)}</code></td>
                         <td>${e.source_app_slug ? `<span class="badge bg-info text-dark">${escapeHtml(e.source_app_slug)}</span>` : '-'}</td>
@@ -399,9 +464,12 @@ async function showErrorDetail(errorId) {
 async function exportErrors() {
     const hours = getErrorHours();
     const errorCode = document.getElementById('errorsFilterCode')?.value || null;
+    // L'export suit le filtre de la vue courante (bruit inclus si affiché) ;
+    // exclude_noise = !showNoise (inversion dans api.js)
+    const showNoise = localStorage.getItem('errorsShowAuthNoise') === 'true';
     
     try {
-        await api.exportErrors(hours, errorCode ? parseInt(errorCode) : null);
+        await api.exportErrors(hours, errorCode ? parseInt(errorCode) : null, showNoise);
         showToast('Succès', 'Export CSV téléchargé', 'success');
     } catch (error) {
         showToast('Erreur', 'Impossible d\'exporter les erreurs', 'danger');

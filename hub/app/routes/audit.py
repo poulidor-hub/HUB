@@ -27,7 +27,8 @@ import io
 import math
 
 from app.database import get_db
-from app.models import User, UserSession, AuditLog, Application, AppUsageSegment, ServiceAccount, utcnow
+from app.error_noise import ERROR_TYPE_AUTH_CYCLE
+from app.models import User, UserSession, AuditLog, Application, AppUsageSegment, ServiceAccount, ErrorLog, utcnow
 from app.auth import get_current_user, get_current_entity, get_admin_or_admin_sa, get_settings
 from app.usage_stats import (
     BASE_BUCKET_MINUTES,
@@ -1503,6 +1504,30 @@ async def export_sessions_csv(
 # ENDPOINTS ERROR LOGS
 # =============================================================================
 
+def _error_visibility_conditions(exclude_noise: bool, *extra):
+    """Conditions SQL « erreurs visibles » : conditions supplémentaires passées
+    en argument + masquage du bruit du cycle auth (error_type « auth_cycle »,
+    cf. app/error_noise.py) quand exclude_noise est vrai.
+
+    Les lignes error_type NULL ne sont JAMAIS du bruit : la logique ternaire
+    SQL d'un simple ``!=`` les exclurait à tort, d'où le ``or_(... IS NULL)``.
+    """
+    conditions = list(extra)
+    if exclude_noise:
+        conditions.append(or_(
+            ErrorLog.error_type != ERROR_TYPE_AUTH_CYCLE,
+            ErrorLog.error_type.is_(None),
+        ))
+    return conditions
+
+
+def _noise_count_conditions(*extra):
+    """Conditions du compteur de bruit (auth_cycle) : conditions supplémentaires
+    (période, code, source, chemin) mais JAMAIS le filtre error_type — sinon
+    noise_count vaudrait toujours 0 quand on filtre par type (ruling Task 2)."""
+    return [*extra, ErrorLog.error_type == ERROR_TYPE_AUTH_CYCLE]
+
+
 @router.get("/errors")
 async def get_error_logs(
     page: int = Query(1, ge=1, description="Numéro de page"),
@@ -1512,6 +1537,7 @@ async def get_error_logs(
     source_app: Optional[str] = Query(None, description="Filtrer par application source (X-Slug)"),
     path: Optional[str] = Query(None, description="Filtrer par chemin (contient)"),
     hours: int = Query(24, ge=1, le=168, description="Heures d'historique (max 7 jours)"),
+    exclude_noise: bool = Query(True, description="Masquer le bruit du cycle auth (auth_cycle)"),
     current_user = Depends(get_admin_or_admin_sa),
     db: AsyncSession = Depends(get_db)
 ):
@@ -1523,8 +1549,10 @@ async def get_error_logs(
     
     since = utcnow() - timedelta(hours=hours)
     
-    # Construire la requête
-    query = select(ErrorLog).where(ErrorLog.created_at >= since)
+    # Construire la requête (hors bruit du cycle auth par défaut)
+    query = select(ErrorLog).where(
+        *_error_visibility_conditions(exclude_noise, ErrorLog.created_at >= since)
+    )
     
     if error_code:
         query = query.where(ErrorLog.error_code == error_code)
@@ -1539,6 +1567,21 @@ async def get_error_logs(
     count_query = select(func.count()).select_from(query.subquery())
     result = await db.execute(count_query)
     total = result.scalar()
+    
+    # Bruit masqué : même période et mêmes filtres secondaires (code/source/
+    # chemin) que la requête principale, JAMAIS le filtre error_type (ruling
+    # Task 2 — sinon noise_count vaudrait toujours 0 quand on filtre par type).
+    noise_query = select(func.count(ErrorLog.id)).where(
+        *_noise_count_conditions(ErrorLog.created_at >= since)
+    )
+    if error_code:
+        noise_query = noise_query.where(ErrorLog.error_code == error_code)
+    if source_app:
+        noise_query = noise_query.where(ErrorLog.source_app_slug == source_app)
+    if path:
+        noise_query = noise_query.where(ErrorLog.request_path.ilike(f"%{path}%"))
+    result = await db.execute(noise_query)
+    noise_count = result.scalar() or 0
     
     # Pagination
     offset = (page - 1) * per_page
@@ -1567,6 +1610,8 @@ async def get_error_logs(
         "page": page,
         "per_page": per_page,
         "pages": (total + per_page - 1) // per_page,
+        "noise_count": noise_count,
+        "exclude_noise": exclude_noise,
         "errors": [
             {
                 "id": e.id,
@@ -1595,6 +1640,7 @@ async def get_error_logs(
 @router.get("/errors/stats")
 async def get_error_stats(
     hours: int = Query(24, ge=1, le=168, description="Heures d'historique"),
+    exclude_noise: bool = Query(True, description="Masquer le bruit du cycle auth (auth_cycle)"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -1609,16 +1655,27 @@ async def get_error_stats(
     
     since = utcnow() - timedelta(hours=hours)
     
+    # Même masquage du bruit pour TOUTES les agrégations (total, by_code,
+    # by_type, by_source, top_endpoints, hourly)
+    visibility = _error_visibility_conditions(exclude_noise, ErrorLog.created_at >= since)
+    
     # Total des erreurs
     result = await db.execute(
-        select(func.count(ErrorLog.id)).where(ErrorLog.created_at >= since)
+        select(func.count(ErrorLog.id)).where(*visibility)
     )
     total = result.scalar()
+    
+    # Bruit masqué sur la même période — jamais le filtre exclude_noise, sinon
+    # noise_count vaudrait toujours 0 (ruling Task 2)
+    result = await db.execute(
+        select(func.count(ErrorLog.id)).where(*_noise_count_conditions(ErrorLog.created_at >= since))
+    )
+    noise_count = result.scalar() or 0
     
     # Par code d'erreur
     result = await db.execute(
         select(ErrorLog.error_code, func.count(ErrorLog.id).label('count'))
-        .where(ErrorLog.created_at >= since)
+        .where(*visibility)
         .group_by(ErrorLog.error_code)
         .order_by(func.count(ErrorLog.id).desc())
     )
@@ -1627,7 +1684,7 @@ async def get_error_stats(
     # Par type d'erreur
     result = await db.execute(
         select(ErrorLog.error_type, func.count(ErrorLog.id).label('count'))
-        .where(ErrorLog.created_at >= since)
+        .where(*visibility)
         .group_by(ErrorLog.error_type)
         .order_by(func.count(ErrorLog.id).desc())
     )
@@ -1636,7 +1693,7 @@ async def get_error_stats(
     # Par application source
     result = await db.execute(
         select(ErrorLog.source_app_slug, func.count(ErrorLog.id).label('count'))
-        .where(and_(ErrorLog.created_at >= since, ErrorLog.source_app_slug != None))
+        .where(*visibility, ErrorLog.source_app_slug != None)
         .group_by(ErrorLog.source_app_slug)
         .order_by(func.count(ErrorLog.id).desc())
         .limit(10)
@@ -1646,7 +1703,7 @@ async def get_error_stats(
     # Top endpoints avec erreurs
     result = await db.execute(
         select(ErrorLog.request_path, func.count(ErrorLog.id).label('count'))
-        .where(ErrorLog.created_at >= since)
+        .where(*visibility)
         .group_by(ErrorLog.request_path)
         .order_by(func.count(ErrorLog.id).desc())
         .limit(10)
@@ -1660,15 +1717,24 @@ async def get_error_stats(
             hour_col,
             func.count(ErrorLog.id).label('count')
         )
-        .where(ErrorLog.created_at >= since)
+        .where(*visibility)
         .group_by(hour_col)
         .order_by(hour_col)
     )
-    hourly = [{"hour": r.hour.isoformat() if r.hour else None, "count": r.count} for r in result.all()]
+    hourly = []
+    for r in result.all():
+        # date_trunc (PostgreSQL) rend un datetime ; l'équivalent SQLite des
+        # tests rend une chaîne déjà formatée — sérialiser les deux formes.
+        hour = r.hour
+        hourly.append({
+            "hour": hour.isoformat() if hasattr(hour, "isoformat") else hour,
+            "count": r.count,
+        })
     
     return {
         "period_hours": hours,
         "total": total,
+        "noise_count": noise_count,
         "by_code": by_code,
         "by_type": by_type,
         "by_source_app": by_source,
@@ -1680,6 +1746,7 @@ async def get_error_stats(
 @router.get("/errors/new-count")
 async def get_new_errors_count(
     since: Optional[str] = Query(None, description="ISO timestamp depuis lequel compter les nouvelles erreurs"),
+    exclude_noise: bool = Query(True, description="Masquer le bruit du cycle auth (auth_cycle)"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -1693,7 +1760,7 @@ async def get_new_errors_count(
     if not current_user.is_admin:
         raise HTTPException(status_code=403, detail="Accès admin requis")
     
-    query = select(func.count(ErrorLog.id))
+    query = select(func.count(ErrorLog.id)).where(*_error_visibility_conditions(exclude_noise))
     
     if since:
         try:
@@ -1773,6 +1840,7 @@ async def get_error_detail(
 async def export_errors_csv(
     hours: int = Query(24, ge=1, le=168, description="Heures d'historique"),
     error_code: Optional[int] = Query(None, description="Filtrer par code HTTP"),
+    exclude_noise: bool = Query(True, description="Masquer le bruit du cycle auth (auth_cycle)"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -1787,7 +1855,9 @@ async def export_errors_csv(
     
     since = utcnow() - timedelta(hours=hours)
     
-    query = select(ErrorLog).where(ErrorLog.created_at >= since)
+    query = select(ErrorLog).where(
+        *_error_visibility_conditions(exclude_noise, ErrorLog.created_at >= since)
+    )
     
     if error_code:
         query = query.where(ErrorLog.error_code == error_code)
