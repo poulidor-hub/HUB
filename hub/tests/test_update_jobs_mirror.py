@@ -30,13 +30,14 @@ jamais parler au moteur :
 - moteur injoignable ou hors contrat (EngineUnreachable / EngineError) →
   état inconnu : aucune ligne modifiée, {"unreachable": True}.
 """
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import respx
 from sqlalchemy import select
 
 from app import database as db_module
+from app import update_jobs_mirror as mirror_module
 from app.models import AuditLog, UpdateJob, User, UserMessage
 from app.update_engine import EngineClient
 from app.update_jobs_mirror import (
@@ -1007,3 +1008,130 @@ def test_update_job_approval_columns_at_table_end():
     (ALTER SQLite) — l'ordre create_all doit égaler l'ordre des ALTER."""
     names = list(UpdateJob.__table__.columns.keys())
     assert names[-3:] == ["approval_notified", "refused", "awaiting_since"]
+
+
+# ── Réconciliation des morts-vivants (jobs disparus du moteur) ──────────────
+#
+# Le moteur expire lui-même les attentes de plus de 24 h (`_JOB_EXPIRE_AFTER`,
+# update_serve._expire_waited_jobs) : le job passe `cancelled` puis son
+# journal peut disparaître du disque (sujet supprimé, purge manuelle…). Une
+# fois le job absent du listing, `sync_once` ne le voit JAMAIS plus : la
+# ligne du miroir restait `awaiting_approval` pour toujours — invidable
+# (l'approbation renvoie 404 « job inconnu »). La réconciliation conclut ces
+# lignes avec la sémantique exacte d'une expiration observée : `cancelled`,
+# `refused=False` (une expiration n'est pas un refus humain), verdict
+# `expired`, audit + notification UNE fois — et n'y touche JAMAIS tant que
+# le job est récent (marge de 2 h sur l'expiration moteur : le moteur peut
+# encore conclure lui-même) ou actif (`running` etc. : le moteur les
+# rattrape par `recover_jobs`, conclure ici serait inventer un verdict).
+
+
+def _stale_awaiting_row(now: datetime, **overrides) -> UpdateJob:
+    """Une ligne du miroir en attente d'approbation, plus vieille que le
+    seuil de réconciliation (le moteur expire au bout de 24 h)."""
+    old = now - timedelta(seconds=mirror_module.RECONCILE_AFTER_SECONDS
+                          + timedelta(hours=4).total_seconds())
+    fields = dict(
+        id=JOB_ID, kind="app", subject="exemple-app",
+        state="awaiting_approval", origin="ui", triggered_by="admin",
+        created_at=old, updated_at=old,
+        plan={"versions": {"from": "1.0.0", "to": "1.1.0"}},
+        awaiting_since=old,
+    )
+    fields.update(overrides)
+    return UpdateJob(**fields)
+
+
+async def test_mirror_reconciles_stale_awaiting_job_missing_from_engine(
+        async_session):
+    """Job d'attente stale absent du listing moteur → conclu `cancelled`
+    avec la sémantique d'expiration : `refused=False`, verdict `expired`,
+    `finished_at` daté, audit `update_job_finished` et notification UNE
+    fois, compté dans `finished` du passage."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async_session.add(_stale_awaiting_row(now))
+    await async_session.commit()
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [])   # le moteur ne connaît plus ce job
+        result = await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.state == "cancelled", "la ligne est conclu comme expirée"
+    assert row.refused is False, "une expiration n'est pas un refus humain"
+    assert row.finished_at is not None
+    assert row.verdict is not None and row.verdict.get("reason") == "expired"
+    assert result["finished"] == [JOB_ID]
+    audits = await _audits(async_session)
+    assert len(audits) == 1, "audit update_job_finished UNE fois"
+    assert row.notified is True, "le verdict est notifié comme une expiration"
+
+
+async def test_mirror_keeps_recent_awaiting_job_missing_from_engine(
+        async_session):
+    """Job d'attente RÉCENT absent du listing : JAMAIS réconcilié — le
+    moteur peut encore le conclure lui-même (l'expiration ne frappe qu'à
+    24 h) et un listing tronqué peut le cacher ; conclure ici tuerait un
+    job vivant."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    recent = now - timedelta(hours=1)
+    async_session.add(UpdateJob(
+        id=JOB_ID, kind="app", subject="exemple-app",
+        state="awaiting_approval", origin="ui", triggered_by="admin",
+        created_at=recent, updated_at=recent,
+        plan={"versions": {"from": "1.0.0", "to": "1.1.0"}},
+        awaiting_since=recent))
+    await async_session.commit()
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [])
+        result = await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.state == "awaiting_approval", "un job récent n'est pas touché"
+    assert result["finished"] == []
+
+
+async def test_mirror_never_reconciles_active_running_job_missing_from_engine(
+        async_session):
+    """Un état ACTIF (`running`) absent du listing n'est jamais conclu ici :
+    le moteur le rattrape par `recover_jobs` (reprise après coupure) — la
+    réconciliation ne vise que les états d'attente que le moteur expire."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async_session.add(_stale_awaiting_row(now, state="running", step="switch",
+                                          plan=None, awaiting_since=None))
+    await async_session.commit()
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [])
+        result = await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.state == "running", "un job actif n'est jamais réconcilié"
+    assert result["finished"] == []
+
+
+async def test_mirror_reconciles_only_jobs_absent_from_listing(async_session):
+    """Un job stale MAIS listé par le moteur reste la propriété du moteur :
+    la réconciliation ne conclut que ce que le moteur ne liste plus."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async_session.add(_stale_awaiting_row(now))
+    await async_session.commit()
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [_view(state="awaiting_approval", step=None,
+                                verdict=None)])
+        result = await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.state == "awaiting_approval", "un job listé n'est pas touché"
+    assert result["finished"] == []
+
+
+async def test_mirror_reconciles_stale_interrupted_job_missing_from_engine(
+        async_session):
+    """Tous les états d'attente que le moteur expire sont réconciliables :
+    `interrupted` (reprise après coupure jamais demandée) suivi."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    async_session.add(_stale_awaiting_row(now, state="interrupted",
+                                          awaiting_since=None))
+    await async_session.commit()
+    with respx.mock(assert_all_called=False) as mock:
+        _mock_jobs(mock, [])
+        result = await sync_once(_client(), async_session)
+    row = await async_session.get(UpdateJob, JOB_ID)
+    assert row.state == "cancelled"
+    assert row.refused is False
+    assert result["finished"] == [JOB_ID]
