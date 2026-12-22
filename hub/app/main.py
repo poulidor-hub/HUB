@@ -24,6 +24,7 @@ from app.database import (
     backfill_dns_names,
 )
 from app.outbox import outbox_service
+from app.error_noise import ERROR_TYPE_AUTH_CYCLE, is_auth_cycle_noise, is_ignored_probe_path
 from app.models import User, ErrorLog, AuditLog, utcnow
 from app.auth import get_password_hash, cleanup_expired_tokens, get_current_admin, generate_oidc_sub
 from app.config import get_settings, build_cors_config, get_instance_id
@@ -920,14 +921,18 @@ async def _log_error_to_db(
             # son event errors_acknowledged (routes/audit.py). Import local
             # (pattern health_checker.py:466), best-effort : une panne SSE
             # ne fait jamais échouer la journalisation.
-            try:
-                from app.routes.events import send_to_admins
-                await send_to_admins("audit_updated", {
-                    "action": "new_errors",
-                    "count": 1,
-                })
-            except Exception as sse_error:
-                logger.warning(f"⚠️ Notification audit_updated non délivrée: {sse_error}")
+            # Le bruit du cycle auth n'émet PAS d'audit_updated : le badge
+            # admin ne s'allume plus pour du bruit (l'insertion DB ci-dessus
+            # reste inconditionnelle — docs/DESIGN_LOGS_BRUIT_AUTH.md §2).
+            if error_type != ERROR_TYPE_AUTH_CYCLE:
+                try:
+                    from app.routes.events import send_to_admins
+                    await send_to_admins("audit_updated", {
+                        "action": "new_errors",
+                        "count": 1,
+                    })
+                except Exception as sse_error:
+                    logger.warning(f"⚠️ Notification audit_updated non délivrée: {sse_error}")
             logger.debug(f"📝 Erreur {error_code} loggée: {request.url.path}")
     except Exception as log_error:
         logger.warning(f"⚠️ Erreur lors du logging d'erreur: {log_error}")
@@ -949,6 +954,14 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     # ci-dessus reste sous forme texte dans les deux cas.
     structured_detail = exc.detail if isinstance(exc.detail, (dict, list)) else None
     error_type = _get_error_type(error_code)
+    # Bruit bénin du cycle auth (docs/DESIGN_LOGS_BRUIT_AUTH.md) : un 401 dont
+    # le couple (chemin self-service, message) appartient à la règle reçoit
+    # error_type="auth_cycle" — reste TRACÉ en base, masqué par défaut côté
+    # vues/API (Tasks 2-4). Garde 401 explicite : seuls les 401 peuvent être du
+    # bruit de cycle (« Token révoqué », « Utilisateur non trouvé », tout autre
+    # chemin ou message restent hors règle, cf. app/error_noise.py).
+    if error_code == 401 and is_auth_cycle_noise(str(request.url.path), error_message):
+        error_type = ERROR_TYPE_AUTH_CYCLE
     
     # Logger toutes les erreurs HTTP (4xx et 5xx) sauf :
     # - les 404 sur des paths non-API (scans, robots, favicon → polluent la DB)
@@ -962,6 +975,11 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
             path = str(request.url.path)
             # Ne loguer les 404 que pour les routes API (pas favicon, .env, wp-admin, etc.)
             if not path.startswith("/api/"):
+                should_log = False
+            # Sonde de disponibilité /api/version : bruit en rafale, hors audit
+            # (match EXACT du chemin — /api/version/xyz reste loggé, même
+            # précédent que le 404 hors /api/ ; cf. docs/DESIGN_LOGS_BRUIT_AUTH.md §5).
+            elif is_ignored_probe_path(path):
                 should_log = False
         elif error_code == 401 and str(request.url.path) == "/api/events/stream":
             should_log = False
