@@ -114,7 +114,15 @@ async function loadAuditPageErrors() {
     // Préférence de vue persistée (défaut : bruit du cycle auth masqué).
     // envoyée telle quelle aux fonctions api (showNoise) ; l'API reçoit
     // exclude_noise = !showNoise (inversion dans api.js).
-    const showNoise = localStorage.getItem('errorsShowAuthNoise') === 'true';
+    let showNoise = localStorage.getItem('errorsShowAuthNoise') === 'true';
+    // Type = auth_cycle + bruit masqué = filtres contradictoires côté API
+    // (exclude_noise ET error_type = auth_cycle → table vide garantie).
+    // On montre le bruit pour ce chargement et le switch reflète l'état
+    // effectif (cochage programmatique, sans événement change — pas de
+    // boucle de rechargement ; pattern de showErrorsAuthNoise). La
+    // préférence stockée n'est pas modifiée : au retour de Type = « Tous »,
+    // le prochain chargement la réapplique (switch re-décoché si off).
+    if (errorType === 'auth_cycle') showNoise = true;
     const switchEl = document.getElementById('errorsShowNoise');
     if (switchEl) switchEl.checked = showNoise;
     
