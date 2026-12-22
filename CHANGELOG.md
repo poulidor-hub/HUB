@@ -1,3 +1,21 @@
+## [3.149.1] - 22 décembre 2026
+
+### ⚡ Claim admin JWT : apps désactivées exclues du fallback viewer
+
+- **`hub/app/models.py`** (`get_apps_with_roles_and_workshops`, Règle 2a) :
+  le fallback « viewer » des admins Hub n'injecte plus les apps
+  `is_active=false` dans le claim `apps` du JWT — alignement sur le
+  filtrage AN-2 du claim des service accounts ; le `/launch` les refuse
+  de toute façon (403 « Application désactivée »).
+- **`hub/tests/test_role_default_admin.py`** : nouveau cas
+  `test_admin_pas_de_fallback_sur_app_desactivee` (TDD, rouge prouvé
+  avant fix) ; suite complète 2906 passed / 0 failed.
+- **Effet** : token admin légèrement allégé ; le claim reflète le
+  périmètre réellement listé par le dashboard (apps inactives masquées
+  par défaut). Aucune migration, effet au prochain refresh de token.
+
+---
+
 ## [3.149.0] - 22 décembre 2026
 
 ### ⚡ Feature — bruit du cycle auth masqué par défaut dans les logs d'erreurs HTTP
