@@ -101,6 +101,26 @@ async def test_errors_exclude_noise_false_shows_everything(client, admin_token, 
 
 
 @pytest.mark.asyncio
+async def test_errors_noise_count_ignores_error_type_filter(client, admin_token, seeded_noise_errors):
+    """Ruling Task 2 : noise_count ignore le filtre error_type.
+
+    error_type=authorization (défaut exclude_noise) : la liste ne rend que
+    la 403 (total = 1) mais noise_count reste à 2 — le compteur de bruit ne
+    reçoit JAMAIS le filtre error_type (sinon l'UI afficherait un bandeau
+    « bruit masqué » à 0 et Type = auth_cycle + toggle off donnerait une
+    table vide sans compteur). Ce test verrouille le ruling : il rougit si
+    quelqu'un propage error_type au noise_query de GET /api/audit/errors.
+    """
+    resp = await _get(client, admin_token, "/api/audit/errors?error_type=authorization")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    assert data["total"] == 1
+    assert [e["error_code"] for e in data["errors"]] == [403]
+    assert data["noise_count"] == 2
+
+
+@pytest.mark.asyncio
 async def test_stats_default_excludes_noise(client, admin_token, seeded_noise_errors):
     """Stats : total et by_type hors bruit, noise_count compté à part."""
     resp = await _get(client, admin_token, "/api/audit/errors/stats")
