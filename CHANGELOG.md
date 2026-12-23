@@ -1,3 +1,12 @@
+## [3.154.0] - 24 décembre 2026
+
+### ⚡ Calque de branding client (option A — généré, jamais nos fichiers)
+- Nouveau mécanisme : le client dépose `tokens.client.css`, `favicon.svg`, `logo.svg` dans un dossier `branding/` (gitignore) et lance `bash scripts/build-branding.sh` — les fichiers sont copiés vers `frontend/public/` avec replis par défaut (notre favicon, calque vide). Aucun fichier suivi par git n'est modifié : les mises à jour automatiques passent toujours.
+- `index.html` : `css/tokens.client.css` lié ENTRE `tokens.css` et `style.css` (la cascade écrase nos valeurs sans les changer) ; favicon servi depuis `branding/favicon.svg`.
+- `scripts/build-branding.sh` idempotent (placeholder si absent, défaut si source disparue) ; `.gitignore` complet ; `docs/BRANDING-HUB.md`.
+- Tests : nouveau `test_branding_layer.mjs` (4 scénarios en bac à sable, git status vide vérifié) ; pin du test de fragments ré-épinglé (markup changé volontairement) ; 26 tests front verts ; `check` = 0.
+-
+
 ## [3.153.0] - 24 décembre 2026
 
 ### ⚡ T5 suite — HUBCSS 0.5.0 vendorisé, les 3 dernières variables adoptent leurs tokens
