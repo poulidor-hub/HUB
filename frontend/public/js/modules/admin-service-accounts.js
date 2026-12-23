@@ -274,12 +274,11 @@ async function deleteServiceAccount(id, name) {
     }
 }
 
-function copyToClipboard(elementId) {
-    const input = document.getElementById(elementId);
-    input.select();
-    document.execCommand('copy');
-    showToast('Copié', 'Valeur copiée dans le presse-papier', 'success');
-}
+// copyToClipboard : déplacée dans modules/utils.js — fonction canonique
+// unique (une seule définition servi au navigateur ; les deux définitions
+// concurrentes qui existaient ici et dans admin-docker-scanner.js faisaient
+// que la dernière chargée écrasait l'autre). Contrat : id de champ OU texte
+// direct, cf. tests/test_copy_to_clipboard.mjs.
 
 // ─── SSE m2m_heal : toast discret aux admins ─────────────────────────
 // `m2m_heal` est émis par hub/app/m2m_heal.py (ciblé admins) à chaque

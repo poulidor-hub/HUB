@@ -184,3 +184,70 @@ function noop() {}
 function closeWindow() {
     window.close();
 }
+
+/**
+ * copyToClipboard — fonction canonique UNIQUE (vague 1, 23/12/2026).
+ *
+ * Historique : définie deux fois avec des signatures différentes —
+ * admin-service-accounts.js signature (elementId), admin-docker-scanner.js
+ * signature (text) — la dernière chargée écrasait la première : la modale
+ * des identifiants service account (index.html, data-args="saClientId" /
+ * "saClientSecret") copiait la chaîne littérale « saClientId » au lieu de
+ * la valeur du champ.
+ *
+ * Signature canonique (target) acceptant les deux usages historiques :
+ *  - id d'un champ de formulaire présent dans le DOM (input/textarea) →
+ *    copie de sa VALEUR (modale credentials service account) ;
+ *  - texte direct → copie tel quel (scanner docker, data-arg1 brut pouvant
+ *    contenir retours à la ligne et caractères spéciaux).
+ *
+ * Ambiguïté tranchée : une chaîne qui désigne un champ existant copie la
+ * valeur de ce champ ; sinon elle est traitée comme texte direct.
+ * Clipboard API asynchrone avec repli execCommand (contextes non sécurisés,
+ * permission refusée — comportement de l'ancienne version scanner conservé).
+ * showToast (toasts-modals.js) est résolu au moment de l'appel.
+ */
+async function copyToClipboard(target) {
+    const field = (typeof target === 'string')
+        ? document.getElementById(target)
+        : null;
+    const isField = !!(field && typeof HTMLInputElement !== 'undefined'
+        && (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement));
+    const text = isField ? String(field.value ?? '') : String(target ?? '');
+
+    try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard
+                && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(text);
+        } else {
+            copyToClipboardFallback(text);
+        }
+        showToast('Copié', 'Valeur copiée dans le presse-papier', 'success');
+    } catch (error) {
+        // Clipboard API refusée/indisponible : repli execCommand (ancien
+        // comportement). En cas d'échec du repli aussi, feedback visible.
+        try {
+            copyToClipboardFallback(text);
+            showToast('Copié', 'Valeur copiée dans le presse-papier', 'success');
+        } catch (fallbackError) {
+            console.error('copyToClipboard : copie impossible', fallbackError);
+            showToast('Erreur', 'Copie impossible dans le presse-papier', 'danger');
+        }
+    }
+}
+
+/**
+ * Repli de copyToClipboard : textarea hors écran + execCommand('copy')
+ * (technique de l'ancienne version scanner, conservée).
+ */
+function copyToClipboardFallback(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+}
