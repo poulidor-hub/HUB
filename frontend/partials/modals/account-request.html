@@ -1,0 +1,64 @@
+    <!-- Account Request Modal -->
+    <div class="modal fade" id="accountRequestModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-person-plus me-2"></i>Demande de compte</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="accountRequestForm" data-action="handleAccountRequest" data-args="event">
+                    <div class="modal-body">
+                        <div class="alert alert-info py-2 d-none" id="accountRequestImportantBox">
+                            <i class="bi bi-info-circle me-1"></i>
+                            <strong>Important :</strong> <span id="accountRequestImportantMessage"></span>
+                        </div>
+                        <div class="row g-3">
+                            <div class="col-md-6" id="accountRequestLastNameGroup">
+                                <label for="accountRequestLastName" class="form-label">Nom *</label>
+                                <input type="text" class="form-control" id="accountRequestLastName" required maxlength="100">
+                            </div>
+                            <div class="col-md-6" id="accountRequestFirstNameGroup">
+                                <label for="accountRequestFirstName" class="form-label">Prénom *</label>
+                                <input type="text" class="form-control" id="accountRequestFirstName" required maxlength="100">
+                            </div>
+                        </div>
+                        <div class="mb-3 mt-3 d-none" id="accountRequestEmailGroup">
+                            <label for="accountRequestEmail" class="form-label">Email</label>
+                            <div class="input-group">
+                                <span class="input-group-text"><i class="bi bi-envelope"></i></span>
+                                <input type="email" class="form-control" id="accountRequestEmail" maxlength="100" placeholder="prenom.nom@exemple.com">
+                            </div>
+                        </div>
+                        <div class="mb-3 mt-3">
+                            <label for="accountRequestUsername" class="form-label">Identifiant *</label>
+                            <div class="input-group">
+                                <span class="input-group-text"><i class="bi bi-person"></i></span>
+                                <input type="text" class="form-control" id="accountRequestUsername" required minlength="3" maxlength="50" placeholder="pnom">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="accountRequestPassword" class="form-label">Mot de passe * <small class="text-muted">(min. 8 caractères)</small></label>
+                            <div class="input-group">
+                                <span class="input-group-text"><i class="bi bi-lock"></i></span>
+                                <input type="password" class="form-control" id="accountRequestPassword" required minlength="8">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="accountRequestPasswordConfirm" class="form-label">Confirmer le mot de passe *</label>
+                            <div class="input-group">
+                                <span class="input-group-text"><i class="bi bi-lock-fill"></i></span>
+                                <input type="password" class="form-control" id="accountRequestPasswordConfirm" required minlength="8">
+                            </div>
+                        </div>
+                        <div id="accountRequestError" class="alert alert-danger d-none"></div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-send me-1"></i>Soumettre la demande
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
