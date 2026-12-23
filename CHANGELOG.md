@@ -1,3 +1,11 @@
+## [3.153.0] - 24 décembre 2026
+
+### ⚡ T5 suite — HUBCSS 0.5.0 vendorisé, les 3 dernières variables adoptent leurs tokens
+- `css/tokens.css` vendorisé depuis HUBCSS 0.5.0 (nouveaux tokens `purple #9333ea` / `purple-soft #f3e8ff` / `muted-light #9ca3af` — valeurs = littéraux Hub : rendu inchangé).
+- Adoption des 3 dernières variables du niveau B : `--vpn-purple` → `--hub-color-purple`, `--vpn-purple-bg` → `--hub-color-purple-soft`, `--vpn-gray-light` → `--hub-color-muted-light` (motif alias, replis littéraux exacts) — les écrans VPN et Apps GitHub n'ont plus aucune variable hors tokens.
+- `test_css_tokens.mjs` : verrous `ALIAS_TOKENS_050` (alias + valeur résolue) ; verrous AA existants (4,61 / 4,57) intacts ; 25 tests front verts ; aucun fragment touché (`check` = 0).
+-
+
 ## [3.152.0] - 23 décembre 2026
 
 ### ⚡ T5 niveau B — les variables Hub adoptent les tokens HUBCSS 0.4.0 (écran par écran)
