@@ -7,9 +7,6 @@
 - Non-adoptions sélectives après relecture indépendante : `.cockpit-alert.muted` (littéral `#fffdf7`, couple 4,61:1) et badge VPN « all-on » (littéral `#dcfce7`, 4,57:1) — verrous de test WCAG calculés sur valeurs résolues (ratios exacts + seuil 4,5).
 - `test_css_tokens.mjs` étendu (alias résolus + contrastes calculés) ; 25 tests front verts ; aucun fragment touché (`build_index.py check` = 0) ; page servie inchangée structurellement.
 
-----------------|-------------|
-| **À compléter** | Décrivez les changements de cette version |
-
 ---
 
 ## [3.151.0] - 23 décembre 2026

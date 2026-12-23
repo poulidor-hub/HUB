@@ -15,9 +15,8 @@
     --border-color: var(--hub-color-border, #dee2e6);
 
     /* VPN — palette adoptée sur tokens HUBCSS (T5 niveau B, lot 4, carte
-       §2.1/§2.2) ; replis = littéraux d'origine (palette Tailwind).
-       Restent en littéral, sans token HUBCSS (ruling pilote, hors vague
-       B) : --vpn-purple, --vpn-purple-bg, --vpn-gray-light. */
+       §2.1/§2.2 ; violet/gris clair complétés sur tokens 0.5.0, carte
+       §2.2) ; replis = littéraux d'origine (palette Tailwind). */
     --error:           var(--hub-color-danger, #dc3545);
     --vpn-blue:        var(--hub-color-primary, #2563eb);
     --vpn-blue-bg:     var(--hub-color-primary-soft, #dbeafe);
@@ -25,10 +24,10 @@
     --vpn-amber-bg:    var(--hub-color-warning-soft, #fef3c7);
     --vpn-green:       var(--hub-color-success, #16a34a);
     --vpn-green-bg:    var(--hub-color-success-soft, #dcfce7);
-    --vpn-purple:      #9333ea;
-    --vpn-purple-bg:   #f3e8ff;
+    --vpn-purple:      var(--hub-color-purple, #9333ea);
+    --vpn-purple-bg:   var(--hub-color-purple-soft, #f3e8ff);
     --vpn-gray:        var(--hub-color-muted, #6b7280);
-    --vpn-gray-light:  #9ca3af;
+    --vpn-gray-light:  var(--hub-color-muted-light, #9ca3af);
     --vpn-gray-bg:     var(--hub-color-surface-muted, #f1f5f9);
     --vpn-surface:     var(--hub-color-page, #f8fafc);
     --vpn-border:      var(--hub-color-border, #e2e8f0);
