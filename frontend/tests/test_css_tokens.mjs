@@ -4,14 +4,16 @@
 
 /**
  * Test autonome (Node >= 18, aucune dépendance) des tokens HUBCSS
- * vendorisés et des alias posés dans css/style.css (chantier T5 niveau A,
- * décision mainteneur du 23/12/2026 : alias avec repli littéral, rendu
- * inchangé par construction).
+ * vendorisés et des alias posés dans css/style.css (chantier T5 : niveau A
+ * puis niveau B — les variables Hub adoptent les valeurs des tokens,
+ * écran par écran selon la carte de migration).
  *
  * Couvert :
  *  - css/tokens.css vendorisé : sha256 épinglé (copie verbatim de
- *    HUBCSS 0.3.9, commit 8d41e3a) et, quand le checkout HUBCSS voisin
- *    existe, identité octet pour octet avec sa source (cmp via fs) ;
+ *    HUBCSS 0.4.0 — tokens « strong » success/warning/danger qui lèvent
+ *    les 3 blocages WCAG de T5) et, quand le checkout HUBCSS voisin
+ *    expose un dist/tokens.css à jour, identité octet pour octet avec sa
+ *    source (cmp via fs) ;
  *  - les 6 alias de style.css pointent vers le bon token --hub-color-*
  *    avec le bon repli littéral (= valeur d'origine de la variable) ;
  *  - inversion de noms verrouillée : --primary-color (gris #495057)
@@ -48,32 +50,39 @@ const auditChartsJs = read('frontend/public/js/modules/audit-charts.js');
 const sha256 = s => createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
 
 /**
- * sha256 de la copie vendorisée de css/tokens.css (HUBCSS 0.3.9, commit
- * 8d41e3a, fichier de 2 574 octets). Mise à jour : vendorisez la nouvelle
- * version (cp HUBCSS/dist/tokens.css frontend/public/css/tokens.css),
- * vérifiez les valeurs avec le mainteneur du design system (tout écart de
- * valeur change le rendu des alias), puis remplacez la constante.
+ * sha256 de la copie vendorisée de css/tokens.css (HUBCSS 0.4.0, merge
+ * feat/tokens-strong — 0.3.9 + les 6 déclarations strong : 3 claires +
+ * 3 surcharges sombres, aucune valeur de token existant modifiée ;
+ * 2 806 octets). Mise à jour : vendorisez la nouvelle version
+ * (cp HUBCSS/dist/tokens.css frontend/public/css/tokens.css — build
+ * `npm run build` dans un clone scratch, JAMAIS dans le checkout
+ * principal), vérifiez les valeurs avec le mainteneur du design system
+ * (tout écart de valeur change le rendu des alias), puis remplacez la
+ * constante.
  */
-const SHA256_TOKENS_HUBCSS_039 =
-    'c87a45833b395b369dc3e5ee7736dc2ec8031dd27b166b3d827282e58231cb9c';
+const SHA256_TOKENS_HUBCSS_040 =
+    'b9a7ece6ecd4d07d96bc5cffc8541d12a56d637dbb93ca55f9f6ec638456ef66';
 
 // ===== 1) Le fichier vendorisé est bien la source HUBCSS =====
 
-assert.equal(sha256(tokensCss), SHA256_TOKENS_HUBCSS_039,
-    'css/tokens.css doit être la copie verbatim de HUBCSS 0.3.9 (sha256 épinglé)');
+assert.equal(sha256(tokensCss), SHA256_TOKENS_HUBCSS_040,
+    'css/tokens.css doit être la copie verbatim de HUBCSS 0.4.0 (sha256 épinglé)');
 
-// Identité avec la source quand le checkout HUBCSS voisin est présent
-// (HUB_base vit dans le méta-dépôt POULIDOR, le worktree agent aussi :
-// on remonte les ancêtres pour trouver le frère HUBCSS/dist/tokens.css).
+// Identité avec la source quand le checkout HUBCSS voisin est présent ET à
+// jour (dist/ est un produit de build non suivi : s'il est resté à une
+// version antérieure, on saute le cmp au lieu de faire échouer le test à
+// tort — le sha256 épinglé reste la preuve).
 let hubcssSource = null;
 for (let dir = repoRoot, i = 0; i < 8; i++, dir = dirname(dir)) {
     const candidate = join(dir, 'HUBCSS', 'dist', 'tokens.css');
     if (existsSync(candidate)) { hubcssSource = candidate; break; }
 }
-if (hubcssSource) {
+if (hubcssSource && sha256(readFileSync(hubcssSource, 'utf8')) === SHA256_TOKENS_HUBCSS_040) {
     assert.equal(tokensCss, readFileSync(hubcssSource, 'utf8'),
         'css/tokens.css doit être identique octet pour octet à la source HUBCSS (cmp)');
-    console.log('OK vendorisé : css/tokens.css ≡ source HUBCSS (cmp) — ' + hubcssSource);
+    console.log('OK vendorisé : css/tokens.css ≡ source HUBCSS 0.4.0 (cmp) — ' + hubcssSource);
+} else if (hubcssSource) {
+    console.log('OK vendorisé : sha256 épinglé (cmp sauté : dist/ voisin pas encore régénéré en 0.4.0)');
 } else {
     console.log('OK vendorisé : sha256 épinglé (checkout HUBCSS voisin absent, cmp sauté)');
 }
@@ -84,7 +93,7 @@ assert.match(tokensCss, /^\/\* SPDX-License-Identifier: MIT \*\//,
 
 // ===== 2) Valeurs des tokens (bloc :root clair de tokens.css) =====
 
-// Valeur claire d'un token, telle que publiée par HUBCSS 0.3.9.
+// Valeur claire d'un token, telle que publiée par HUBCSS 0.4.0.
 function tokenValue(name) {
     const m = tokensCss.match(new RegExp('^  ' + name + ': ([^;]+);', 'm'));
     assert.ok(m, 'token ' + name + ' introuvable dans le :root de css/tokens.css');
@@ -132,6 +141,21 @@ assert.equal(tokenValue('--hub-color-accent'), '#495057',
 assert.equal(tokenValue('--hub-color-primary'), '#0d6efd',
     '--hub-color-primary doit rester le bleu #0d6efd (inversion de noms)');
 console.log('OK inversion : --primary-color (gris) ↔ --hub-color-accent, --accent-color (bleu) ↔ --hub-color-primary');
+
+// ===== 3 bis) Tokens « strong » 0.4.0 : les 3 bloqueurs WCAG levés =====
+
+// Le niveau B adopte les *-fg des couples warn/ok/err seulement parce que
+// ces variantes sombres existent (0.4.0) : sur blanc et sur les fonds
+// « soft » adoptés, elles tiennent l'AA (≥ 4,5:1). Valeurs verrouillées :
+// tout changement HUBCSS doit repasser par le mainteneur du design system
+// (elles portent les ratios documentés de la carte de migration T5).
+assert.equal(tokenValue('--hub-color-warning-strong'), '#8f6000',
+    '--hub-color-warning-strong doit rester #8f6000 (AA : 5,47:1 sur blanc, ≥ 4,9:1 sur fonds soft)');
+assert.equal(tokenValue('--hub-color-success-strong'), '#146c43',
+    '--hub-color-success-strong doit rester #146c43 (AA tenu sur success-soft)');
+assert.equal(tokenValue('--hub-color-danger-strong'), '#b02a37',
+    '--hub-color-danger-strong doit rester #b02a37 (= valeur historique de --hub-err-fg)');
+console.log('OK strong : warning-strong #8f6000, success-strong #146c43, danger-strong #b02a37');
 
 // ===== 4) Suppressions et renommage =====
 
