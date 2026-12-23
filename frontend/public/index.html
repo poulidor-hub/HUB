@@ -2489,31 +2489,8 @@
     <!-- @hub:fragment modals/purge -->
     <!-- @hub:endfragment modals/purge -->
 
-    <!-- Rejection Reason Modal -->
-    <div class="modal fade" id="rejectAppModal" tabindex="-1">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header bg-danger text-white">
-                    <h5 class="modal-title"><i class="bi bi-x-circle me-2"></i>Rejeter l'application</h5>
-                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <input type="hidden" id="rejectAppSlug">
-                    <p>Vous êtes sur le point de rejeter l'application <strong id="rejectAppName"></strong>.</p>
-                    <div class="mb-3">
-                        <label class="form-label">Raison du rejet *</label>
-                        <textarea class="form-control" id="rejectAppReason" rows="3" required placeholder="Ex: Application non autorisée, slug incorrect, etc."></textarea>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
-                    <button type="button" class="btn btn-danger" data-action="confirmRejectApp">
-                        <i class="bi bi-x-circle me-1"></i>Rejeter
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
+    <!-- @hub:fragment modals/reject-app -->
+    <!-- @hub:endfragment modals/reject-app -->
 
     <!-- Add/Edit App Modal -->
 
