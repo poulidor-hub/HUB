@@ -1,3 +1,12 @@
+## [3.158.0] - 24 décembre 2026
+
+### ⚡ Tranche 5 — la forme source d'index.html réduite au chrome
+- 8 dernières familles extraites en fragments (attente demande de compte, dashboard, Apps Health, Users 293 l., Préférences, Notifications, composition, détail notification) : **squelette source 1 070 → 321 lignes**, 30 fragments niveau 1 + 12 imbriqués — plus aucune vue/modale dans la forme source.
+- Page assemblée servie **octet-identique** (preuve par reconstruction + cmp/sha256 indépendants) — aucun changement de rendu.
+- Outillage : épinglage du squelette à 30 fragments dans le test de fragments ; la ronde `collapse`/`build` rejouée et prouvée en sandbox par la relecture indépendante.
+- 28 tests front verts ; `check` = 0 (cohérence partials ↔ page prouvée).
+-
+
 ## [3.157.0] - 24 décembre 2026
 
 ### ⚡ Sessions résilientes — un redémarrage de l'API ne déconnecte plus
