@@ -41,7 +41,7 @@ globalThis.HubEvents = globalThis.HubEvents
 ;globalThis.__updatesCenterTest = { rollbackConfirmText, mapRollbackStatus,
     jobKindLabel, appUpdateRows, historyRows, jobVerdictMessage,
     mapJobView, pollShouldRun, stepTimings, semverGt, checkStale,
-    pendingRows, refusedRows, planActionError,
+    pendingRows, refusedRows, planActionError, normVersion,
     // Rouge (avant implémentation) : typeof → undefined, jamais une
     // ReferenceError au chargement du shim (plan 2026-12-18, Task 3).
     pickReattachCandidate: (typeof pickReattachCandidate !== 'undefined')
@@ -60,6 +60,13 @@ for (const [name, fn] of Object.entries(t)) {
 globalThis.escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 globalThis.escapeAttr = globalThis.escapeHtml;
+// Stub icônes + boîte DOM minimale (aucune dépendance) : renderCenterApps
+// écrit box.innerHTML — les assertions lisent la chaîne HTML produite.
+globalThis.hubIcon = (name, cls) => '<i data-icon="' + name + '"></i>';
+const appsBox = { innerHTML: '', querySelector: () => null };
+globalThis.document = {
+    getElementById: (id) => (id === 'updatesCenterApps' ? appsBox : null),
+};
 const centerModulePath = join(
     dirname(fileURLToPath(import.meta.url)),
     '..', 'public', 'js', 'modules', 'updates-center.js'
@@ -70,7 +77,11 @@ const centerModulePath = join(
     + `
 ;globalThis.__updatesCenterLoad = { loadUpdatesCenter,
     setLoadInFlight: (v) => { ucLoadInFlight = v; },
-    ucNormVer, ucLagChipHtml };`
+    ucNormVer, ucLagChipHtml,
+    renderCenterApps, updateCenterApp,
+    setRows: function (apps, jobs, checks, rollback) {
+        ucApps = apps; ucJobs = jobs; ucChecks = checks; ucRollback = rollback; },
+    setWatch: function (fn) { watchCenterJob = fn; } };`
 );
 const uc = globalThis.__updatesCenterLoad;
 
@@ -639,9 +650,135 @@ assert.equal(t.pickReattachCandidate([]), null, 'aucun actif → null');
 assert.equal(t.pickReattachCandidate([null]), null, 'entrées nulles écartées');
 assert.equal(t.pickReattachCandidate(null), null, 'entrée non array → null');
 
+// ===== Bouton « Rebuild » sur les lignes « rebuild requis » =====
+//
+// (spec 2026-12-23) rebuildRequired : état ok ET running_version présente
+// ET versions normalisées DIFFÉRENTES (même normalisation que le chip —
+// normVersion, aide partagée model/center). Sur une telle ligne, le
+// rendu libelle le bouton « Rebuild » (même data-action) et le clic
+// soumet POST /rebuild ; sans écart, le bouton « Mettre à jour » est
+// inchangé et le clic passe par le chemin historique.
+
+// Ligne avec chip : état ok, running_version 1.16.1 ≠ fiche 1.16.2.
+const lagRows = t.appUpdateRows(
+    [fiche({ slug: 'alpha', name: 'Alpha', version: '1.16.2' })],
+    [],
+    { alpha: { update_available: false, latest_version: '1.16.2',
+               running_version: '1.16.1' } },
+    {});
+assert.equal(lagRows[0].state.key, 'ok');
+assert.equal(lagRows[0].runningVersion, '1.16.1');
+assert.equal(lagRows[0].rebuildRequired, true,
+    'état ok + versions normalisées différentes → rebuild requis');
+
+// Égalité normalisée (préfixe v) : même code, pas de rebuild.
+const sameRows = t.appUpdateRows(
+    [fiche({ slug: 'alpha', name: 'Alpha', version: 'v1.16.2' })],
+    [],
+    { alpha: { update_available: false, running_version: '1.16.2' } },
+    {});
+assert.equal(sameRows[0].rebuildRequired, false,
+    'égalité normalisée (v1.16.2 == 1.16.2) → pas de rebuild');
+
+// running_version null (app arrêtée / sonde muette) : jamais de rebuild —
+// le bouton n'apparaît qu'en état ok avec versions différentes.
+const stoppedRows = t.appUpdateRows(
+    [fiche({ slug: 'alpha', name: 'Alpha', version: '1.16.2' })],
+    [],
+    { alpha: { update_available: false, running_version: null } },
+    {});
+assert.equal(stoppedRows[0].rebuildRequired, false,
+    'running_version null → pas de rebuild (Review Focus 4)');
+
+// Hors état ok (update disponible) : pas de rebuild — la mise à jour est
+// le bon remède, le bouton garde son libellé historique.
+const updLagRows = t.appUpdateRows(
+    [fiche({ slug: 'alpha', name: 'Alpha', version: '1.0.0' })],
+    [],
+    { alpha: { update_available: true, latest_version: '1.1.0',
+               running_version: '0.9.0' } },
+    {});
+assert.equal(updLagRows[0].state.key, 'update');
+assert.equal(updLagRows[0].rebuildRequired, false,
+    'hors état ok → jamais rebuildRequired');
+
+// Aide partagée : la normalisation du chip vit UNE fois (updates-model.js),
+// updates-center.js délègue — les assertions ucNormVer plus haut verrouillent
+// le pont (alias), normVersion est testable directement.
+assert.equal(t.normVersion(' v2.3.4 '), '2.3.4');
+assert.equal(t.normVersion(null), '');
+
+// ── « rebuild button on lag row » ──
+// Rendu : un seul bouton d'action, libellé « Rebuild », même
+// data-action="updateCenterApp", title verbatim de la spec.
+uc.setRows(
+    [fiche({ slug: 'alpha', name: 'Alpha', version: '1.16.2' })],
+    [],
+    { alpha: { update_available: false, latest_version: '1.16.2',
+               running_version: '1.16.1' } },
+    {});
+uc.renderCenterApps();
+const lagHtml = appsBox.innerHTML;
+assert.equal(
+    (lagHtml.match(/data-action="updateCenterApp"/g) || []).length, 1,
+    'un seul bouton d\'action sur la ligne (pas de double soumission)');
+assert.ok(lagHtml.includes('>Rebuild</button>'),
+    'bouton libellé « Rebuild » sur la ligne avec chip');
+assert.ok(
+    lagHtml.includes('title="Reconstruit les conteneurs sur le code déjà installé"'),
+    'title verbatim : « Reconstruit les conteneurs sur le code déjà installé »');
+assert.ok(lagHtml.includes('rebuild requis'),
+    'le chip « rebuild requis » reste affiché sur la ligne');
+
+// Clic : POST /rebuild — submitAppUpdate NE DOIT PAS partir, puis
+// watchCenterJob inchangé nourri de la vue 202 (plan → approbation).
+let rebuildCalled = null;
+let updateCalled = null;
+let watched = null;
+globalThis.api = {
+    rebuildApp: async (slug) => { rebuildCalled = slug; return { id: 'r1' }; },
+    submitAppUpdate: async (slug) => { updateCalled = slug; return { id: 'u1' }; },
+};
+uc.setWatch(function (view) { watched = view; return view; });
+await uc.updateCenterApp('alpha');
+assert.equal(rebuildCalled, 'alpha',
+    'ligne rebuildRequired → POST /rebuild au clic');
+assert.equal(updateCalled, null,
+    'submitAppUpdate ne doit PAS être appelé (already_up_to_date court-circuiterait)');
+assert.deepEqual(watched, { id: 'r1' },
+    'watchCenterJob inchangé, nourri de la vue rendue par le POST');
+
+// ── « update button kept without lag » ──
+// Sans écart (running_version absente) : bouton « Mettre à jour » inchangé,
+// aucun bouton Rebuild ; le clic passe par le chemin historique.
+uc.setRows(
+    [fiche({ slug: 'alpha', name: 'Alpha', version: '1.16.2' })],
+    [],
+    { alpha: { update_available: false, latest_version: '1.16.2' } },
+    {});
+uc.renderCenterApps();
+const plainHtml = appsBox.innerHTML;
+assert.ok(plainHtml.includes('>Mettre à jour</button>'),
+    'sans écart : bouton « Mettre à jour » inchangé');
+assert.ok(!plainHtml.includes('>Rebuild</button>'),
+    'sans écart : aucun bouton Rebuild');
+assert.ok(!plainHtml.includes('rebuild requis'),
+    'sans écart : pas de chip (comportement verrouillé par le test chip)');
+rebuildCalled = null;
+updateCalled = null;
+watched = null;
+await uc.updateCenterApp('alpha');
+assert.equal(updateCalled, 'alpha',
+    'sans écart : le clic garde le chemin historique submitAppUpdate');
+assert.equal(rebuildCalled, null, 'sans écart : jamais POST /rebuild');
+assert.deepEqual(watched, { id: 'u1' },
+    'suivi inchangé sur le chemin historique');
+
 console.log('updates-center.mjs : tout est vert (rollbackConfirmText exact §13, mapRollbackStatus, '
     + 'jobKindLabel, appUpdateRows, historyRows, pendingRows/refusedRows/planActionError, '
     + 'jobVerdictMessage, stepTimings §15, '
     + 'semverGt + checkStale — gardes downgrade/périmé, engine fait foi, '
     + 'loadUpdatesCenter → Promise sur tous les chemins, '
-    + 'pickReattachCandidate — ré-attachement élargi à tout job actif)');
+    + 'pickReattachCandidate — ré-attachement élargi à tout job actif, '
+    + 'bouton Rebuild sur les lignes « rebuild requis » — rebuildRequired, '
+    + 'POST /rebuild au clic, Mettre à jour inchangé sans écart)');
