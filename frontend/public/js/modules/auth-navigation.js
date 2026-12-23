@@ -396,6 +396,11 @@ function showPage(page) {
             }
             document.getElementById('auditSection').classList.remove('d-none');
             document.getElementById('navAudit')?.classList.add('active');
+            // echarts.min.js est chargé à la demande (~333 Ko gzip, une seule
+            // fois par session, promesse mémoïsée dans audit-charts.js) :
+            // déclenché ICI en premier, en parallèle des appels API — les
+            // rendus de graphes attendent la promesse (audit-page.js).
+            if (typeof ensureAuditEcharts === 'function') ensureAuditEcharts();
             loadAuditPageData();
             break;
         case 'users':

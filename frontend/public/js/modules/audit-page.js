@@ -20,6 +20,30 @@ let uptimeSelectedDate = new Date().toISOString().split('T')[0]; // UTC
 let uptimeUsersLoaded = false;
 let uptimeUsers = []; // liste triée alphabétiquement, chargée une fois (api.getUsers)
 
+// ─── Graphes echarts : chargement à la demande + références tardives ───────
+// echarts.min.js n'est plus chargé pour tous les visiteurs (tag retiré
+// d'index.html, ~333 Ko gzip) : le téléchargement est déclenché à l'entrée
+// sur la vue Audit (showPage, auth-navigation.js) et mémoïsé une seule fois
+// (ensureAuditEcharts, audit-charts.js). Conséquences câblées ici :
+//   - chaque rendu de graphe attend la promesse du loader AVANT d'initialiser ;
+//   - les dispose passent par disposeAuditCharts (garde typeof) — aucune
+//     référence à un symbole exécutée avant le chargement des modules
+//     (risques B2 b/c, task-t4-actions-map.md §4). USAGE_EMPTY_MSG reste une
+//     dépendance d'ordre (audit-charts.js chargé synchroniquement avant ce
+//     fichier, bloc <script> inchangé) — minimalisme assumé, documenté.
+function auditChartsReady() {
+    if (typeof ensureAuditEcharts !== 'function') {
+        // audit-charts.js absent (échec réseau du script) : vue dégradée
+        // sans graphe plutôt qu'un ReferenceError.
+        return Promise.reject(new Error('audit-charts.js indisponible'));
+    }
+    return ensureAuditEcharts();
+}
+
+function disposeAuditCharts(containerIds) {
+    if (typeof usageChartsDispose === 'function') usageChartsDispose(containerIds);
+}
+
 function uptimeFmtDuration(seconds) {
     const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60);
     return h > 0 ? `${h} h ${String(m).padStart(2, '0')}` : `${m} min`;
@@ -81,14 +105,18 @@ async function loadAuditPageOverview() {
         // immédiatement, le graphique arrive dès que sa réponse revient.
         // (Un simple .catch dans Promise.all ne suffit pas : l'await attend
         // la plus lente des requêtes et retarde toute la vue d'ensemble.)
-        api.getUsageHeatmap(days).then(heatmap => {
-            // Période changée entre-temps : réponse périmée, on ignore
-            const cur = parseInt(document.getElementById('auditPeriodPage')?.value || 7);
-            if (cur !== days) return;
-            if (heatmap && (heatmap.days || []).length) {
-                renderUsageHeatmap('auditHeatmapChart', heatmap);
-            }
-        }).catch(() => { /* heatmap optionnelle */ });
+        // echarts est chargé à la demande : le rendu attend aussi le loader
+        // (promesse mémoïsée) ; le test de péremption est refait APRÈS pour
+        // ne pas dessiner une période abandonnée pendant le téléchargement.
+        api.getUsageHeatmap(days).then(heatmap =>
+            auditChartsReady().then(() => {
+                const cur = parseInt(document.getElementById('auditPeriodPage')?.value || 7);
+                if (cur !== days) return; // période changée entre-temps : réponse périmée
+                if (heatmap && (heatmap.days || []).length) {
+                    renderUsageHeatmap('auditHeatmapChart', heatmap);
+                }
+            })
+        ).catch(() => { /* heatmap optionnelle ou echarts indisponible */ });
     } catch (error) {
         console.error('Erreur chargement audit:', error);
         showToast('Erreur', "Impossible de charger les données d'audit", 'danger');
@@ -588,7 +616,12 @@ async function showPageAppAuditDetail(appSlug) {
         // Graphiques d'usage + records
         const usageApp = usageStats && (usageStats.apps || []).find(a => a.slug === appSlug);
         if (usageApp) {
-            renderAppUsageChart('pageAppUsageChart', usageApp);
+            // echarts à la demande : le rendu attend le loader ; si l'utilisateur
+            // a changé d'app entre-temps, on n'écrase pas avec une fiche périmée
+            auditChartsReady().then(() => {
+                if (pageAuditCurrentAppSlug !== appSlug) return;
+                renderAppUsageChart('pageAppUsageChart', usageApp);
+            }).catch(() => { /* echarts indisponible : détail sans graphe */ });
             const r = usageApp.records || {};
             const recFmtDate = (iso) => iso ? formatDateTime(iso) : '-';
             document.getElementById('pageAppRecordsRow').innerHTML =
@@ -600,7 +633,7 @@ async function showPageAppAuditDetail(appSlug) {
                 auditKpiCard('#f1f3f5', '#6c757d', 'bi-arrows-collapse', `${r.min ?? 0} / σ ${r.stddev ?? 0}`, 'Min / Écart-type', '');
         } else {
             document.getElementById('pageAppRecordsRow').innerHTML = '';
-            usageChartDispose('pageAppUsageChart');
+            disposeAuditCharts(['pageAppUsageChart']);
             document.getElementById('pageAppUsageChart').innerHTML =
                 `<div class="usage-empty"><i class="bi bi-activity"></i>${USAGE_EMPTY_MSG}</div>`;
         }
@@ -1235,7 +1268,11 @@ async function loadAuditPageUptime() {
     if (!uptimeSelectedUserId) return;
 
     try {
-        const data = await api.getUserUsage(uptimeSelectedUserId, uptimeSelectedDate);
+        // Snapshot : le rendu post-loader n'écrase pas si la sélection a changé
+        // pendant le téléchargement d'echarts (première ouverture de l'onglet)
+        const userId = uptimeSelectedUserId;
+        const date = uptimeSelectedDate;
+        const data = await api.getUserUsage(userId, date);
 
         const kpiRow = document.getElementById('uptimeKpiRow');
         const totalMin = Math.round((data.day_total_seconds || 0) / 60);
@@ -1249,10 +1286,13 @@ async function loadAuditPageUptime() {
         document.getElementById('uptimeTimelineChart').classList.toggle('d-none', !hasData);
         document.getElementById('uptimeTimelineEmpty').classList.toggle('d-none', hasData);
         if (hasData) {
-            renderUserDayTimeline('uptimeTimelineChart', data);
-            renderUserDayBreakdown('uptimeBreakdownChart', data);
+            auditChartsReady().then(() => {
+                if (uptimeSelectedUserId !== userId || uptimeSelectedDate !== date) return;
+                renderUserDayTimeline('uptimeTimelineChart', data);
+                renderUserDayBreakdown('uptimeBreakdownChart', data);
+            }).catch(() => { /* echarts indisponible : uptime sans graphe */ });
         } else {
-            usageChartsDispose(['uptimeTimelineChart', 'uptimeBreakdownChart']);
+            disposeAuditCharts(['uptimeTimelineChart', 'uptimeBreakdownChart']);
         }
     } catch (error) {
         if (error && error.status === 403) {
@@ -1295,11 +1335,11 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('hidden.bs.tab', (e) => {
             const target = e.target.getAttribute('data-bs-target');
             if (target === '#auditPageUptime') {
-                usageChartsDispose(['uptimeTimelineChart', 'uptimeBreakdownChart']);
+                disposeAuditCharts(['uptimeTimelineChart', 'uptimeBreakdownChart']);
                 if (uptimePollTimer) { clearInterval(uptimePollTimer); uptimePollTimer = null; }
             }
-            if (target === '#auditPageApps') usageChartsDispose(['pageAppUsageChart']);
-            if (target === '#auditPageOverview') usageChartsDispose(['auditHeatmapChart']);
+            if (target === '#auditPageApps') disposeAuditCharts(['pageAppUsageChart']);
+            if (target === '#auditPageOverview') disposeAuditCharts(['auditHeatmapChart']);
         });
         btn.addEventListener('shown.bs.tab', (e) => {
             const target = e.target.getAttribute('data-bs-target');
