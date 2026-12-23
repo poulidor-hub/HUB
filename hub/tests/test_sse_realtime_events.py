@@ -488,7 +488,6 @@ def vpn_temp_dir(monkeypatch):
 def mock_keypair(monkeypatch):
     """Mock wg genkey/pubkey (pattern test_vpn.mock_keypair)."""
     import app.routes.vpn as vpn_mod
-    import subprocess as _subprocess
     original_run = vpn_mod.subprocess.run
 
     def fake_run(cmd, *args, **kwargs):
@@ -508,7 +507,6 @@ def mock_keypair(monkeypatch):
         return original_run(cmd, *args, **kwargs)
 
     monkeypatch.setattr(vpn_mod.subprocess, "run", fake_run)
-    monkeypatch.setattr(_subprocess, "run", original_run)  # no-op garde
     return fake_run
 
 
