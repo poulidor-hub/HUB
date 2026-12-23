@@ -74,13 +74,13 @@ const partialsDir = join(repoRoot, 'frontend', 'partials');
 
 /**
  * sha256 de la page assemblée APRÈS normalisation des versions (?v= et
- * badge navbar → « @ ») — point de référence : page 3.153.0 avec le calque
- * de branding client dans le head (favicon → branding/favicon.svg + link
- * css/tokens.client.css, branche feat/branding-hub du 23/12/2026).
+ * badge navbar → « @ ») — point de référence : page 3.154.0 avec le hook
+ * des textes de marque <span id="brandName">Hub</span> dans la navbar
+ * (branche feat/branding-texts du 23/12/2026, cf. docs/BRANDING-HUB.md).
  * Procédure de mise à jour délibérée : voir en-tête.
  */
 const SHA256_PAGE_NORMALISEE =
-    '8d1c8cb2bad2c0f5fb95d601e7dc9628ff266f76ef1e0916cb1df4aa506e161e';
+    '2ecee6896e398f87ef39d1f9eca01a1004161230e4e430c155faf140e6935b5c';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 

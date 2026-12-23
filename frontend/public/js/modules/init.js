@@ -27,8 +27,39 @@ async function updateHubVersionBadge() {
     }
 }
 
+/**
+ * Applique les textes de marque client — branding/branding.json, déploié
+ * par scripts/build-branding.sh (cf. docs/BRANDING-HUB.md) :
+ *   - { "name": "…" }   → remplace le nom affiché dans la navbar
+ *     (#brandName ; le texte statique de index.html reste le fallback) ;
+ *   - { "title": "…" }  → remplace le titre de la page (document.title).
+ * Clés optionnelles et indépendantes : une clé absente, vide ou non
+ * textuelle laisse le texte par défaut du Hub en place. Fetch silencieux :
+ * sans branding.json (cas nominal, 404) ou en cas d'erreur réseau/JSON, on
+ * ignore et on garde les textes d'origine — ni blocage du boot (appel
+ * fire-and-forget ci-dessous), ni bruit en console.
+ */
+async function applyBrandingTexts() {
+    try {
+        const resp = await fetch('branding/branding.json', { signal: AbortSignal.timeout(3000) });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const name = typeof data?.name === 'string' ? data.name.trim() : '';
+        const title = typeof data?.title === 'string' ? data.title.trim() : '';
+        if (name) {
+            const brand = document.getElementById('brandName');
+            if (brand) brand.textContent = name;
+        }
+        if (title) document.title = title;
+    } catch (error) {
+        // branding.json non déployé (cas nominal) ou erreur réseau/JSON :
+        // les textes par défaut du Hub restent affichés — rien à signaler.
+    }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     updateHubVersionBadge();
+    applyBrandingTexts();
 
     // Initialize Bootstrap components
     // (La modale appFormModal n'existe plus — fiche v6 : son formulaire est

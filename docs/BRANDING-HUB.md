@@ -4,10 +4,10 @@
 # Branding du Hub — calque client « généré, jamais nos fichiers »
 
 **Décision mainteneur du 23/12/2026 (option A).** Un client peut remplacer le
-favicon, le logo et le calque de couleurs du Hub **sans qu'aucun fichier suivi
-par git ne soit modifié** : les mises à jour automatiques (`git pull`,
-`update hub`) ne sont jamais cassées, et le dépôt ne contient aucune valeur
-cliente.
+favicon, le logo, le calque de couleurs et les textes de marque (nom affiché
+dans la navbar, titre de page) du Hub **sans qu'aucun fichier suivi par git
+ne soit modifié** : les mises à jour automatiques (`git pull`, `update hub`)
+ne sont jamais cassées, et le dépôt ne contient aucune valeur cliente.
 
 ## Principe
 
@@ -26,6 +26,8 @@ cliente.
 #                                   HUBCSS — produit par npm run build:client)
 #      branding/favicon.svg         favicon (optionnel — sinon favicon Hub)
 #      branding/logo.svg            logo (optionnel — aucun défaut)
+#      branding/branding.json       textes de marque (optionnel — cf.
+#                                   section « Textes » ci-dessous)
 # 2. Générer le calque :
 bash scripts/build-branding.sh
 # 3. Reconstruire l'image frontend et redémarrer :
@@ -39,6 +41,45 @@ make build && make up-prod
 | `tokens.client.css` | `css/tokens.client.css` | placeholder minimal `/* calque client — vide */` |
 | `favicon.svg` | `branding/favicon.svg` | copie du favicon par défaut (`public/favicon.svg`) |
 | `logo.svg` | `branding/logo.svg` | rien (un logo déployé par un run précédent est supprimé) |
+| `branding.json` | `branding/branding.json` | rien (une copie déployée par un run précédent est supprimée — textes d'origine) |
+
+## Textes de marque (`branding/branding.json`)
+
+Fichier **optionnel**, objet JSON à deux clés indépendantes :
+
+| Clé | Effet | Défaut (absent/vide/non textuel) |
+|---|---|---|
+| `name` | remplace le nom affiché dans la navbar (`#brandName`) | « Hub » (texte statique de `index.html`) |
+| `title` | remplace le titre de la page / de l'onglet (`document.title`) | « Hub - Portail d'Applications » |
+
+Application au boot par `frontend/public/js/modules/init.js`
+(`applyBrandingTexts()`) : fetch silencieux de `branding/branding.json`
+(fire-and-forget au `DOMContentLoaded`, timeout 3 s). Sans fichier déployé
+(cas nominal d'un Hub non brandé, 404), en cas d'erreur réseau ou de JSON
+invalide : les textes par défaut restent en place — le boot n'est jamais
+bloqué et la console ne hurle jamais.
+
+Exemple de `branding.json` complet, réunissant l'ensemble du calque client
+(les couleurs et images, elles, restent des fichiers séparés) :
+
+```bash
+branding/
+├── tokens.client.css   # calque de couleurs (fourni par l'équipe HUBCSS)
+├── favicon.svg         # favicon client (optionnel)
+├── logo.svg            # logo client (optionnel)
+└── branding.json       # textes de marque (optionnel)
+```
+
+```json
+{
+  "name": "ACME",
+  "title": "ACME - Portail d'Applications"
+}
+```
+
+Retirer `branding.json` de `branding/` puis relancer le générateur remet
+les textes d'origine (la copie déployée est supprimée — même règle
+« retrait si source disparue » que le logo).
 
 ## Côté page (`frontend/public/index.html`)
 
@@ -56,4 +97,5 @@ calque suit les bumps sans intervention.
 `/frontend/public/css/tokens.client.css`. Un `git status` reste donc propre
 avant et après génération ; rien de ce que dépose le client n'entre jamais
 dans un commit ou une release. Vérifié par `frontend/tests/test_branding_layer.mjs`
-(générateur testé en bac à sable, jamais dans le dépôt).
+et `frontend/tests/test_branding_texts.mjs` (générateur testé en bac à
+sable, jamais dans le dépôt).
