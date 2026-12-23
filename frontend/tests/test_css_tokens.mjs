@@ -10,11 +10,11 @@
  *
  * Couvert :
  *  - css/tokens.css vendorisé : sha256 épinglé (copie verbatim de
- *    HUBCSS 0.4.0 — tokens « strong » success/warning/danger qui lèvent
- *    les 3 blocages WCAG de T5) et, quand le checkout HUBCSS voisin
- *    expose un dist/tokens.css à jour, identité octet pour octet avec sa
- *    source (cmp via fs) ;
- *  - les 6 alias de style.css pointent vers le bon token --hub-color-*
+ *    HUBCSS 0.5.0 — les strong 0.4.0 + les teintes purple,
+ *    purple-soft et muted-light 0.5.0) et, quand le checkout HUBCSS
+ *    voisin expose un dist/tokens.css à jour, identité octet pour octet
+ *    avec sa source (cmp via fs) ;
+ *  - les alias de style.css pointent vers le bon token --hub-color-*
  *    avec le bon repli littéral (= valeur d'origine de la variable) ;
  *  - inversion de noms verrouillée : --primary-color (gris #495057)
  *    ↔ --hub-color-accent et --accent-color (bleu #0d6efd)
@@ -56,23 +56,23 @@ const auditChartsJs = read('frontend/public/js/modules/audit-charts.js');
 const sha256 = s => createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
 
 /**
- * sha256 de la copie vendorisée de css/tokens.css (HUBCSS 0.4.0, merge
- * feat/tokens-strong — 0.3.9 + les 6 déclarations strong : 3 claires +
- * 3 surcharges sombres, aucune valeur de token existant modifiée ;
- * 2 806 octets). Mise à jour : vendorisez la nouvelle version
- * (cp HUBCSS/dist/tokens.css frontend/public/css/tokens.css — build
- * `npm run build` dans un clone scratch, JAMAIS dans le checkout
+ * sha256 de la copie vendorisée de css/tokens.css (HUBCSS 0.5.0, merge
+ * 993ca09 — 0.4.0 + les 6 déclarations purple/purple-soft/muted-light :
+ * 3 claires + 3 surcharges sombres, aucune valeur de token existant
+ * modifiée ; 3 012 octets). Mise à jour : vendorisez la nouvelle
+ * version (cp HUBCSS/dist/tokens.css frontend/public/css/tokens.css —
+ * build `npm run build` dans un clone scratch, JAMAIS dans le checkout
  * principal), vérifiez les valeurs avec le mainteneur du design system
  * (tout écart de valeur change le rendu des alias), puis remplacez la
  * constante.
  */
-const SHA256_TOKENS_HUBCSS_040 =
-    'b9a7ece6ecd4d07d96bc5cffc8541d12a56d637dbb93ca55f9f6ec638456ef66';
+const SHA256_TOKENS_HUBCSS =
+    'aa7dccb28dad217bc41871607895e37f6ccce3b3f6d64738b4bd3cfd2977f2bf';
 
 // ===== 1) Le fichier vendorisé est bien la source HUBCSS =====
 
-assert.equal(sha256(tokensCss), SHA256_TOKENS_HUBCSS_040,
-    'css/tokens.css doit être la copie verbatim de HUBCSS 0.4.0 (sha256 épinglé)');
+assert.equal(sha256(tokensCss), SHA256_TOKENS_HUBCSS,
+    'css/tokens.css doit être la copie verbatim de HUBCSS 0.5.0 (sha256 épinglé)');
 
 // Identité avec la source quand le checkout HUBCSS voisin est présent ET à
 // jour (dist/ est un produit de build non suivi : s'il est resté à une
@@ -83,12 +83,12 @@ for (let dir = repoRoot, i = 0; i < 8; i++, dir = dirname(dir)) {
     const candidate = join(dir, 'HUBCSS', 'dist', 'tokens.css');
     if (existsSync(candidate)) { hubcssSource = candidate; break; }
 }
-if (hubcssSource && sha256(readFileSync(hubcssSource, 'utf8')) === SHA256_TOKENS_HUBCSS_040) {
+if (hubcssSource && sha256(readFileSync(hubcssSource, 'utf8')) === SHA256_TOKENS_HUBCSS) {
     assert.equal(tokensCss, readFileSync(hubcssSource, 'utf8'),
         'css/tokens.css doit être identique octet pour octet à la source HUBCSS (cmp)');
-    console.log('OK vendorisé : css/tokens.css ≡ source HUBCSS 0.4.0 (cmp) — ' + hubcssSource);
+    console.log('OK vendorisé : css/tokens.css ≡ source HUBCSS 0.5.0 (cmp) — ' + hubcssSource);
 } else if (hubcssSource) {
-    console.log('OK vendorisé : sha256 épinglé (cmp sauté : dist/ voisin pas encore régénéré en 0.4.0)');
+    console.log('OK vendorisé : sha256 épinglé (cmp sauté : dist/ voisin pas encore régénéré en 0.5.0)');
 } else {
     console.log('OK vendorisé : sha256 épinglé (checkout HUBCSS voisin absent, cmp sauté)');
 }

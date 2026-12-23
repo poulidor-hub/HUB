@@ -11,6 +11,7 @@
   --hub-color-border: #dee2e6;
   --hub-color-text: #212529;
   --hub-color-muted: #6c757d;
+  --hub-color-muted-light: #9ca3af;
   --hub-color-primary: #0d6efd;
   --hub-color-primary-strong: #0a58ca;
   --hub-color-primary-soft: #e6f0fd;
@@ -26,6 +27,8 @@
   --hub-color-warning: #ffc107;
   --hub-color-warning-strong: #8f6000;
   --hub-color-warning-soft: #fff9e6;
+  --hub-color-purple: #9333ea;
+  --hub-color-purple-soft: #f3e8ff;
   --hub-color-highlight-bg: #fef08a;
 
   --hub-space-1: 4px;
@@ -76,6 +79,7 @@
   --hub-color-border: #3a4047;
   --hub-color-text: #e9ecef;
   --hub-color-muted: #adb5bd;
+  --hub-color-muted-light: #ced4da;
   --hub-color-primary: #6ea8fe;
   --hub-color-primary-strong: #8bb9fe;
   --hub-color-primary-soft: #0d1b33;
@@ -91,5 +95,7 @@
   --hub-color-warning: #fbbf24;
   --hub-color-warning-strong: #ffda6a;
   --hub-color-warning-soft: #3d2e02;
+  --hub-color-purple: #c084fc;
+  --hub-color-purple-soft: #2a1245;
   --hub-color-highlight-bg: #4a3f0a;
 }
