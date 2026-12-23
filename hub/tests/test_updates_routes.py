@@ -774,6 +774,102 @@ async def test_submit_records_identity_on_fiche(client, admin_token,
     assert fiche.remote_scheme == ident.remote_scheme
 
 
+# ── Rebuild d'une app (spec 2026-12-23 : bouton Rebuild du centre) ──────────
+
+
+async def test_rebuild_route_submits_flag(
+        client, admin_token, admin_user, async_session, tmp_path,
+        monkeypatch):
+    """POST /apps/{slug}/rebuild : MIROIR de la soumission update — fiche
+    OK, identité résolue puis enregistrée, job soumis au moteur en mode
+    update AVEC le drapeau ``rebuild: True`` (premier niveau du body,
+    champ exactement ``rebuild``), 202 rendu en vue de miroir (origin=ui,
+    triggered_by), audit ``update_job_triggered`` portant rebuild=True."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.post(f"{ENGINE_HOST}/jobs").respond(
+            202, json={"job": _submitted_view()})
+        r = await client.post(f"{SUBMIT_PATH}/rebuild",
+                              headers=get_auth_header(admin_token))
+    assert r.status_code == 202
+    body = r.json()
+    assert body["id"] == SUBMITTED_ID
+    assert body["state"] == "queued" and body["mode"] == "update"
+    assert body["origin"] == "ui" and body["triggered_by"] == "admin"
+    # Le drapeau voyage au PREMIER NIVEAU de la requête moteur (même
+    # enveloppe qu'une update, plus un booléen — pas un mode à part).
+    sent = route.calls.last.request
+    assert json.loads(sent.content) == {
+        "kind": "app", "subject": "exemple-app",
+        "dry_run": False, "auto_approve": False,
+        "mode": "update", "rebuild": True,
+        "identity": {"folder": "ExempleApp",
+                     "compose_project": "exemple-app",
+                     "remote_url": "https://github.com/acme/exemple.git",
+                     "app_slug": "exemple-app",
+                     "path": "/srv/hub/APPS/ExempleApp"}}
+    assert sent.headers["X-Atelier-Token"] == TOKEN
+    # Ligne miroir immédiate, mêmes règles que la mise à jour.
+    row = await async_session.get(UpdateJob, SUBMITTED_ID)
+    assert row is not None
+    assert row.origin == "ui" and row.triggered_by == "admin"
+    # Audit : cible = slug, résultat 202, détail portant le flag.
+    audits = await _audits(async_session, "update_job_triggered")
+    assert len(audits) == 1
+    assert audits[0].target == "exemple-app"
+    assert audits[0].source_app_slug == "exemple-app"
+    assert audits[0].response_status == 202
+    assert audits[0].user_id == admin_user.id
+    assert "rebuild=True" in audits[0].details
+    assert SUBMITTED_ID in audits[0].details
+
+
+async def test_rebuild_route_verbalizes_old_daemon(
+        client, admin_token, async_session, tmp_path, monkeypatch):
+    """Un démon hôte trop ancien (pré-rebuild) qui REFUSE la soumission
+    (400, 422) → 502 verbalisé « démon hôte trop ancien pour le rebuild
+    — … », JAMAIS un 202 muet (le flag ignoré ferait croire à un rebuild
+    pendant que le verdict dirait « déjà à jour ») ; ni miroir ni audit —
+    la soumission n'a pas eu lieu."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    for code in (400, 422):
+        with respx.mock(assert_all_called=False) as mock:
+            mock.post(f"{ENGINE_HOST}/jobs").respond(
+                code, json={"erreur": "champ rebuild inconnu"})
+            r = await client.post(f"{SUBMIT_PATH}/rebuild",
+                                  headers=get_auth_header(admin_token))
+        assert r.status_code == 502, code
+        assert "démon hôte trop ancien pour le rebuild" \
+            in r.json()["detail"], code
+        assert await async_session.get(UpdateJob, SUBMITTED_ID) is None, code
+        assert await _audits(async_session, "update_job_triggered") == [], code
+
+
+async def test_rebuild_route_passes_through_409(
+        client, admin_token, async_session, tmp_path, monkeypatch):
+    """409 du moteur sur un rebuild (file série : un job est déjà en
+    cours) rendu TEL QUEL — un moteur occupé n'est pas un démon trop
+    ancien : même passthrough que la mise à jour (miroir exact)."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    conflict = {"detail": "un job est deja en cours pour cette app",
+                "job": _submitted_view(state="running")}
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.post(f"{ENGINE_HOST}/jobs").respond(409, json=conflict)
+        r = await client.post(f"{SUBMIT_PATH}/rebuild",
+                              headers=get_auth_header(admin_token))
+    assert r.status_code == 409
+    assert r.json() == conflict
+    assert route.called
+    assert await async_session.get(UpdateJob, SUBMITTED_ID) is None
+    assert await _audits(async_session, "update_job_triggered") == []
+
+
 async def test_last_deployment_from_update_jobs(client, admin_token,
                                                 async_session):
     """`last_deployment` des réponses d'apps (badge « Non déployée » /

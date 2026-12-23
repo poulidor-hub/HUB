@@ -374,9 +374,21 @@ function appRowState(app, activeJob, check, subjectJobs, currentVersion) {
  *
  * rollback : {slug → {can_rollback, rollback_target}} brut de
  * GET /api/admin/updates/apps/{slug}. Rend [{slug, name, currentVersion,
- * targetVersion, state:{key,label,cls}, updatable, canRollback,
- * rollbackTarget}], trié par nom.
+ * targetVersion, runningVersion, state:{key,label,cls}, rebuildRequired,
+ * updatable, canRollback, rollbackTarget}], trié par nom.
  */
+
+/** Normalisation d'une version pour comparaison : trim + « v » initial
+ * retiré (« v1.16.2 » et « 1.16.2 » sont le même code) ; absent → ''.
+ * Aide PARTAGÉE (updates-model + updates-center) : appUpdateRows en déduit
+ * rebuildRequired et ucLagChipHtml (updates-center.js) le chip — UNE seule
+ * définition, le bouton et le chip jugent de la même dérive. Vit ici car
+ * le modèle est chargé AVANT le centre (ordre index.html). */
+function normVersion(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).trim().replace(/^v/i, '');
+}
+
 function appUpdateRows(apps, jobs, checks, rollback) {
     const list = Array.isArray(apps) ? apps : [];
     const jobList = Array.isArray(jobs) ? jobs : [];
@@ -417,6 +429,17 @@ function appUpdateRows(apps, jobs, checks, rollback) {
             || null;
         const rb = mapRollbackStatus(rollbackMap[app.slug]);
         const manageable = !app.is_workshop && !app.is_unmanaged && !app.is_remote;
+        const runningVersion = (check && check.running_version) || null;
+        const rowState = appRowState(app, activeJob, check, mine, currentVersion);
+        // rebuildRequired (spec 2026-12-23) : la ligne du chip « rebuild
+        // requis » — état ok (verdict git « à jour »), version qui tourne
+        // présente, versions normalisées différentes (conteneurs sur un
+        // build antérieur au dépôt). Même normalisation que le chip
+        // (normVersion) : « v1.16.2 » et « 1.16.2 » ne dérivent pas.
+        const curNorm = normVersion(currentVersion);
+        const runNorm = normVersion(runningVersion);
+        const rebuildRequired = rowState.key === 'ok'
+            && !!curNorm && !!runNorm && curNorm !== runNorm;
         rows.push({
             slug: app.slug,
             name: app.name || app.slug,
@@ -425,8 +448,9 @@ function appUpdateRows(apps, jobs, checks, rollback) {
             // Version du build qui tourne (check.running_version, Task 1) :
             // pass-through avec la même garde de nullité que les voisins —
             // le front en déduit le chip « rebuild requis » (state ok).
-            runningVersion: (check && check.running_version) || null,
-            state: appRowState(app, activeJob, check, mine, currentVersion),
+            runningVersion: runningVersion,
+            state: rowState,
+            rebuildRequired: rebuildRequired,
             // Bouton « Mettre à jour » : toute fiche gérable sans job actif
             // (le moteur fait foi — already_up_to_date est un verdict,
             // pas un refus) ; un job en file interdit la double soumission.

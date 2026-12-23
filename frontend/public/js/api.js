@@ -2068,6 +2068,16 @@ class HubAPI {
         return this.request(`/admin/updates/apps/${encodeURIComponent(slug)}`, { method: 'POST' });
     }
 
+    /** Soumet le rebuild d'une app — conteneurs reconstruits sur le code
+     * déjà installé (spec 2026-12-23 : job update + drapeau ``rebuild``
+     * côté moteur, le court-circuit already_up_to_date est sauté). 202
+     * UpdateJobView, même flux plan/approbation que la mise à jour ;
+     * 502 verbalisé si le démon hôte ne connaît pas le flag (« démon
+     * hôte trop ancien pour le rebuild… » → throw, message = detail). */
+    async rebuildApp(slug) {
+        return this.request(`/admin/updates/apps/${encodeURIComponent(slug)}/rebuild`, { method: 'POST' });
+    }
+
     /** Installe une app du catalogue en une transaction serveur (202
      * UpdateJobView ; mêmes refus que la mise à jour). */
     async submitAppInstall(slug) {

@@ -256,12 +256,12 @@ function ucVerLine(current, target) {
     return line;
 }
 
-/** Normalisation d'une version pour comparaison : trim + « v » initial
- * retiré (« v1.16.2 » et « 1.16.2 » sont le même code) ; absent → ''. */
-function ucNormVer(v) {
-    if (v === null || v === undefined) return '';
-    return String(v).trim().replace(/^v/i, '');
-}
+/** Normalisation d'une version pour comparaison — PONT vers l'aide
+ * partagée normVersion (updates-model.js, chargé avant ce module) : elle
+ * vit UNE fois depuis le bouton Rebuild (spec 23/12/2026), appUpdateRows
+ * la consomme pour déduire rebuildRequired — le chip et le bouton jugent
+ * de la même dérive, jamais deux définitions. */
+const ucNormVer = normVersion;
 
 /** Chip « build en retard » : en state ok UNIQUEMENT (le cas trompeur —
  * verdict git « à jour », conteneurs sur un build antérieur), quand les
@@ -538,10 +538,19 @@ function renderCenterApps() {
     const body = rows.map(function (r) {
         const actions = [];
         if (r.updatable) {
+            // Ligne « rebuild requis » (chip ⚠, état ok + versions
+            // différentes — spec 2026-12-23) : le remède n'est PAS une
+            // mise à jour — already_up_to_date la court-circuiterait —
+            // mais un rebuild. Même data-action : le clic bifurque
+            // (updateCenterApp lit la ligne rendue), même flux
+            // plan/approbation ensuite. Tokens existants, zéro animation.
+            const rebuild = r.rebuildRequired === true;
             actions.push('<button type="button" class="uc-btn sm primary"'
                 + ' data-action="updateCenterApp" data-args="' + escapeAttr(r.slug) + '"'
-                + ' title="Le moteur propose un plan avant toute action">'
-                + 'Mettre à jour</button>');
+                + ' title="' + (rebuild
+                    ? 'Reconstruit les conteneurs sur le code déjà installé'
+                    : 'Le moteur propose un plan avant toute action')
+                + '">' + (rebuild ? 'Rebuild' : 'Mettre à jour') + '</button>');
         }
         if (r.canRollback) {
             actions.push('<button type="button" class="uc-btn sm warn icon"'
@@ -1044,13 +1053,21 @@ async function startUpdatesCenterHub() {
     return watchCenterJob(view);
 }
 
-/** data-action « Mettre à jour » d'une ligne d'app (data-args = slug). */
+/** data-action « Mettre à jour » / « Rebuild » d'une ligne d'app
+ * (data-args = slug). La bifurcation suit la LIGNE rendue : rebuildRequired
+ * (chip ⚠, état ok + versions différentes) → POST /rebuild — le moteur y
+ * saute le court-circuit already_up_to_date — sinon la mise à jour
+ * historique. Le sort commun est inchangé : 202 → watchCenterJob
+ * (plan → approbation → bascule → suivi SSE), 409 « déjà en cours » →
+ * rattachement au job actif. */
 async function updateCenterApp(slug) {
     const row = ucRowsBySlug[slug];
     if (row && !row.updatable) return; // job actif ou fiche non gérable
     let view;
     try {
-        view = await api.submitAppUpdate(slug); // 202 UpdateJobView ; refus → throw
+        view = (row && row.rebuildRequired)
+            ? await api.rebuildApp(slug) // 202 UpdateJobView ; 502 démon ancien → throw
+            : await api.submitAppUpdate(slug); // 202 UpdateJobView ; refus → throw
     } catch (error) {
         // 409 « déjà en cours » pour ce sujet : rattachement au job actif.
         const msg = (error && error.message) || '';
