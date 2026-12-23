@@ -2252,38 +2252,8 @@
         </div>
     </div>
 
-<!-- Modal GitHub Token -->
-<div class="modal fade" id="githubTokenModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h6 class="modal-title"><i class="bi bi-key text-primary me-2"></i>Token GitHub</h6>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
-            </div>
-            <div class="modal-body">
-                <label class="form-label small fw-semibold mb-1">Personal Access Token</label>
-                <div class="input-group input-group-sm">
-                    <input type="password" id="githubTokenInput" class="form-control font-monospace" placeholder="ghp_… ou github_pat_…" autocomplete="off">
-                    <button class="btn btn-outline-secondary" type="button" data-action="toggleGithubTokenVisibility" title="Afficher / masquer">
-                        <i class="bi bi-eye"></i>
-                    </button>
-                </div>
-                <div class="form-text">
-                    Token <strong>classic</strong> avec le droit <code>repo</code> (dépôts privés inclus) ou
-                    <strong>fine-grained</strong> limité aux organisations du parc. Stocké côté serveur, jamais réaffiché en clair.
-                </div>
-                <div class="alert alert-info d-flex gap-2 mt-3 mb-0 py-2 px-3 small" role="alert">
-                    <i class="bi bi-shield-lock flex-shrink-0 mt-1"></i>
-                    <span>Le token ne transite que du serveur vers GitHub (clones HTTPS authentifiés). Il est modifiable ou révocable à tout moment depuis vos réglages GitHub.</span>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Annuler</button>
-                <button type="button" class="btn btn-primary btn-sm" data-action="saveGithubToken"><i class="bi bi-check-lg me-1"></i>Enregistrer</button>
-            </div>
-        </div>
-    </div>
-</div>
+<!-- @hub:fragment modals/github-token -->
+<!-- @hub:endfragment modals/github-token -->
 
 <!-- Modal Tag Category -->
 <div class="modal fade" id="tagCategoryModal" tabindex="-1" aria-hidden="true">
