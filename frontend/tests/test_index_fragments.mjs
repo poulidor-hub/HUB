@@ -74,14 +74,14 @@ const partialsDir = join(repoRoot, 'frontend', 'partials');
 
 /**
  * sha256 de la page assemblée APRÈS normalisation des versions (?v= et
- * badge navbar → « @ ») — point de référence : page 3.155.0 avec le
- * logo client optionnel <img id="brandLogo"> (navbar, avant l'icône ;
- * branche feat/logo-et-aa du 23/12/2026 — le src porte le motif ?v=
- * rewriting standard, sans changement des fragments).
+ * badge navbar → « @ ») — point de référence : page 3.158.0 sans le tag
+ * echarts.min.js (chargement à la demande de la vue Audit, branche
+ * feat/echarts-conditionnel du 24/12/2026 — le fichier vendor reste servi,
+ * seul le tag systématique est retiré).
  * Procédure de mise à jour délibérée : voir en-tête.
  */
 const SHA256_PAGE_NORMALISEE =
-    '8296f33b3e2712611481f554930ae54fd11aabc0595f58404edfc7b5840cfd07';
+    'ca095372f8d240158a924dbb6ade6366a7473ff08e16b5f74bfe7ff9c1d88528';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 
