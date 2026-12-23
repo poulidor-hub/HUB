@@ -1,0 +1,25 @@
+                <!-- App Groups Tab -->
+                <div class="admin-tool-pane d-none" id="tabAppGroups">
+                    <div class="hub-tool-header mb-3">
+                        <button class="btn btn-outline-secondary btn-sm" data-action="showAdminHub" title="Retour au hub Administration">
+                            <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-arrow-left"></use></svg>
+                            Administration
+                        </button>
+                        <h5 class="mb-0 d-flex align-items-center gap-2">
+                            <svg class="hub-icon hub-row-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-users"></use></svg>
+                            Groupes
+                        </h5>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div>
+                            <h5 class="mb-0">Groupes d'applications</h5>
+                            <small class="text-muted">Regroupement purement visuel sur le dashboard — un groupe masqué n'affecte pas les applications</small>
+                        </div>
+                        <button class="btn btn-primary btn-sm" data-action="showAddGroupForm">
+                            <i class="bi bi-plus-lg me-1"></i>Nouveau groupe
+                        </button>
+                    </div>
+                    <div id="appGroupsTable" class="table-responsive">
+                        <!-- Table loaded dynamically -->
+                    </div>
+                </div>
