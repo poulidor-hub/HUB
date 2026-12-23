@@ -28,45 +28,8 @@
                 <!-- @hub:endfragment admin-tab-routing -->
                 <!-- @hub:fragment admin-tab-oidc-clients -->
                 <!-- @hub:endfragment admin-tab-oidc-clients -->
-                <!-- Ateliers (workshops) Tab -->
-                <div class="admin-tool-pane d-none" id="tabAteliers">
-                    <div class="hub-tool-header mb-3">
-                        <button class="btn btn-outline-secondary btn-sm" data-action="showAdminHub" title="Retour au hub Administration">
-                            <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-arrow-left"></use></svg>
-                            Administration
-                        </button>
-                        <h5 class="mb-0 d-flex align-items-center gap-2">
-                            <svg class="hub-icon hub-row-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-wrench"></use></svg>
-                            Ateliers
-                        </h5>
-                    </div>
-                    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-                        <div>
-                            <h5 class="mb-0"><i class="bi bi-tools me-2"></i>Ateliers (workshops)</h5>
-                            <small class="text-muted">Clones de travail <code>-ws</code> détectés par marqueurs <code>.workshop.env</code> — état des conteneurs lu via Docker</small>
-                        </div>
-                        <div class="btn-group">
-                            <button class="btn btn-outline-secondary btn-sm" data-action="refreshAteliers">
-                                <i class="bi bi-arrow-clockwise me-1"></i>Actualiser
-                            </button>
-                            <button class="btn btn-outline-danger btn-sm" data-action="closeAllAteliers">
-                                <i class="bi bi-x-octagon me-1"></i>Fermer tous les ateliers
-                            </button>
-                        </div>
-                    </div>
-                    <div id="ateliersLoading" class="text-muted d-none">
-                        <div class="d-flex align-items-center">
-                            <div class="spinner-border spinner-border-sm me-2" role="status"></div>
-                            Chargement des ateliers...
-                        </div>
-                    </div>
-                    <div id="ateliersError" class="alert alert-danger d-none"></div>
-                    <div id="ateliersActionResult" class="d-none"></div>
-                    <div id="ateliersTable" class="table-responsive">
-                        <!-- Table loaded dynamically -->
-                    </div>
-                    <div id="atelierGroups" class="mb-3"></div>
-                </div>
+                <!-- @hub:fragment admin-tab-ateliers -->
+                <!-- @hub:endfragment admin-tab-ateliers -->
                 <!-- Mises à jour Tab — centre de mises à jour (livraison 4) -->
                 <div class="admin-tool-pane d-none" id="tabSystemUpdates">
                     <div class="hub-tool-header mb-3">
