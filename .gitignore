@@ -101,3 +101,10 @@ dns-generated/*
 /vaultRestorHUB.md
 /notes-*.local.md
 /TODO.md
+
+# Calque de branding client (option A « généré, jamais nos fichiers ») :
+# dossier source du client + artefacts générés par scripts/build-branding.sh
+# — JAMAIS commités (cf. docs/BRANDING-HUB.md)
+/branding/
+/frontend/public/branding/
+/frontend/public/css/tokens.client.css
