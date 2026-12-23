@@ -1,3 +1,11 @@
+## [3.156.0] - 24 décembre 2026
+
+### ⚡ Logo client dans la navbar + 3 couples AA corrigés (§3.1)
+- Branding : si `branding/logo.svg` est déployé, la navbar l'affiche à la place de l'icône (sonde silencieuse `new Image()`, hauteur 1,2rem) ; sinon état inchangé.
+- Accessibilité (§3.1 de la carte de migration) : `.hub-status-badge` 4,22→**7,35:1**, `.vpn-user-last-seen` 4,22→**7,35:1**, `.vpn-user-avatar` (texte normal 13,1px gras) 3,91→**5,59:1** — via les tokens existants (aucune valeur de token changée), ratios verrouillés ±0,01 dans `test_css_tokens.mjs`.
+- 27 tests front verts ; `check` = 0 ; pin du test de fragments ré-épinglé (markup navbar volontairement changé).
+-
+
 ## [3.155.0] - 24 décembre 2026
 
 ### ⚡ Textes de marque — navbar et titre pilotés par le calque client
