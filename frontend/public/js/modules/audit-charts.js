@@ -10,8 +10,46 @@
 // containerId -> instance echarts
 const _usageCharts = new Map();
 
+// ─── Chargement à la demande d'ECharts (echarts.min.js, ~333 Ko gzip) ──────
+// Le tag <script src="/vendor/echarts.min.js"> est retiré d'index.html :
+// seuls les visiteurs qui ouvrent la vue Audit téléchargent la bibliothèque.
+// Mécanisme :
+//   - showPage('audit') (auth-navigation.js) déclenche ensureAuditEcharts()
+//     en premier (téléchargement en parallèle des appels API) ;
+//   - les helpers de rendu d'audit-page.js attendent la promesse avant
+//     d'initialiser un graphe ;
+//   - tant qu'elle n'est pas résolue, usageChart() retourne null (garde
+//     `typeof echarts`) et tous les helpers restent no-op propres.
+// Promesse mémoïsée : le <script> est injecté UNE SEULE FOIS par session
+// (script.async, pas de blocage du parseur). En cas d'échec réseau la
+// mémo est relâchée pour permettre un retry au prochain passage sur Audit.
+let _echartsLoaderPromise = null;
+
+function ensureAuditEcharts() {
+    if (typeof echarts !== 'undefined') return Promise.resolve();
+    if (_echartsLoaderPromise) return _echartsLoaderPromise;
+    _echartsLoaderPromise = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/vendor/echarts.min.js';
+        script.async = true;
+        script.onload = () => resolve();
+        script.onerror = () => {
+            // Retry possible : la mémo est relâchée, un prochain appel
+            // réinjectera le <script> (onerror ne concerne que ce script)
+            _echartsLoaderPromise = null;
+            reject(new Error("Chargement d'echarts.min.js impossible"));
+        };
+        document.head.appendChild(script);
+    });
+    return _echartsLoaderPromise;
+}
+
 // Récupère ou crée l'instance ECharts d'un conteneur
 function usageChart(containerId) {
+    // Garde `typeof echarts` : bibliothèque pas (encore) chargée (chargement
+    // à la demande) → null, les appelants dégradent proprement (pas de
+    // ReferenceError, cf. audit vague 1 / task-t4-actions-map.md §4).
+    if (typeof echarts === 'undefined') return null;
     let chart = _usageCharts.get(containerId);
     const el = document.getElementById(containerId);
     if (!el) return null;
