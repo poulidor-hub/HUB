@@ -129,6 +129,18 @@ const ALIAS_NIVEAU_B = {
     '--hub-muted-fg': ['--hub-color-muted', '#666f77'],
     '--hub-head-bg': ['--hub-color-page', '#f8f9fb'],
     '--hub-muted-bg': ['--hub-color-surface-muted', '#eef0f3'],
+    // lot 2 — administration / cockpit Hub (35 pts) : fonds et filets,
+    // accent (AA gagné 4,06 -> 4,50:1 sur blanc), *-fg sur les strong 0.4.0
+    // (warn 4,48 -> 5,47:1 sur blanc et 4,25 -> 5,19:1 sur badge ;
+    // ok 4,55 -> 5,69:1 sur badge ; err identique, 5,30:1 maintenu)
+    '--hub-row-border': ['--hub-color-border', '#eef0f3'],
+    '--hub-ok-bg': ['--hub-color-success-soft', '#e7f5ee'],
+    '--hub-warn-bg': ['--hub-color-warning-soft', '#fdf2e2'],
+    '--hub-alert-bg': ['--hub-color-warning-soft', '#fffdf7'],
+    '--hub-accent': ['--hub-color-primary', '#3b82c4'],
+    '--hub-ok-fg': ['--hub-color-success-strong', '#1a7d4a'],
+    '--hub-warn-fg': ['--hub-color-warning-strong', '#a8690a'],
+    '--hub-err-fg': ['--hub-color-danger-strong', '#b02a37'],
 };
 
 /**

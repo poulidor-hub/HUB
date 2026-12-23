@@ -517,21 +517,25 @@ body {
 /* ─── Administration : hub « cockpit » ───
  * Layout 2 colonnes (cockpit système à gauche passe 2, menu par thèmes à
  * droite), wrap mobile. Aucune animation ni transition — charte perf du parc.
- * Palette reprise de la maquette validée (cockpit-v3) :
- *   ok #e7f5ee/#1a7d4a · warn #fdf2e2/#a8690a · muted #eef0f3/#667 · accent #3b82c4
+ * Palette d'origine (maquette cockpit-v3) : ok #e7f5ee/#1a7d4a ·
+ * warn #fdf2e2/#a8690a · muted #eef0f3/#667 · accent #3b82c4 — T5 niveau B
+ * : les variables adoptent les tokens HUBCSS ci-dessous, les littéraux
+ * ci-dessus restent comme replis (tokens.css manquant ⇒ maquette).
+ * Les *-fg prennent les variantes « strong » 0.4.0 (AA tenu/gagné :
+ * blanc 4,48→5,47:1 sur warn, 4,55→5,69:1 sur ok ; err identique #b02a37).
  */
 :root {
-    --hub-accent: #3b82c4;
-    --hub-ok-bg: #e7f5ee;
-    --hub-ok-fg: #1a7d4a;
-    --hub-warn-bg: #fdf2e2;
-    --hub-warn-fg: #a8690a;
+    --hub-accent: var(--hub-color-primary, #3b82c4);
+    --hub-ok-bg: var(--hub-color-success-soft, #e7f5ee);
+    --hub-ok-fg: var(--hub-color-success-strong, #1a7d4a);
+    --hub-warn-bg: var(--hub-color-warning-soft, #fdf2e2);
+    --hub-warn-fg: var(--hub-color-warning-strong, #a8690a);
     --hub-muted-bg: var(--hub-color-surface-muted, #eef0f3);
     --hub-muted-fg: var(--hub-color-muted, #666f77);
     --hub-head-bg: var(--hub-color-page, #f8f9fb);
-    --hub-row-border: #eef0f3;
-    --hub-alert-bg: #fffdf7;
-    --hub-err-fg: #b02a37;
+    --hub-row-border: var(--hub-color-border, #eef0f3);
+    --hub-alert-bg: var(--hub-color-warning-soft, #fffdf7);
+    --hub-err-fg: var(--hub-color-danger-strong, #b02a37);
 }
 
 .hub-icon {
