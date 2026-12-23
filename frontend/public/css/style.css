@@ -526,9 +526,9 @@ body {
     --hub-ok-fg: #1a7d4a;
     --hub-warn-bg: #fdf2e2;
     --hub-warn-fg: #a8690a;
-    --hub-muted-bg: #eef0f3;
-    --hub-muted-fg: #666f77;
-    --hub-head-bg: #f8f9fb;
+    --hub-muted-bg: var(--hub-color-surface-muted, #eef0f3);
+    --hub-muted-fg: var(--hub-color-muted, #666f77);
+    --hub-head-bg: var(--hub-color-page, #f8f9fb);
     --hub-row-border: #eef0f3;
     --hub-alert-bg: #fffdf7;
     --hub-err-fg: #b02a37;

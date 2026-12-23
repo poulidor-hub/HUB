@@ -118,20 +118,48 @@ const ALIAS = {
     '--error': ['--hub-color-danger', '#dc3545'],
 };
 
-for (const [hubVar, [token, literal]] of Object.entries(ALIAS)) {
+/**
+ * T5 niveau B — variables adoptées (carte de migration §2, lot par lot,
+ * ordre §4) : le token DIFFÈRE du repli par construction (c'est l'objet
+ * du niveau B, l'adoption des valeurs) ; le repli reste la valeur
+ * d'origine de la variable, pour un rendu sûr si tokens.css manque.
+ */
+const ALIAS_NIVEAU_B = {
+    // lot 1 — vue Applications (5 pts, ΔE00 ≤ 2,4)
+    '--hub-muted-fg': ['--hub-color-muted', '#666f77'],
+    '--hub-head-bg': ['--hub-color-page', '#f8f9fb'],
+    '--hub-muted-bg': ['--hub-color-surface-muted', '#eef0f3'],
+};
+
+/**
+ * Vérifie un alias sous la forme `--var: var(--hub-token, repli);`.
+ * Pour le niveau A, le token doit encore valoir exactement le repli
+ * (rendu inchangé par construction) ; pour le niveau B, non.
+ */
+function assertAlias(hubVar, token, literal, renduInchange) {
     const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*var\\(([^,]+),\\s*([^)]+)\\);', 'm'));
     assert.ok(m, `l'alias ${hubVar} doit exister dans style.css sous la forme var(--hub-color-…, repli)`);
     assert.equal(m[1].trim(), token,
-        `${hubVar} doit pointer vers ${token} (inversion de noms : ne pas « corriger »)`);
+        `${hubVar} doit pointer vers ${token} (correspondance T5 verrouillée ; inversion --primary/--accent : ne pas « corriger »)`);
     assert.equal(m[2].trim(), literal,
         `le repli littéral de ${hubVar} doit rester la valeur d'origine ${literal}`);
-    // Rendu inchangé par construction : le token vaut exactement le repli.
-    assert.equal(tokenValue(token), literal,
-        `le token ${token} doit valoir ${literal} dans tokens.css (sinon le rendu du Hub change)`);
+    if (renduInchange) {
+        assert.equal(tokenValue(token), literal,
+            `le token ${token} doit valoir ${literal} dans tokens.css (sinon le rendu du Hub change)`);
+    }
 }
-assert.equal((styleCss.match(/var\(--hub-color-/g) || []).length, 6,
-    'style.css doit porter exactement les 6 alias (aucun autre var(--hub-color-*)');
-console.log('OK alias : 6 alias posés, replis = valeurs d\'origine, tokens = replis (rendu inchangé)');
+
+for (const [hubVar, [token, literal]] of Object.entries(ALIAS)) {
+    assertAlias(hubVar, token, literal, true);
+}
+for (const [hubVar, [token, literal]] of Object.entries(ALIAS_NIVEAU_B)) {
+    assertAlias(hubVar, token, literal, false);
+}
+assert.equal((styleCss.match(/var\(--hub-color-/g) || []).length,
+    Object.keys(ALIAS).length + Object.keys(ALIAS_NIVEAU_B).length,
+    'style.css ne doit porter que les alias répertoriés (aucun autre var(--hub-color-*)');
+console.log(`OK alias : ${Object.keys(ALIAS).length} alias niveau A (rendu inchangé) + ` +
+    `${Object.keys(ALIAS_NIVEAU_B).length} adoptés niveau B, replis = valeurs d'origine`);
 
 // Inversion de noms verrouillée en plus des valeurs : le gris ne doit
 // JAMAIS rencontrer le token bleu (et réciproquement) — un rapprochement
