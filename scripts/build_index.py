@@ -47,11 +47,28 @@ build      partials → page complète assemblée : stdout par défaut, --output
            PATH pour écrire ailleurs, --in-place pour réécrire index.html.
            Récursif : les marqueurs d'un partial sont assemblés aussi
            (profondeur ≤ 2). Sans fragment : copie à l'identique.
+collapse   page assemblée → squelette (l'opération inverse de build) :
+           régénère les deux lignes de marqueurs de chaque fragment
+           retrouvé dans la page par recherche de contenu exacte —
+           d'abord les partials portant eux-mêmes des marqueurs
+           (conteneurs, repliés sous leur forme assemblée), puis les
+           feuilles. Échoue (sortie 1) si un partial est introuvable
+           dans la page, trouvé plusieurs fois ou orphelin : c'est le
+           même moteur que le `check` à l'état assemblé. Auto-contrôle :
+           l'assemblage du squelette régénéré doit reproduire la page à
+           l'octet près (collapse sans perte), sinon rien n'est écrit.
+           Idempotent : un fichier déjà à marqueurs n'est pas modifié.
 check      Sortie 1 si un fichier à marqueurs diverge de son assemblage —
            marqueurs mal formés, partial manquant ou vide, fragments au-delà
            de la profondeur 2, écart structurel. Vérifie index.html ET, par
-           balayage, tout partial contenant des marqueurs (utile quand
-           index.html est déjà en forme assemblée : l'état « tip poussé »).
+           balayage, tout partial contenant des marqueurs.
+           À l'état assemblé (index.html sans marqueur) avec partials
+           présents : le squelette est régénéré (moteur de `collapse`)
+           puis ré-assemblé — la cohérence partials ↔ page est PROUVÉE
+           par égalité octet, et toute dérive d'un partial (chrome de
+           conteneur, panneau imbriqué, feuille, partial orphelin) met
+           le check au rouge. Sans aucun partial, rien n'est vérifiable :
+           le message ne prétend alors aucune égalité.
 
 Workflow release (validation mainteneur du 23/12/2026)
 ------------------------------------------------------
@@ -59,11 +76,17 @@ Après merge sur main et AVANT push, assembler la page servie :
 
     python3 scripts/build_index.py build --in-place
 
-Idempotent : sans marqueurs (page déjà assemblée), aucune écriture. Pendant
-les tranches (branche de dev), index.html reste au squelette + partials :
-ne pas servir le squelette tel quel. La vérification de fidélité au fichier
-d'avant extraction est épinglée par sha256 (normalisé des versions) dans le
-test frontend/tests/test_index_fragments.mjs.
+Idempotent : sans marqueurs (page déjà assemblée), aucune écriture.
+Pendant les tranches (branche de dev), index.html reste au squelette +
+partials : ne pas servir le squelette tel quel. Pour reprendre une
+tranche après un assemblage de release (les marqueurs de index.html ont
+disparu), les régénérer sans splice manuel :
+
+    python3 scripts/build_index.py collapse --in-place
+
+La vérification de fidélité au fichier d'avant extraction est épinglée
+par sha256 (normalisé des versions) dans le test
+frontend/tests/test_index_fragments.mjs.
 
 Standards uniquement (aucune dépendance). Fidélité octet : le fichier est
 traité en lignes à fins de ligne préservées (LF comme CRLF).
@@ -260,6 +283,101 @@ def segments_outside_fragments(lines, fragments):
     return segs
 
 
+def find_block(lines, block):
+    """Positions (indices de lignes) où `block` apparaît exactement dans `lines`.
+
+    Comparaison de blocs de lignes contigus, fins de ligne comprises ;
+    accélérée par une recherche de sous-chaîne (les lignes ne contiennent
+    jamais NUL, utilisé comme séparateur).
+    """
+    if not block or len(block) > len(lines):
+        return []
+    hay = "\x00".join(lines)
+    needle = "\x00".join(block)
+    out = []
+    pos = hay.find(needle)
+    while pos != -1:
+        out.append(hay.count("\x00", 0, pos))
+        pos = hay.find(needle, pos + 1)
+    return out
+
+
+def reconstruct_skeleton(page_lines, partials_dir, label="index.html"):
+    """Reconstruit le squelette niveau 1 depuis la page assemblée + partials.
+
+    Moteur partagé par `collapse` et par le `check` à l'état assemblé :
+    chaque partial est retrouvé dans la page par recherche de contenu
+    exacte (bloc de lignes contigu, octet pour octet) et remplacé par ses
+    deux lignes de marqueurs — à l'indentation de la première ligne de la
+    région. Les partials portant eux-mêmes des marqueurs (conteneurs,
+    ex. admin.html) sont repliés D'ABORD sous leur forme assemblée :
+    leurs fragments imbriqués partent avec eux, sans jamais être cherchés
+    dans la page. Les feuilles non référencées par un conteneur doivent
+    apparaître exactement une fois ; un partial introuvable, ambigu ou
+    orphelin est une erreur (dérive partial ↔ page).
+
+    Retourne (squelette, erreurs, noms_repliés) — aucune écriture ; un
+    marqueur mal formé dans un partial reste fatal (même contrat que
+    parse_fragments).
+    """
+    pdir = Path(partials_dir)
+    by_name = {}
+    if pdir.exists():
+        for p in sorted(pdir.rglob("*.html")):
+            name = str(p.relative_to(pdir))[:-len(".html")]
+            if re.fullmatch(NAME_PATTERN, name):
+                by_name[name] = p
+
+    lines = list(page_lines)
+    errors = []
+    replaced = []
+
+    def fold(name, block):
+        hits = find_block(lines, block)
+        if not hits:
+            errors.append(
+                f"partial '{name}' : contenu introuvable dans {label} "
+                f"(dérive partial ↔ page, ou partial orphelin)")
+            return
+        if len(hits) > 1:
+            errors.append(
+                f"partial '{name}' : contenu trouvé {len(hits)} fois dans "
+                f"{label} (repli ambigu)")
+            return
+        start = hits[0]
+        first = lines[start]
+        indent = first[:len(first) - len(first.lstrip())]
+        lines[start:start + len(block)] = [
+            f"{indent}<!-- @hub:fragment {name} -->\n",
+            f"{indent}<!-- @hub:endfragment {name} -->\n",
+        ]
+        replaced.append(name)
+
+    # 1) Conteneurs : un partial à marqueurs est replié sous sa forme
+    #    assemblée (ses fragments imbriqués sont consommés avec lui).
+    nested = set()
+    for name, path in sorted(by_name.items()):
+        content = read_lines(path)
+        frags = parse_fragments(content, str(path))
+        if not frags:
+            continue
+        nested.update(n for n, _, _, _ in frags)
+        fold(name, splice_raw(content, frags, pdir))
+
+    # 2) Feuilles : partials sans marqueurs non référencés par un conteneur.
+    for name, path in sorted(by_name.items()):
+        if name in nested:
+            continue
+        content = read_lines(path)
+        if has_markers(content):
+            continue  # conteneur déjà replié ci-dessus
+        fold(name, content)
+
+    if by_name and not replaced and not errors:
+        errors.append(f"aucun partial relié à {label} — squelette non reconstituable")
+    return lines, errors, replaced
+
+
 def resolve_paths(args):
     args.index = Path(args.index)
     args.partials_dir = Path(args.partials_dir)
@@ -329,6 +447,42 @@ def cmd_build(args):
     return 0
 
 
+def cmd_collapse(args):
+    """Page assemblée → squelette : marqueurs régénérés depuis la page."""
+    args = resolve_paths(args)
+    lines = read_lines(args.index)
+    if has_markers(lines):
+        print("collapse : l'index contient déjà des marqueurs — rien à faire.",
+              file=sys.stderr)
+        return 0
+    skeleton, errors, names = reconstruct_skeleton(lines, args.partials_dir,
+                                                   str(args.index))
+    if errors:
+        for e in errors:
+            print(f"ERREUR — {e}", file=sys.stderr)
+        print(f"collapse : ÉCHEC — squelette non régénéré ({len(errors)} erreur(s)).",
+              file=sys.stderr)
+        return 1
+    # Auto-contrôle : l'assemblage du squelette régénéré doit reproduire la
+    # page à l'octet près (collapse sans perte), sinon rien n'est écrit.
+    rebuilt = assemble(skeleton, args.partials_dir, 0, str(args.index))
+    if rebuilt != lines:
+        print("ERREUR — auto-contrôle : l'assemblage du squelette régénéré ne "
+              "reproduit pas la page — aucune écriture.", file=sys.stderr)
+        return 1
+    if args.in_place:
+        write_lines(args.index, skeleton)
+        print(f"collapse : {args.index} → squelette ({len(skeleton)} lignes, "
+              f"{len(names)} fragment(s) de niveau 1 re-collés).", file=sys.stderr)
+    elif args.output:
+        write_lines(args.output, skeleton)
+        print(f"collapse : {args.output} écrit ({len(skeleton)} lignes, "
+              f"{len(names)} fragment(s) de niveau 1 re-collés).", file=sys.stderr)
+    else:
+        sys.stdout.buffer.write("".join(skeleton).encode("utf-8"))
+    return 0
+
+
 def check_file(path, partials_dir, depth):
     """Vérifie un fichier à marqueurs (récursif). Retourne (erreurs, nb fragments).
 
@@ -389,14 +543,23 @@ def check_file(path, partials_dir, depth):
 
 
 def cmd_check(args):
-    """Sortie 1 si un fichier à marqueurs diverge de son assemblage.
+    """Sortie 1 si un fichier à marqueurs diverge de son assemblage, ou si
+    les partials divergent de la page à l'état assemblé.
 
-    Vérifie index.html puis, par balayage, tout partial contenant des
-    marqueurs (utile sur un tip en forme assemblée : index.html n'a plus de
-    marqueurs, les partials restent la source des régions extraites).
+    État squelette (index.html à marqueurs) : vérification structurelle de
+    index.html puis, par balayage, de tout partial contenant des marqueurs.
+
+    État assemblé (index.html sans marqueur) avec partials présents : le
+    squelette est régénéré depuis la page + partials (moteur de `collapse`)
+    puis ré-assemblé — la cohérence partials ↔ page est PROUVÉE par égalité
+    octet, et toute dérive d'un partial met le check au rouge. Sans aucun
+    partial, rien n'est vérifiable : le message ne prétend alors aucune
+    égalité.
     """
     args = resolve_paths(args)
     errors = []
+    index_lines = read_lines(args.index)
+    assembled = not has_markers(index_lines)
 
     top_errors, top_count = check_file(args.index, args.partials_dir, 0)
     errors.extend(top_errors)
@@ -427,13 +590,38 @@ def cmd_check(args):
             sub_errors, _ = check_file(candidate, args.partials_dir, 1)
             errors.extend(sub_errors)
 
+    # État assemblé : preuve partials ↔ page (reconstruction squelette → build).
+    proof_count = None
+    if assembled and args.partials_dir.exists() \
+            and any(args.partials_dir.rglob("*.html")):
+        skeleton, rec_errors, names = reconstruct_skeleton(
+            index_lines, args.partials_dir, str(args.index))
+        errors.extend(rec_errors)
+        if not rec_errors:
+            rebuilt = assemble(skeleton, args.partials_dir, 0, str(args.index))
+            if rebuilt != index_lines:
+                errors.append(
+                    "auto-contrôle : l'assemblage du squelette régénéré ne "
+                    f"reproduit pas {args.index} (bug interne)")
+        proof_count = len(names)
+
     if errors:
         for e in errors:
             print(f"ERREUR — {e}", file=sys.stderr)
         print(f"check : ÉCHEC ({top_count} fragment(s) de niveau 1).", file=sys.stderr)
         return 1
-    print(f"check : OK — {top_count} fragment(s) de niveau 1, index.html et partials "
-          f"≡ assemblage hors lignes de marqueurs.", file=sys.stderr)
+    if assembled:
+        if proof_count is None:
+            print("check : OK — index.html assemblé, aucun partial : rien à "
+                  "relier (aucune égalité prétendue).", file=sys.stderr)
+        else:
+            print(f"check : OK — état assemblé : {proof_count} fragment(s) de "
+                  f"niveau 1 re-collés depuis les partials, assemblage du "
+                  f"squelette régénéré ≡ index.html (cohérence partials ↔ page "
+                  f"prouvée).", file=sys.stderr)
+    else:
+        print(f"check : OK — {top_count} fragment(s) de niveau 1, index.html et partials "
+              f"≡ assemblage hors lignes de marqueurs.", file=sys.stderr)
     return 0
 
 
@@ -446,6 +634,7 @@ def main(argv=None):
                "  %(prog)s --index frontend/partials/admin.html extract\n"
                "  %(prog)s build --in-place\n"
                "  %(prog)s build --output /tmp/index.html\n"
+               "  %(prog)s collapse --in-place\n"
                "  %(prog)s check\n",
     )
     parser.add_argument("--index", default=str(DEFAULT_INDEX),
@@ -463,6 +652,15 @@ def main(argv=None):
     p_build.add_argument("--in-place", action="store_true",
                          help="réécrit le fichier assemblé à la place du squelette")
     p_build.set_defaults(func=cmd_build)
+
+    p_collapse = sub.add_parser(
+        "collapse",
+        help="page assemblée → squelette (marqueurs régénérés depuis la page + partials)")
+    p_collapse.add_argument("--output", default=None,
+                            help="fichier de sortie (défaut : stdout)")
+    p_collapse.add_argument("--in-place", action="store_true",
+                            help="réécrit le squelette à la place de la page assemblée")
+    p_collapse.set_defaults(func=cmd_collapse)
 
     p_check = sub.add_parser("check", help="sortie 1 si un fichier ≠ assemblage de ses partials")
     p_check.set_defaults(func=cmd_check)
