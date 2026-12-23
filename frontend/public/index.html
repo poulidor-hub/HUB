@@ -2486,55 +2486,8 @@
         </div>
     </div>
 
-    <!-- Modal purge des messages (mode Gestion — admin) -->
-    <div class="modal fade" id="purgeModal" tabindex="-1" aria-labelledby="purgeModalTitle" aria-hidden="true">
-        <div class="modal-dialog">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="purgeModalTitle"><i class="bi bi-eraser me-2"></i>Purger les messages</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="text-muted small mb-3">Archive (ou supprime définitivement) les messages correspondant au critère choisi.</p>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="purgeOpt" id="purgeOptRead" value="read" checked data-action="purgeSelectOption">
-                        <label class="form-check-label" for="purgeOptRead">Messages lus par tous leurs destinataires</label>
-                    </div>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="purgeOpt" id="purgeOptExpired" value="expired" data-action="purgeSelectOption">
-                        <label class="form-check-label" for="purgeOptExpired">Messages expirés (les urgents jamais lus sont épargnés)</label>
-                    </div>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="purgeOpt" id="purgeOptOlder" value="older" data-action="purgeSelectOption">
-                        <label class="form-check-label" for="purgeOptOlder">Messages plus vieux qu'un seuil (jours)</label>
-                    </div>
-                    <div class="input-group input-group-sm mb-2 ms-4" style="max-width: 12rem;">
-                        <input type="number" class="form-control" id="purgeOlderDays" value="90" min="1" max="3650" data-action="purgePreviewRefresh" aria-label="Seuil en jours">
-                        <span class="input-group-text">jours</span>
-                    </div>
-                    <div class="form-check">
-                        <input class="form-check-input" type="radio" name="purgeOpt" id="purgeOptApp" value="app" data-action="purgeSelectOption">
-                        <label class="form-check-label" for="purgeOptApp">Messages d'une application source</label>
-                    </div>
-                    <select class="form-select form-select-sm ms-4 mb-2" id="purgeAppSelect" style="max-width: 16rem;" data-action="purgePreviewRefresh" aria-label="Application source">
-                        <option value="">Chargement...</option>
-                    </select>
-                    <hr class="my-2">
-                    <div class="form-check">
-                        <input class="form-check-input" type="checkbox" id="purgeHardCheck">
-                        <label class="form-check-label" for="purgeHardCheck">Suppression définitive (irréversible)</label>
-                    </div>
-                    <div class="text-muted small mt-2" id="purgeCountLabel">Choisissez un critère pour voir le nombre de messages concernés.</div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
-                    <button type="button" class="btn btn-danger" id="purgeConfirmBtn" data-action="confirmPurge">
-                        <i class="bi bi-eraser me-1"></i>Purger
-                    </button>
-                </div>
-            </div>
-        </div>
-    </div>
+    <!-- @hub:fragment modals/purge -->
+    <!-- @hub:endfragment modals/purge -->
 
     <!-- Rejection Reason Modal -->
     <div class="modal fade" id="rejectAppModal" tabindex="-1">
