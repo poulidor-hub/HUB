@@ -26,6 +26,9 @@
  *    (variable fantôme) renommée : 0 occurrence restante côté CSS comme
  *    côté JS (lecture ECharts d'audit-charts.js) ;
  *  - index.html lie css/tokens.css (avec ?v=) AVANT css/style.css ;
+ *  - le point JS du centre de mises à jour (UC_DOT_COLOR, pastille
+ *    navbar) lit --hub-color-warning-strong avec le repli orange
+ *    d'origine (niveau B lot 3) ;
  *  - style.css ne redéfinit aucun token --hub-color-* ; aucun
  *    data-theme posé par le Hub (le thème sombre des tokens ne doit pas
  *    s'activer, décision T5 : niveau A sans changement de rendu).
@@ -211,6 +214,27 @@ assert.ok(!auditChartsJs.includes('--text-secondary'),
 assert.ok(auditChartsJs.includes("getPropertyValue('--text-muted'"),
     'audit-charts.js doit lire --text-muted (couleur des libellés des graphiques d\'audit)');
 console.log('OK nettoyage : --dark-bg/--success supprimées (0 usage), --text-secondary renommée en CSS et JS');
+
+// ===== 4 bis) Point JS — centre de mises à jour (lot 3) =====
+
+// La constante UC_DOT_COLOR porte la couleur du point de notification
+// navbar : l'ancien var(--vpn-amber) rendait 3,19:1 sur blanc (bloqueur
+// WCAG de la carte) ; le niveau B lot 3 la fait passer au token
+// warning-strong (5,47:1 sur blanc). Le repli #d97706 reste l'orange
+// d'origine si tokens.css manque. Les 11 points CSS de l'écran sont
+// couverts par les variables partagées déjà aliasées (lots 1-2).
+const updatesCenterJs = read('frontend/public/js/modules/updates-center.js');
+const ucDot = updatesCenterJs.match(/const UC_DOT_COLOR = 'var\(([^,]+),\s*([^)]+)\)';/);
+assert.ok(ucDot, 'updates-center.js doit déclarer UC_DOT_COLOR = var(--hub-color-warning-strong, repli)');
+assert.equal(ucDot[1].trim(), '--hub-color-warning-strong',
+    'UC_DOT_COLOR doit lire le token --hub-color-warning-strong (point navbar, AA sur blanc)');
+assert.equal(tokenValue('--hub-color-warning-strong'), '#8f6000',
+    '--hub-color-warning-strong doit valoir #8f6000 dans tokens.css');
+assert.equal(ucDot[2].trim(), '#d97706',
+    'le repli de UC_DOT_COLOR doit rester l\'orange d\'origine #d97706');
+assert.ok(!updatesCenterJs.includes('var(--vpn-amber'),
+    'updates-center.js ne doit plus consommer var(--vpn-amber (couvert par le token strong)');
+console.log('OK point JS : UC_DOT_COLOR -> --hub-color-warning-strong, repli #d97706 conservé');
 
 // ===== 5) Câblage de la feuille dans index.html =====
 
