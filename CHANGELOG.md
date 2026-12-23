@@ -1,3 +1,17 @@
+## [3.152.0] - 23 décembre 2026
+
+### ⚡ T5 niveau B — les variables Hub adoptent les tokens HUBCSS 0.4.0 (écran par écran)
+- `css/tokens.css` vendorisé depuis HUBCSS 0.4.0 (tokens strong success/warning/danger — AA ≥ 4,5:1 sur blanc et fonds soft, surcharges sombres).
+- 22 variables adoptées par alias (motif niveau A, replis littéraux), écran par écran selon la carte de migration : vue Applications (5 pts), cockpit Administration (35 pts), centre de mises à jour (11 pts + point JS `UC_DOT_COLOR` → `warning-strong`), serveur VPN partiel (50/56 pts), vue Apps GitHub (4/6 pts). `--vpn-purple`, `--vpn-purple-bg`, `--vpn-gray-light` restent en littéral (tokens HUBCSS à créer — décision mainteneur).
+- Gains WCAG : accent cockpit 4,06→4,50:1 ; vert VPN sur fond 3,00→4,00:1 ; pastille « en ligne » 2,18→6,12:1 ; couples warn/ok/err sur fonds doux 1,63→5,47/6,34/6,39:1.
+- Non-adoptions sélectives après relecture indépendante : `.cockpit-alert.muted` (littéral `#fffdf7`, couple 4,61:1) et badge VPN « all-on » (littéral `#dcfce7`, 4,57:1) — verrous de test WCAG calculés sur valeurs résolues (ratios exacts + seuil 4,5).
+- `test_css_tokens.mjs` étendu (alias résolus + contrastes calculés) ; 25 tests front verts ; aucun fragment touché (`build_index.py check` = 0) ; page servie inchangée structurellement.
+
+----------------|-------------|
+| **À compléter** | Décrivez les changements de cette version |
+
+---
+
 ## [3.151.0] - 23 décembre 2026
 
 ### ⚡ Découpage de index.html — tranches 2-3 : modales et administration en fragments
