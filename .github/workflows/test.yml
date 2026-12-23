@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor)
+
+# Suite pytest du backend Hub : à chaque push sur main et sur chaque pull request.
+#
+# Reproduit `make test` (exécution hôte, SQLite en mémoire) sur un runner nu :
+# - Python 3.12 : la version de l'image backend (hub/Dockerfile, python:3.12-slim) ;
+# - dépendances posées par la commande de hub/Dockerfile (hub/requirements.txt) ;
+# - AUTO_GENERATE_KEYS=true : sans .env ni secrets/jwt_*.pem, la fixture de
+#   hub/tests/conftest.py n'a pas de paire JWT — une paire jetable est générée
+#   dans secrets/ du runner (fichiers .pem ignorés par git) ;
+# - ni PostgreSQL ni Docker : la suite tourne sur sqlite+aiosqlite en mémoire et
+#   aucun test n'atteint un démon (DOCKER_HOST neutralisé par conftest.py).
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: Suite pytest du backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances du backend (commande de hub/Dockerfile)
+        working-directory: hub
+        run: pip install --no-cache-dir --upgrade -r requirements.txt
+
+      - name: Suite pytest (make test)
+        env:
+          AUTO_GENERATE_KEYS: "true"
+        run: make test
