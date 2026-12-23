@@ -149,7 +149,9 @@ const ALIAS_NIVEAU_B = {
     '--hub-ok-fg': ['--hub-color-success-strong', '#1a7d4a'],
     '--hub-warn-fg': ['--hub-color-warning-strong', '#a8690a'],
     '--hub-err-fg': ['--hub-color-danger-strong', '#b02a37'],
-    // lot 4 — serveur VPN (56 pts, PARTIEL : 50 adoptés) : 12 variables ;
+    // lot 4 — serveur VPN (56 pts ; les 6 manquants — purple, purple-bg
+    // et gray-light ×4 — sont aliasés sur les tokens 0.5.0, voir
+    // ALIAS_TOKENS_050 plus bas) : 12 variables ;
     // changement de palette assumé (bleu ΔE00 4,4, fonds 0,6–7,9, vert
     // 11,1, « en ligne » 30,4). vpn-green -> success (option carte §2.1 ;
     // la variante vive n'a pas de strong dédié en 0.4.0) : sur green-bg
@@ -169,22 +171,10 @@ const ALIAS_NIVEAU_B = {
     '--vpn-online': ['--hub-color-success-strong', '#22c55e'],
 };
 
-// lot 4 — variables SANS token HUBCSS, restées en littéral (ruling du
-// pilote, hors vague B : les tokens violets et la nuance grise claire ne
-// sont pas créés en 0.4.0). La teinte de remplacement la plus proche
-// fausserait le code couleur (danger-soft ΔE00 9,9 pour purple-bg).
-const LITERAL_SANS_TOKEN = {
-    '--vpn-purple': '#9333ea',
-    '--vpn-purple-bg': '#f3e8ff',
-    '--vpn-gray-light': '#9ca3af',
-};
-for (const [hubVar, literal] of Object.entries(LITERAL_SANS_TOKEN)) {
-    const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*([^;]+);', 'm'));
-    assert.ok(m, `la variable ${hubVar} (sans token) doit rester définie dans style.css`);
-    assert.equal(m[1].trim(), literal,
-        `${hubVar} doit rester en littéral ${literal} (aucun token HUBCSS — ruling pilote vague B)`);
-}
-console.log('OK littéral : --vpn-purple/--vpn-purple-bg/--vpn-gray-light sans token, valeurs d\'origine');
+// lot 4/5 — les 3 variables restées en littéral au niveau B (ruling de
+// l'époque : les tokens violets et la nuance grise claire n'existaient
+// pas en 0.4.0) adoptent enfin leurs teintes avec HUBCSS 0.5.0 — voir
+// ALIAS_TOKENS_050 plus bas.
 
 // ===== 3 quater) Exclusions sélectives AA — fix round 1 =====
 
@@ -247,9 +237,9 @@ console.log('OK exclusions AA : .cockpit-alert.muted 4,61:1, badge all-on 4,57:1
 
 // L'écran ne définit aucune variable : ses 6 points consomment les
 // variables partagées. Les 4 non violets (integrated/archived) suivent
-// donc les alias du lot 4 ; la tuile violette (available) reste sur les
-// littéraux — ruling pilote : aucune teinte violette HUBCSS, rabattre
-// sur danger-soft fausserait le code couleur (ΔE00 9,9).
+// les alias du lot 4 ; la tuile violette (available) se résout depuis
+// les tokens 0.5.0 (purple/purple-soft = littéraux d'origine, rendu
+// inchangé — voir ALIAS_TOKENS_050 plus bas).
 const GH_TILES = [
     '.gh-icon-tile-available { background: var(--vpn-purple-bg); color: var(--vpn-purple); }',
     '.gh-icon-tile-integrated { background: var(--vpn-blue-bg); color: var(--vpn-blue); }',
@@ -259,7 +249,7 @@ for (const tile of GH_TILES) {
     assert.ok(styleCss.includes(tile),
         `la tuile GitHub doit consommer les variables partagées — règle attendue : ${tile}`);
 }
-console.log('OK lot 5 : tuiles GitHub sur variables partagées (2 sur tokens, violette en littéral)');
+console.log('OK lot 5 : tuiles GitHub sur variables partagées — violette résolue via tokens 0.5.0');
 
 /**
  * Vérifie un alias sous la forme `--var: var(--hub-token, repli);`.
@@ -285,11 +275,37 @@ for (const [hubVar, [token, literal]] of Object.entries(ALIAS)) {
 for (const [hubVar, [token, literal]] of Object.entries(ALIAS_NIVEAU_B)) {
     assertAlias(hubVar, token, literal, false);
 }
+
+// ===== 3 quinquies) T5 suite — tokens 0.5.0 : les 3 dernières variables
+// ===== sans token adoptent enfin leurs teintes (carte §2.2, lots 4-5)
+
+// HUBCSS 0.5.0 (merge 993ca09) crée --hub-color-purple,
+// --hub-color-purple-soft et --hub-color-muted-light avec des valeurs
+// ÉGALES aux littéraux restés en place au niveau B : rendu inchangé à
+// l'adoption (verrou token = repli, comme le niveau A). Les usages des
+// écrans VPN et Apps GitHub consomment ces variables : aucun hex des
+// zones VPN/GitHub ne double les valeurs (le seul 9ca3af « en dur »
+// #9aa3af du lot VPN est une nuance distincte ; data-URI SVG mis à part,
+// var() n'y est pas possible).
+const ALIAS_TOKENS_050 = {
+    '--vpn-purple': ['--hub-color-purple', '#9333ea'],
+    '--vpn-purple-bg': ['--hub-color-purple-soft', '#f3e8ff'],
+    '--vpn-gray-light': ['--hub-color-muted-light', '#9ca3af'],
+};
+for (const [hubVar, [token, literal]] of Object.entries(ALIAS_TOKENS_050)) {
+    assertAlias(hubVar, token, literal, true);
+    assert.equal(resolvedValue(hubVar), literal,
+        `${hubVar} doit se résoudre à ${literal} (token 0.5.0 = littéral d'origine)`);
+}
+console.log('OK 0.5.0 : --vpn-purple/--vpn-purple-bg/--vpn-gray-light aliasées sur purple/purple-soft/muted-light, valeur résolue = littéral');
+
 assert.equal((styleCss.match(/var\(--hub-color-/g) || []).length,
-    Object.keys(ALIAS).length + Object.keys(ALIAS_NIVEAU_B).length,
+    Object.keys(ALIAS).length + Object.keys(ALIAS_NIVEAU_B).length
+        + Object.keys(ALIAS_TOKENS_050).length,
     'style.css ne doit porter que les alias répertoriés (aucun autre var(--hub-color-*)');
 console.log(`OK alias : ${Object.keys(ALIAS).length} alias niveau A (rendu inchangé) + ` +
-    `${Object.keys(ALIAS_NIVEAU_B).length} adoptés niveau B, replis = valeurs d'origine`);
+    `${Object.keys(ALIAS_NIVEAU_B).length} adoptés niveau B + ` +
+    `${Object.keys(ALIAS_TOKENS_050).length} sur tokens 0.5.0, replis = valeurs d'origine`);
 
 // Inversion de noms verrouillée en plus des valeurs : le gris ne doit
 // JAMAIS rencontrer le token bleu (et réciproquement) — un rapprochement
