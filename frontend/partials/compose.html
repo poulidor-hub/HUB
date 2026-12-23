@@ -1,0 +1,97 @@
+    <!-- Panneau de composition slide-in -->
+    <div id="composeSlideIn" class="msg-compose-overlay d-none">
+        <div class="msg-compose-panel">
+            <div class="msg-compose-header">
+                <div>
+                    <h6 class="mb-0" id="composeTitle">Nouveau message</h6>
+                    <small class="text-muted" id="composeSubtitle">Envoi immediat</small>
+                </div>
+                <button class="btn-close" data-action="closeComposePanel"></button>
+            </div>
+            <div class="msg-compose-body" id="composeBody">
+                <div id="composeFormMode">
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Titre *</label>
+                        <input type="text" class="form-control form-control-sm" id="composeMsgTitle" maxlength="200">
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Message</label>
+                        <textarea class="form-control form-control-sm" id="composeMsgBody" rows="4"></textarea>
+                    </div>
+                    <div class="row mb-2">
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Priorite</label>
+                            <select class="form-select form-select-sm" id="composeMsgPriority">
+                                <option value="info">Info</option>
+                                <option value="warning">Warning</option>
+                                <option value="urgent">Urgent</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Cible</label>
+                            <select class="form-select form-select-sm" id="composeMsgTargetType" data-action="toggleComposeTargetUsers">
+                                <option value="broadcast">Tous les utilisateurs</option>
+                                <option value="user">Utilisateurs specifiques</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="mb-2 d-none" id="composeTargetUsersGroup">
+                        <label class="form-label small mb-1">Utilisateurs</label>
+                        <select class="form-select form-select-sm" id="composeTargetUsers" multiple size="4"></select>
+                    </div>
+                    <div class="row mb-2">
+                        <div class="col-8">
+                            <label class="form-label small mb-1">Expiration</label>
+                            <input type="datetime-local" class="form-control form-control-sm" id="composeMsgExpiresAt">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small mb-1">Preset</label>
+                            <select class="form-select form-select-sm" id="composeExpiresPreset" data-action="setComposeExpiresPreset">
+                                <option value="">Personnalise</option>
+                                <option value="24">24h</option>
+                                <option value="168">7 jours</option>
+                                <option value="720">30 jours</option>
+                                <option value="0">Sans expiration</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="row mb-2">
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Lien d'action</label>
+                            <input type="url" class="form-control form-control-sm" id="composeActionUrl" placeholder="https://...">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small mb-1">Label</label>
+                            <input type="text" class="form-control form-control-sm" id="composeActionLabel" placeholder="Consulter" maxlength="100">
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Envoi differe</label>
+                        <input type="datetime-local" class="form-control form-control-sm" id="composeScheduledAt">
+                    </div>
+                    <div class="mb-2" id="composeTemplatesSection">
+                        <label class="form-label small mb-1">Template</label>
+                        <div id="composeTemplateList" class="msg-template-list"></div>
+                    </div>
+                </div>
+
+                <div id="composePreviewMode" class="d-none">
+                    <div class="msg-compose-preview">
+                        <small class="text-muted text-uppercase">Apercu utilisateur</small>
+                        <div class="msg-compose-preview-card" id="composePreviewCard"></div>
+                    </div>
+                    <div class="msg-compose-preview-summary" id="composePreviewSummary"></div>
+                </div>
+            </div>
+            <div class="msg-compose-footer">
+                <button class="btn btn-sm btn-outline-secondary" data-action="toggleComposePreview" id="composePreviewBtn">
+                    <i class="bi bi-eye me-1"></i>Preview
+                </button>
+                <div class="flex-grow-1"></div>
+                <button class="btn btn-sm btn-secondary me-1" data-action="closeComposePanel">Annuler</button>
+                <button class="btn btn-sm btn-primary" data-action="confirmSendMessage" id="composeSendBtn">
+                    <i class="bi bi-send me-1"></i>Envoyer
+                </button>
+            </div>
+        </div>
+    </div>
