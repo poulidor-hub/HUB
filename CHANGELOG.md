@@ -1,3 +1,11 @@
+## [3.155.0] - 24 décembre 2026
+
+### ⚡ Textes de marque — navbar et titre pilotés par le calque client
+- `branding/branding.json` (optionnel, gitigné) : `{ "name": …, "title": … }` — copié par `scripts/build-branding.sh` vers `frontend/public/branding/`, retiré si la source disparaît.
+- Navbar : le nom est porté par `<span id="brandName">Hub</span>` (défaut inchangé) ; au boot, `init.js` (`applyBrandingTexts`) applique `name` et `title` via un fetch silencieux borné à 3 s (échec/404 → textes d'origine, aucune trace en console, boot non bloqué).
+- Tests : `test_branding_texts.mjs` (générateur présent/absent/jamais-existé, hook, fetch déclaré) ; 27 tests front verts ; `check` = 0.
+-
+
 ## [3.154.0] - 24 décembre 2026
 
 ### ⚡ Calque de branding client (option A — généré, jamais nos fichiers)
