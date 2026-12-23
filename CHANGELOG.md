@@ -1,3 +1,13 @@
+## [3.151.0] - 23 décembre 2026
+
+### ⚡ Découpage de index.html — tranches 2-3 : modales et administration en fragments
+- 20 modales extraites en `frontend/partials/modals/` (20 fragments) ; `admin.html` et ses 12 panneaux en fragments imbriqués (profondeur 2) — forme source : squelette de 5 278 à 1 064 lignes ; page servie identique (preuve par reconstruction depuis les partials, égalité octet).
+- `scripts/build_index.py` : sous-commande `collapse` (régénère le squelette depuis la page + les partials, auto-contrôle d'égalité octet avant toute écriture) et preuve de cohérence partials ↔ page dans `check` à l'état assemblé — les dérives (chrome de conteneur, panneau, feuille, partial orphelin) passent `check` au rouge ; fin du recollage manuel des marqueurs à chaque release.
+- Test de fragments : épinglage sha256 rendu dynamique (`?v=` et badge normalisés, insensible aux bumps) ; 3 tests de contrat lisent la page assemblée ; 25 tests front verts.
+- Fragment Audit rétabli sur la page 3.150.0 (marqueurs recollés, contenu inchangé).
+
+---
+
 ## [3.150.0] - 23 décembre 2026
 
 ### ⚡ Bouton « Rebuild » dans la vue Mises à jour (réparer « ⚠ tourne vX — rebuild requis »)
