@@ -523,9 +523,12 @@ body {
  * Palette d'origine (maquette cockpit-v3) : ok #e7f5ee/#1a7d4a ·
  * warn #fdf2e2/#a8690a · muted #eef0f3/#667 · accent #3b82c4 — T5 niveau B
  * : les variables adoptent les tokens HUBCSS ci-dessous, les littéraux
- * ci-dessus restent comme replis (tokens.css manquant ⇒ maquette).
- * Les *-fg prennent les variantes « strong » 0.4.0 (AA tenu/gagné :
- * blanc 4,48→5,47:1 sur warn, 4,55→5,69:1 sur ok ; err identique #b02a37).
+ * ci-dessus restent comme replis (tokens.css manquant ⇒ maquette) —
+ * exception : --hub-alert-bg reste en littéral (non-adoption sélective,
+ * cf. son commentaire).
+ * Les *-fg prennent les variantes « strong » 0.4.0 (AA gagné : blanc
+ * 4,48→5,47:1 sur warn ; badge ok 4,59→5,69:1 ; badge warn 4,05→5,19:1 ;
+ * err identique #b02a37, badge .err 5,30:1 maintenu).
  */
 :root {
     --hub-accent: var(--hub-color-primary, #3b82c4);
@@ -537,7 +540,14 @@ body {
     --hub-muted-fg: var(--hub-color-muted, #666f77);
     --hub-head-bg: var(--hub-color-page, #f8f9fb);
     --hub-row-border: var(--hub-color-border, #eef0f3);
-    --hub-alert-bg: var(--hub-color-warning-soft, #fffdf7);
+    /* Non-adoption sélective (fix round 1, ruling I1) : l'adoption de
+       --hub-alert-bg vers warning-soft (#fff9e6) faisait passer le texte
+       .cockpit-alert.muted (muted-fg adopté #6c757d) sous l'AA texte
+       (5,03 → 4,45:1 — couple absent de la carte §2). La variable n'a
+       qu'un usage (fond du panneau .cockpit-alert) : retour au littéral
+       d'origine — couple rétabli #6c757d/#fffdf7 = 4,61:1 ≥ 4,5.
+       Verrouillé par le test (couple calculé + littéral exact). */
+    --hub-alert-bg: #fffdf7;
     --hub-err-fg: var(--hub-color-danger-strong, #b02a37);
 }
 
@@ -2481,7 +2491,13 @@ body {
     padding:3px 10px; border-radius:10px; font-size:.72rem; font-weight:600;
     white-space:nowrap; flex-shrink:0; border:1px solid transparent;
 }
-#vpnPanel .vpn-user-badge.all-on   { background:var(--vpn-green-bg); color:#15803d; border-color:var(--vpn-green-bg); }
+/* Badge « all-on » : fond et liseré laissés au LITTÉRAL d'origine (non-adoption
+   sélective, fix round 1 ruling I2) — l'adoption de --vpn-green-bg (#e6f4ed)
+   faisait passer le fg en dur #15803d (chantier hex §3.1, hors T5) sous l'AA
+   texte : 4,57 → 4,43:1 sur .72rem/600. Rétabli : #15803d/#dcfce7 = 4,57:1.
+   L'alias global --vpn-green-bg reste posé (autre usage conforme : KPI
+   connected, icône #198754/#e6f4ed = 4,00:1). Verrouillé par le test. */
+#vpnPanel .vpn-user-badge.all-on   { background:#dcfce7; color:#15803d; border-color:#dcfce7; }
 #vpnPanel .vpn-user-badge.partial  { background:var(--vpn-amber-bg); color:#b45309; border-color:var(--vpn-amber-bg); }
 #vpnPanel .vpn-user-badge.all-off  { background:var(--card-bg); color:var(--vpn-gray); border-color:var(--vpn-border); }
 

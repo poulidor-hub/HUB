@@ -29,6 +29,9 @@
  *  - le point JS du centre de mises à jour (UC_DOT_COLOR, pastille
  *    navbar) lit --hub-color-warning-strong avec le repli orange
  *    d'origine (niveau B lot 3) ;
+ *  - les deux exclusions sélectives AA (fix round 1) : --hub-alert-bg et
+ *    le fond du badge VPN all-on restent en littéral, couples fg×bg
+ *    verrouillés >= 4,5:1 par calcul WCAG dans le test.
  *  - style.css ne redéfinit aucun token --hub-color-* ; aucun
  *    data-theme posé par le Hub (le thème sombre des tokens ne doit pas
  *    s'activer, décision T5 : niveau A sans changement de rendu).
@@ -134,22 +137,24 @@ const ALIAS_NIVEAU_B = {
     '--hub-muted-bg': ['--hub-color-surface-muted', '#eef0f3'],
     // lot 2 — administration / cockpit Hub (35 pts) : fonds et filets,
     // accent (AA gagné 4,06 -> 4,50:1 sur blanc), *-fg sur les strong 0.4.0
-    // (warn 4,48 -> 5,47:1 sur blanc et 4,25 -> 5,19:1 sur badge ;
-    // ok 4,55 -> 5,69:1 sur badge ; err identique, 5,30:1 maintenu)
+    // (warn 4,48 -> 5,47:1 sur blanc ; badge warn 4,05 -> 5,19:1 et
+    // badge ok 4,59 -> 5,69:1 — couples avant → après, fonds adoptés ;
+    // err identique, 5,30:1 maintenu)
     '--hub-row-border': ['--hub-color-border', '#eef0f3'],
     '--hub-ok-bg': ['--hub-color-success-soft', '#e7f5ee'],
     '--hub-warn-bg': ['--hub-color-warning-soft', '#fdf2e2'],
-    '--hub-alert-bg': ['--hub-color-warning-soft', '#fffdf7'],
+    // --hub-alert-bg : NON adoptée (exclusion sélective AA, fix round 1 —
+    // voir EXCLUSIONS_AA plus bas).
     '--hub-accent': ['--hub-color-primary', '#3b82c4'],
     '--hub-ok-fg': ['--hub-color-success-strong', '#1a7d4a'],
     '--hub-warn-fg': ['--hub-color-warning-strong', '#a8690a'],
     '--hub-err-fg': ['--hub-color-danger-strong', '#b02a37'],
-    // lot 4 — serveur VPN (56 pts, PARTIEL) : 12 variables adoptées ;
+    // lot 4 — serveur VPN (56 pts, PARTIEL : 50 adoptés) : 12 variables ;
     // changement de palette assumé (bleu ΔE00 4,4, fonds 0,6–7,9, vert
     // 11,1, « en ligne » 30,4). vpn-green -> success (option carte §2.1 ;
-    // la variante vive n'a pas de strong dédié en 0.4.0) : contraste sur
-    // green-bg 3,00 -> 4,13:1, texte .rx sur blanc 3,30 -> 4,53:1.
-    // vpn-online -> success-strong : pastille 2,18 -> 6,16:1.
+    // la variante vive n'a pas de strong dédié en 0.4.0) : sur green-bg
+    // adopté 2,91 -> 4,00:1, texte .rx sur blanc 3,30 -> 4,53:1.
+    // vpn-online -> success-strong : pastille 2,18 -> 6,12:1.
     '--vpn-blue': ['--hub-color-primary', '#2563eb'],
     '--vpn-blue-bg': ['--hub-color-primary-soft', '#dbeafe'],
     '--vpn-border': ['--hub-color-border', '#e2e8f0'],
@@ -180,6 +185,63 @@ for (const [hubVar, literal] of Object.entries(LITERAL_SANS_TOKEN)) {
         `${hubVar} doit rester en littéral ${literal} (aucun token HUBCSS — ruling pilote vague B)`);
 }
 console.log('OK littéral : --vpn-purple/--vpn-purple-bg/--vpn-gray-light sans token, valeurs d\'origine');
+
+// ===== 3 quater) Exclusions sélectives AA — fix round 1 =====
+
+// Deux couples fg×bg absents de la table §2 de la carte passaient sous
+// l'AA texte (4,5:1) par effet de l'adoption (relecture R2, constats
+// Important 1 et 2 ; ruling : non-adoption sélective). Le verrou calcule
+// le contraste réel des couples — toute future adoption qui les refait
+// passer sous 4,5:1 fera échouer le test.
+
+// Contraste WCAG 2.x (luminance relative), sans dépendance.
+const srgbLin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const wcagLum = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    return 0.2126 * srgbLin(r) + 0.7152 * srgbLin(g) + 0.0722 * srgbLin(b);
+};
+const wcagContrast = (fg, bg) => {
+    const [l1, l2] = [wcagLum(fg), wcagLum(bg)].sort((x, y) => y - x);
+    return (l1 + 0.05) / (l2 + 0.05);
+};
+
+// Valeur résolue d'une variable Hub : le token si alias, sinon le littéral.
+function resolvedValue(hubVar) {
+    const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*([^;]+);', 'm'));
+    assert.ok(m, 'variable ' + hubVar + ' introuvable dans style.css');
+    const def = m[1].trim();
+    const alias = def.match(/^var\((--[a-z0-9-]+),\s*([^)]+)\)$/);
+    return alias ? tokenValue(alias[1]) : def;
+}
+
+// I1 — panneau d'alertes cockpit (.cockpit-alert.muted) : l'adoption de
+// --hub-alert-bg (#fffdf7 -> #fff9e6) couplée au muted-fg adopté (#6c757d)
+// donnait 4,45:1. La variable n'a qu'un usage : retour au littéral.
+const alertBgDef = resolvedValue('--hub-alert-bg');
+assert.equal(alertBgDef, '#fffdf7',
+    '--hub-alert-bg doit rester au littéral #fffdf7 (exclusion AA I1 : couple muted 4,45:1 si adoptée)');
+const mutedAlertRatio = wcagContrast(resolvedValue('--hub-muted-fg'), alertBgDef);
+assert.ok(mutedAlertRatio >= 4.5,
+    `.cockpit-alert.muted doit tenir l'AA texte (>= 4,5:1) — calculé : ${mutedAlertRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(mutedAlertRatio - 4.61) < 0.01,
+    `ratio attendu 4,61:1 pour #6c757d/#fffdf7 — calculé : ${mutedAlertRatio.toFixed(2)}:1`);
+
+// I2 — badge VPN « all-on » : le fg en dur #15803d (chantier hex §3.1,
+// hors T5) sur le green-bg adopté (#e6f4ed) donnait 4,43:1. Le fond du
+// badge revient au littéral d'origine ; l'alias global reste posé
+// (autre usage conforme : KPI connected, icône 4,00:1).
+const badgeAllOn = styleCss.match(/^#vpnPanel \.vpn-user-badge\.all-on\s*\{([^}]*)\}\s*$/m);
+assert.ok(badgeAllOn, 'la règle .vpn-user-badge.all-on doit exister dans style.css');
+assert.ok(!badgeAllOn[1].includes('var(--vpn-green-bg)'),
+    'le badge all-on ne doit plus consommer --vpn-green-bg (exclusion AA I2 : couple 4,43:1 si adopté)');
+assert.ok(badgeAllOn[1].includes('background:#dcfce7') && badgeAllOn[1].includes('border-color:#dcfce7'),
+    'fond et liseré du badge all-on = littéral d\'origine #dcfce7');
+const badgeAllOnRatio = wcagContrast('#15803d', '#dcfce7');
+assert.ok(badgeAllOnRatio >= 4.5,
+    `badge all-on (#15803d) doit tenir l'AA texte (>= 4,5:1) — calculé : ${badgeAllOnRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(badgeAllOnRatio - 4.57) < 0.01,
+    `ratio attendu 4,57:1 pour #15803d/#dcfce7 — calculé : ${badgeAllOnRatio.toFixed(2)}:1`);
+console.log('OK exclusions AA : .cockpit-alert.muted 4,61:1, badge all-on 4,57:1 (>= 4,5, verrou calculé)');
 
 // ===== 3 ter) lot 5 — vue Apps GitHub (6 pts, sauf violet) =====
 
