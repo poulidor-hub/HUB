@@ -14,23 +14,26 @@
     --text-muted: var(--hub-color-muted, #6c757d);
     --border-color: var(--hub-color-border, #dee2e6);
 
-    /* VPN — soft palette */
+    /* VPN — palette adoptée sur tokens HUBCSS (T5 niveau B, lot 4, carte
+       §2.1/§2.2) ; replis = littéraux d'origine (palette Tailwind).
+       Restent en littéral, sans token HUBCSS (ruling pilote, hors vague
+       B) : --vpn-purple, --vpn-purple-bg, --vpn-gray-light. */
     --error:           var(--hub-color-danger, #dc3545);
-    --vpn-blue:        #2563eb;
-    --vpn-blue-bg:     #dbeafe;
-    --vpn-amber:       #d97706;
-    --vpn-amber-bg:    #fef3c7;
-    --vpn-green:       #16a34a;
-    --vpn-green-bg:    #dcfce7;
+    --vpn-blue:        var(--hub-color-primary, #2563eb);
+    --vpn-blue-bg:     var(--hub-color-primary-soft, #dbeafe);
+    --vpn-amber:       var(--hub-color-warning-strong, #d97706);
+    --vpn-amber-bg:    var(--hub-color-warning-soft, #fef3c7);
+    --vpn-green:       var(--hub-color-success, #16a34a);
+    --vpn-green-bg:    var(--hub-color-success-soft, #dcfce7);
     --vpn-purple:      #9333ea;
     --vpn-purple-bg:   #f3e8ff;
-    --vpn-gray:        #6b7280;
+    --vpn-gray:        var(--hub-color-muted, #6b7280);
     --vpn-gray-light:  #9ca3af;
-    --vpn-gray-bg:     #f1f5f9;
-    --vpn-surface:     #f8fafc;
-    --vpn-border:      #e2e8f0;
-    --vpn-online:      #22c55e;
-    --vpn-offline:     #d1d5db;
+    --vpn-gray-bg:     var(--hub-color-surface-muted, #f1f5f9);
+    --vpn-surface:     var(--hub-color-page, #f8fafc);
+    --vpn-border:      var(--hub-color-border, #e2e8f0);
+    --vpn-online:      var(--hub-color-success-strong, #22c55e);
+    --vpn-offline:     var(--hub-color-border, #d1d5db);
 }
 
 /* Loading Screen */
@@ -517,21 +520,35 @@ body {
 /* ─── Administration : hub « cockpit » ───
  * Layout 2 colonnes (cockpit système à gauche passe 2, menu par thèmes à
  * droite), wrap mobile. Aucune animation ni transition — charte perf du parc.
- * Palette reprise de la maquette validée (cockpit-v3) :
- *   ok #e7f5ee/#1a7d4a · warn #fdf2e2/#a8690a · muted #eef0f3/#667 · accent #3b82c4
+ * Palette d'origine (maquette cockpit-v3) : ok #e7f5ee/#1a7d4a ·
+ * warn #fdf2e2/#a8690a · muted #eef0f3/#667 · accent #3b82c4 — T5 niveau B
+ * : les variables adoptent les tokens HUBCSS ci-dessous, les littéraux
+ * ci-dessus restent comme replis (tokens.css manquant ⇒ maquette) —
+ * exception : --hub-alert-bg reste en littéral (non-adoption sélective,
+ * cf. son commentaire).
+ * Les *-fg prennent les variantes « strong » 0.4.0 (AA gagné : blanc
+ * 4,48→5,47:1 sur warn ; badge ok 4,59→5,69:1 ; badge warn 4,05→5,19:1 ;
+ * err identique #b02a37, badge .err 5,30:1 maintenu).
  */
 :root {
-    --hub-accent: #3b82c4;
-    --hub-ok-bg: #e7f5ee;
-    --hub-ok-fg: #1a7d4a;
-    --hub-warn-bg: #fdf2e2;
-    --hub-warn-fg: #a8690a;
-    --hub-muted-bg: #eef0f3;
-    --hub-muted-fg: #666f77;
-    --hub-head-bg: #f8f9fb;
-    --hub-row-border: #eef0f3;
+    --hub-accent: var(--hub-color-primary, #3b82c4);
+    --hub-ok-bg: var(--hub-color-success-soft, #e7f5ee);
+    --hub-ok-fg: var(--hub-color-success-strong, #1a7d4a);
+    --hub-warn-bg: var(--hub-color-warning-soft, #fdf2e2);
+    --hub-warn-fg: var(--hub-color-warning-strong, #a8690a);
+    --hub-muted-bg: var(--hub-color-surface-muted, #eef0f3);
+    --hub-muted-fg: var(--hub-color-muted, #666f77);
+    --hub-head-bg: var(--hub-color-page, #f8f9fb);
+    --hub-row-border: var(--hub-color-border, #eef0f3);
+    /* Non-adoption sélective (fix round 1, ruling I1) : l'adoption de
+       --hub-alert-bg vers warning-soft (#fff9e6) faisait passer le texte
+       .cockpit-alert.muted (muted-fg adopté #6c757d) sous l'AA texte
+       (5,03 → 4,45:1 — couple absent de la carte §2). La variable n'a
+       qu'un usage (fond du panneau .cockpit-alert) : retour au littéral
+       d'origine — couple rétabli #6c757d/#fffdf7 = 4,61:1 ≥ 4,5.
+       Verrouillé par le test (couple calculé + littéral exact). */
     --hub-alert-bg: #fffdf7;
-    --hub-err-fg: #b02a37;
+    --hub-err-fg: var(--hub-color-danger-strong, #b02a37);
 }
 
 .hub-icon {
@@ -2474,7 +2491,13 @@ body {
     padding:3px 10px; border-radius:10px; font-size:.72rem; font-weight:600;
     white-space:nowrap; flex-shrink:0; border:1px solid transparent;
 }
-#vpnPanel .vpn-user-badge.all-on   { background:var(--vpn-green-bg); color:#15803d; border-color:var(--vpn-green-bg); }
+/* Badge « all-on » : fond et liseré laissés au LITTÉRAL d'origine (non-adoption
+   sélective, fix round 1 ruling I2) — l'adoption de --vpn-green-bg (#e6f4ed)
+   faisait passer le fg en dur #15803d (chantier hex §3.1, hors T5) sous l'AA
+   texte : 4,57 → 4,43:1 sur .72rem/600. Rétabli : #15803d/#dcfce7 = 4,57:1.
+   L'alias global --vpn-green-bg reste posé (autre usage conforme : KPI
+   connected, icône #198754/#e6f4ed = 4,00:1). Verrouillé par le test. */
+#vpnPanel .vpn-user-badge.all-on   { background:#dcfce7; color:#15803d; border-color:#dcfce7; }
 #vpnPanel .vpn-user-badge.partial  { background:var(--vpn-amber-bg); color:#b45309; border-color:var(--vpn-amber-bg); }
 #vpnPanel .vpn-user-badge.all-off  { background:var(--card-bg); color:var(--vpn-gray); border-color:var(--vpn-border); }
 

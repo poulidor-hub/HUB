@@ -64,9 +64,11 @@ let ucActiveJobs = [];      // fenêtre ACTIVE du miroir ({active: 1}) — ré-a
 let ucPendingJobs = [];     // vues BRUTES awaiting_approval de cette fenêtre (carte dédiée)
 let ucRefusedOpen = false;  // repli « Historique des refus » ouvert ? (d-none, zéro animation)
 
-// Point du badge navbar : token local (style.css --vpn-amber), fallback
-// orange fixe. Aucune animation — pastille statique.
-const UC_DOT_COLOR = 'var(--vpn-amber, #d97706)';
+// Point du badge navbar : token « strong » HUBCSS (css/tokens.css,
+// --hub-color-warning-strong — AA 5,47:1 sur blanc), fallback orange
+// fixe. Aucune animation — pastille statique. (T5 niveau B lot 3 : le
+// jeton local d'avant ne tenait pas l'AA sur blanc — 3,19:1.)
+const UC_DOT_COLOR = 'var(--hub-color-warning-strong, #d97706)';
 
 // ===== Entrée : chargement des données du centre =====
 

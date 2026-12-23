@@ -4,14 +4,16 @@
 
 /**
  * Test autonome (Node >= 18, aucune dépendance) des tokens HUBCSS
- * vendorisés et des alias posés dans css/style.css (chantier T5 niveau A,
- * décision mainteneur du 23/12/2026 : alias avec repli littéral, rendu
- * inchangé par construction).
+ * vendorisés et des alias posés dans css/style.css (chantier T5 : niveau A
+ * puis niveau B — les variables Hub adoptent les valeurs des tokens,
+ * écran par écran selon la carte de migration).
  *
  * Couvert :
  *  - css/tokens.css vendorisé : sha256 épinglé (copie verbatim de
- *    HUBCSS 0.3.9, commit 8d41e3a) et, quand le checkout HUBCSS voisin
- *    existe, identité octet pour octet avec sa source (cmp via fs) ;
+ *    HUBCSS 0.4.0 — tokens « strong » success/warning/danger qui lèvent
+ *    les 3 blocages WCAG de T5) et, quand le checkout HUBCSS voisin
+ *    expose un dist/tokens.css à jour, identité octet pour octet avec sa
+ *    source (cmp via fs) ;
  *  - les 6 alias de style.css pointent vers le bon token --hub-color-*
  *    avec le bon repli littéral (= valeur d'origine de la variable) ;
  *  - inversion de noms verrouillée : --primary-color (gris #495057)
@@ -24,6 +26,12 @@
  *    (variable fantôme) renommée : 0 occurrence restante côté CSS comme
  *    côté JS (lecture ECharts d'audit-charts.js) ;
  *  - index.html lie css/tokens.css (avec ?v=) AVANT css/style.css ;
+ *  - le point JS du centre de mises à jour (UC_DOT_COLOR, pastille
+ *    navbar) lit --hub-color-warning-strong avec le repli orange
+ *    d'origine (niveau B lot 3) ;
+ *  - les deux exclusions sélectives AA (fix round 1) : --hub-alert-bg et
+ *    le fond du badge VPN all-on restent en littéral, couples fg×bg
+ *    verrouillés >= 4,5:1 par calcul WCAG dans le test.
  *  - style.css ne redéfinit aucun token --hub-color-* ; aucun
  *    data-theme posé par le Hub (le thème sombre des tokens ne doit pas
  *    s'activer, décision T5 : niveau A sans changement de rendu).
@@ -48,32 +56,39 @@ const auditChartsJs = read('frontend/public/js/modules/audit-charts.js');
 const sha256 = s => createHash('sha256').update(Buffer.from(s, 'utf8')).digest('hex');
 
 /**
- * sha256 de la copie vendorisée de css/tokens.css (HUBCSS 0.3.9, commit
- * 8d41e3a, fichier de 2 574 octets). Mise à jour : vendorisez la nouvelle
- * version (cp HUBCSS/dist/tokens.css frontend/public/css/tokens.css),
- * vérifiez les valeurs avec le mainteneur du design system (tout écart de
- * valeur change le rendu des alias), puis remplacez la constante.
+ * sha256 de la copie vendorisée de css/tokens.css (HUBCSS 0.4.0, merge
+ * feat/tokens-strong — 0.3.9 + les 6 déclarations strong : 3 claires +
+ * 3 surcharges sombres, aucune valeur de token existant modifiée ;
+ * 2 806 octets). Mise à jour : vendorisez la nouvelle version
+ * (cp HUBCSS/dist/tokens.css frontend/public/css/tokens.css — build
+ * `npm run build` dans un clone scratch, JAMAIS dans le checkout
+ * principal), vérifiez les valeurs avec le mainteneur du design system
+ * (tout écart de valeur change le rendu des alias), puis remplacez la
+ * constante.
  */
-const SHA256_TOKENS_HUBCSS_039 =
-    'c87a45833b395b369dc3e5ee7736dc2ec8031dd27b166b3d827282e58231cb9c';
+const SHA256_TOKENS_HUBCSS_040 =
+    'b9a7ece6ecd4d07d96bc5cffc8541d12a56d637dbb93ca55f9f6ec638456ef66';
 
 // ===== 1) Le fichier vendorisé est bien la source HUBCSS =====
 
-assert.equal(sha256(tokensCss), SHA256_TOKENS_HUBCSS_039,
-    'css/tokens.css doit être la copie verbatim de HUBCSS 0.3.9 (sha256 épinglé)');
+assert.equal(sha256(tokensCss), SHA256_TOKENS_HUBCSS_040,
+    'css/tokens.css doit être la copie verbatim de HUBCSS 0.4.0 (sha256 épinglé)');
 
-// Identité avec la source quand le checkout HUBCSS voisin est présent
-// (HUB_base vit dans le méta-dépôt POULIDOR, le worktree agent aussi :
-// on remonte les ancêtres pour trouver le frère HUBCSS/dist/tokens.css).
+// Identité avec la source quand le checkout HUBCSS voisin est présent ET à
+// jour (dist/ est un produit de build non suivi : s'il est resté à une
+// version antérieure, on saute le cmp au lieu de faire échouer le test à
+// tort — le sha256 épinglé reste la preuve).
 let hubcssSource = null;
 for (let dir = repoRoot, i = 0; i < 8; i++, dir = dirname(dir)) {
     const candidate = join(dir, 'HUBCSS', 'dist', 'tokens.css');
     if (existsSync(candidate)) { hubcssSource = candidate; break; }
 }
-if (hubcssSource) {
+if (hubcssSource && sha256(readFileSync(hubcssSource, 'utf8')) === SHA256_TOKENS_HUBCSS_040) {
     assert.equal(tokensCss, readFileSync(hubcssSource, 'utf8'),
         'css/tokens.css doit être identique octet pour octet à la source HUBCSS (cmp)');
-    console.log('OK vendorisé : css/tokens.css ≡ source HUBCSS (cmp) — ' + hubcssSource);
+    console.log('OK vendorisé : css/tokens.css ≡ source HUBCSS 0.4.0 (cmp) — ' + hubcssSource);
+} else if (hubcssSource) {
+    console.log('OK vendorisé : sha256 épinglé (cmp sauté : dist/ voisin pas encore régénéré en 0.4.0)');
 } else {
     console.log('OK vendorisé : sha256 épinglé (checkout HUBCSS voisin absent, cmp sauté)');
 }
@@ -84,7 +99,7 @@ assert.match(tokensCss, /^\/\* SPDX-License-Identifier: MIT \*\//,
 
 // ===== 2) Valeurs des tokens (bloc :root clair de tokens.css) =====
 
-// Valeur claire d'un token, telle que publiée par HUBCSS 0.3.9.
+// Valeur claire d'un token, telle que publiée par HUBCSS 0.4.0.
 function tokenValue(name) {
     const m = tokensCss.match(new RegExp('^  ' + name + ': ([^;]+);', 'm'));
     assert.ok(m, 'token ' + name + ' introuvable dans le :root de css/tokens.css');
@@ -109,20 +124,172 @@ const ALIAS = {
     '--error': ['--hub-color-danger', '#dc3545'],
 };
 
-for (const [hubVar, [token, literal]] of Object.entries(ALIAS)) {
+/**
+ * T5 niveau B — variables adoptées (carte de migration §2, lot par lot,
+ * ordre §4) : le token DIFFÈRE du repli par construction (c'est l'objet
+ * du niveau B, l'adoption des valeurs) ; le repli reste la valeur
+ * d'origine de la variable, pour un rendu sûr si tokens.css manque.
+ */
+const ALIAS_NIVEAU_B = {
+    // lot 1 — vue Applications (5 pts, ΔE00 ≤ 2,4)
+    '--hub-muted-fg': ['--hub-color-muted', '#666f77'],
+    '--hub-head-bg': ['--hub-color-page', '#f8f9fb'],
+    '--hub-muted-bg': ['--hub-color-surface-muted', '#eef0f3'],
+    // lot 2 — administration / cockpit Hub (35 pts) : fonds et filets,
+    // accent (AA gagné 4,06 -> 4,50:1 sur blanc), *-fg sur les strong 0.4.0
+    // (warn 4,48 -> 5,47:1 sur blanc ; badge warn 4,05 -> 5,19:1 et
+    // badge ok 4,59 -> 5,69:1 — couples avant → après, fonds adoptés ;
+    // err identique, 5,30:1 maintenu)
+    '--hub-row-border': ['--hub-color-border', '#eef0f3'],
+    '--hub-ok-bg': ['--hub-color-success-soft', '#e7f5ee'],
+    '--hub-warn-bg': ['--hub-color-warning-soft', '#fdf2e2'],
+    // --hub-alert-bg : NON adoptée (exclusion sélective AA, fix round 1 —
+    // voir EXCLUSIONS_AA plus bas).
+    '--hub-accent': ['--hub-color-primary', '#3b82c4'],
+    '--hub-ok-fg': ['--hub-color-success-strong', '#1a7d4a'],
+    '--hub-warn-fg': ['--hub-color-warning-strong', '#a8690a'],
+    '--hub-err-fg': ['--hub-color-danger-strong', '#b02a37'],
+    // lot 4 — serveur VPN (56 pts, PARTIEL : 50 adoptés) : 12 variables ;
+    // changement de palette assumé (bleu ΔE00 4,4, fonds 0,6–7,9, vert
+    // 11,1, « en ligne » 30,4). vpn-green -> success (option carte §2.1 ;
+    // la variante vive n'a pas de strong dédié en 0.4.0) : sur green-bg
+    // adopté 2,91 -> 4,00:1, texte .rx sur blanc 3,30 -> 4,53:1.
+    // vpn-online -> success-strong : pastille 2,18 -> 6,12:1.
+    '--vpn-blue': ['--hub-color-primary', '#2563eb'],
+    '--vpn-blue-bg': ['--hub-color-primary-soft', '#dbeafe'],
+    '--vpn-border': ['--hub-color-border', '#e2e8f0'],
+    '--vpn-gray': ['--hub-color-muted', '#6b7280'],
+    '--vpn-gray-bg': ['--hub-color-surface-muted', '#f1f5f9'],
+    '--vpn-surface': ['--hub-color-page', '#f8fafc'],
+    '--vpn-offline': ['--hub-color-border', '#d1d5db'],
+    '--vpn-amber': ['--hub-color-warning-strong', '#d97706'],
+    '--vpn-amber-bg': ['--hub-color-warning-soft', '#fef3c7'],
+    '--vpn-green': ['--hub-color-success', '#16a34a'],
+    '--vpn-green-bg': ['--hub-color-success-soft', '#dcfce7'],
+    '--vpn-online': ['--hub-color-success-strong', '#22c55e'],
+};
+
+// lot 4 — variables SANS token HUBCSS, restées en littéral (ruling du
+// pilote, hors vague B : les tokens violets et la nuance grise claire ne
+// sont pas créés en 0.4.0). La teinte de remplacement la plus proche
+// fausserait le code couleur (danger-soft ΔE00 9,9 pour purple-bg).
+const LITERAL_SANS_TOKEN = {
+    '--vpn-purple': '#9333ea',
+    '--vpn-purple-bg': '#f3e8ff',
+    '--vpn-gray-light': '#9ca3af',
+};
+for (const [hubVar, literal] of Object.entries(LITERAL_SANS_TOKEN)) {
+    const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*([^;]+);', 'm'));
+    assert.ok(m, `la variable ${hubVar} (sans token) doit rester définie dans style.css`);
+    assert.equal(m[1].trim(), literal,
+        `${hubVar} doit rester en littéral ${literal} (aucun token HUBCSS — ruling pilote vague B)`);
+}
+console.log('OK littéral : --vpn-purple/--vpn-purple-bg/--vpn-gray-light sans token, valeurs d\'origine');
+
+// ===== 3 quater) Exclusions sélectives AA — fix round 1 =====
+
+// Deux couples fg×bg absents de la table §2 de la carte passaient sous
+// l'AA texte (4,5:1) par effet de l'adoption (relecture R2, constats
+// Important 1 et 2 ; ruling : non-adoption sélective). Le verrou calcule
+// le contraste réel des couples — toute future adoption qui les refait
+// passer sous 4,5:1 fera échouer le test.
+
+// Contraste WCAG 2.x (luminance relative), sans dépendance.
+const srgbLin = c => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+const wcagLum = hex => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    return 0.2126 * srgbLin(r) + 0.7152 * srgbLin(g) + 0.0722 * srgbLin(b);
+};
+const wcagContrast = (fg, bg) => {
+    const [l1, l2] = [wcagLum(fg), wcagLum(bg)].sort((x, y) => y - x);
+    return (l1 + 0.05) / (l2 + 0.05);
+};
+
+// Valeur résolue d'une variable Hub : le token si alias, sinon le littéral.
+function resolvedValue(hubVar) {
+    const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*([^;]+);', 'm'));
+    assert.ok(m, 'variable ' + hubVar + ' introuvable dans style.css');
+    const def = m[1].trim();
+    const alias = def.match(/^var\((--[a-z0-9-]+),\s*([^)]+)\)$/);
+    return alias ? tokenValue(alias[1]) : def;
+}
+
+// I1 — panneau d'alertes cockpit (.cockpit-alert.muted) : l'adoption de
+// --hub-alert-bg (#fffdf7 -> #fff9e6) couplée au muted-fg adopté (#6c757d)
+// donnait 4,45:1. La variable n'a qu'un usage : retour au littéral.
+const alertBgDef = resolvedValue('--hub-alert-bg');
+assert.equal(alertBgDef, '#fffdf7',
+    '--hub-alert-bg doit rester au littéral #fffdf7 (exclusion AA I1 : couple muted 4,45:1 si adoptée)');
+const mutedAlertRatio = wcagContrast(resolvedValue('--hub-muted-fg'), alertBgDef);
+assert.ok(mutedAlertRatio >= 4.5,
+    `.cockpit-alert.muted doit tenir l'AA texte (>= 4,5:1) — calculé : ${mutedAlertRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(mutedAlertRatio - 4.61) < 0.01,
+    `ratio attendu 4,61:1 pour #6c757d/#fffdf7 — calculé : ${mutedAlertRatio.toFixed(2)}:1`);
+
+// I2 — badge VPN « all-on » : le fg en dur #15803d (chantier hex §3.1,
+// hors T5) sur le green-bg adopté (#e6f4ed) donnait 4,43:1. Le fond du
+// badge revient au littéral d'origine ; l'alias global reste posé
+// (autre usage conforme : KPI connected, icône 4,00:1).
+const badgeAllOn = styleCss.match(/^#vpnPanel \.vpn-user-badge\.all-on\s*\{([^}]*)\}\s*$/m);
+assert.ok(badgeAllOn, 'la règle .vpn-user-badge.all-on doit exister dans style.css');
+assert.ok(!badgeAllOn[1].includes('var(--vpn-green-bg)'),
+    'le badge all-on ne doit plus consommer --vpn-green-bg (exclusion AA I2 : couple 4,43:1 si adopté)');
+assert.ok(badgeAllOn[1].includes('background:#dcfce7') && badgeAllOn[1].includes('border-color:#dcfce7'),
+    'fond et liseré du badge all-on = littéral d\'origine #dcfce7');
+const badgeAllOnRatio = wcagContrast('#15803d', '#dcfce7');
+assert.ok(badgeAllOnRatio >= 4.5,
+    `badge all-on (#15803d) doit tenir l'AA texte (>= 4,5:1) — calculé : ${badgeAllOnRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(badgeAllOnRatio - 4.57) < 0.01,
+    `ratio attendu 4,57:1 pour #15803d/#dcfce7 — calculé : ${badgeAllOnRatio.toFixed(2)}:1`);
+console.log('OK exclusions AA : .cockpit-alert.muted 4,61:1, badge all-on 4,57:1 (>= 4,5, verrou calculé)');
+
+// ===== 3 ter) lot 5 — vue Apps GitHub (6 pts, sauf violet) =====
+
+// L'écran ne définit aucune variable : ses 6 points consomment les
+// variables partagées. Les 4 non violets (integrated/archived) suivent
+// donc les alias du lot 4 ; la tuile violette (available) reste sur les
+// littéraux — ruling pilote : aucune teinte violette HUBCSS, rabattre
+// sur danger-soft fausserait le code couleur (ΔE00 9,9).
+const GH_TILES = [
+    '.gh-icon-tile-available { background: var(--vpn-purple-bg); color: var(--vpn-purple); }',
+    '.gh-icon-tile-integrated { background: var(--vpn-blue-bg); color: var(--vpn-blue); }',
+    '.gh-icon-tile-archived { background: var(--vpn-gray-bg); color: var(--vpn-gray); }',
+];
+for (const tile of GH_TILES) {
+    assert.ok(styleCss.includes(tile),
+        `la tuile GitHub doit consommer les variables partagées — règle attendue : ${tile}`);
+}
+console.log('OK lot 5 : tuiles GitHub sur variables partagées (2 sur tokens, violette en littéral)');
+
+/**
+ * Vérifie un alias sous la forme `--var: var(--hub-token, repli);`.
+ * Pour le niveau A, le token doit encore valoir exactement le repli
+ * (rendu inchangé par construction) ; pour le niveau B, non.
+ */
+function assertAlias(hubVar, token, literal, renduInchange) {
     const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*var\\(([^,]+),\\s*([^)]+)\\);', 'm'));
     assert.ok(m, `l'alias ${hubVar} doit exister dans style.css sous la forme var(--hub-color-…, repli)`);
     assert.equal(m[1].trim(), token,
-        `${hubVar} doit pointer vers ${token} (inversion de noms : ne pas « corriger »)`);
+        `${hubVar} doit pointer vers ${token} (correspondance T5 verrouillée ; inversion --primary/--accent : ne pas « corriger »)`);
     assert.equal(m[2].trim(), literal,
         `le repli littéral de ${hubVar} doit rester la valeur d'origine ${literal}`);
-    // Rendu inchangé par construction : le token vaut exactement le repli.
-    assert.equal(tokenValue(token), literal,
-        `le token ${token} doit valoir ${literal} dans tokens.css (sinon le rendu du Hub change)`);
+    if (renduInchange) {
+        assert.equal(tokenValue(token), literal,
+            `le token ${token} doit valoir ${literal} dans tokens.css (sinon le rendu du Hub change)`);
+    }
 }
-assert.equal((styleCss.match(/var\(--hub-color-/g) || []).length, 6,
-    'style.css doit porter exactement les 6 alias (aucun autre var(--hub-color-*)');
-console.log('OK alias : 6 alias posés, replis = valeurs d\'origine, tokens = replis (rendu inchangé)');
+
+for (const [hubVar, [token, literal]] of Object.entries(ALIAS)) {
+    assertAlias(hubVar, token, literal, true);
+}
+for (const [hubVar, [token, literal]] of Object.entries(ALIAS_NIVEAU_B)) {
+    assertAlias(hubVar, token, literal, false);
+}
+assert.equal((styleCss.match(/var\(--hub-color-/g) || []).length,
+    Object.keys(ALIAS).length + Object.keys(ALIAS_NIVEAU_B).length,
+    'style.css ne doit porter que les alias répertoriés (aucun autre var(--hub-color-*)');
+console.log(`OK alias : ${Object.keys(ALIAS).length} alias niveau A (rendu inchangé) + ` +
+    `${Object.keys(ALIAS_NIVEAU_B).length} adoptés niveau B, replis = valeurs d'origine`);
 
 // Inversion de noms verrouillée en plus des valeurs : le gris ne doit
 // JAMAIS rencontrer le token bleu (et réciproquement) — un rapprochement
@@ -132,6 +299,21 @@ assert.equal(tokenValue('--hub-color-accent'), '#495057',
 assert.equal(tokenValue('--hub-color-primary'), '#0d6efd',
     '--hub-color-primary doit rester le bleu #0d6efd (inversion de noms)');
 console.log('OK inversion : --primary-color (gris) ↔ --hub-color-accent, --accent-color (bleu) ↔ --hub-color-primary');
+
+// ===== 3 bis) Tokens « strong » 0.4.0 : les 3 bloqueurs WCAG levés =====
+
+// Le niveau B adopte les *-fg des couples warn/ok/err seulement parce que
+// ces variantes sombres existent (0.4.0) : sur blanc et sur les fonds
+// « soft » adoptés, elles tiennent l'AA (≥ 4,5:1). Valeurs verrouillées :
+// tout changement HUBCSS doit repasser par le mainteneur du design system
+// (elles portent les ratios documentés de la carte de migration T5).
+assert.equal(tokenValue('--hub-color-warning-strong'), '#8f6000',
+    '--hub-color-warning-strong doit rester #8f6000 (AA : 5,47:1 sur blanc, ≥ 4,9:1 sur fonds soft)');
+assert.equal(tokenValue('--hub-color-success-strong'), '#146c43',
+    '--hub-color-success-strong doit rester #146c43 (AA tenu sur success-soft)');
+assert.equal(tokenValue('--hub-color-danger-strong'), '#b02a37',
+    '--hub-color-danger-strong doit rester #b02a37 (= valeur historique de --hub-err-fg)');
+console.log('OK strong : warning-strong #8f6000, success-strong #146c43, danger-strong #b02a37');
 
 // ===== 4) Suppressions et renommage =====
 
@@ -147,6 +329,27 @@ assert.ok(!auditChartsJs.includes('--text-secondary'),
 assert.ok(auditChartsJs.includes("getPropertyValue('--text-muted'"),
     'audit-charts.js doit lire --text-muted (couleur des libellés des graphiques d\'audit)');
 console.log('OK nettoyage : --dark-bg/--success supprimées (0 usage), --text-secondary renommée en CSS et JS');
+
+// ===== 4 bis) Point JS — centre de mises à jour (lot 3) =====
+
+// La constante UC_DOT_COLOR porte la couleur du point de notification
+// navbar : l'ancien var(--vpn-amber) rendait 3,19:1 sur blanc (bloqueur
+// WCAG de la carte) ; le niveau B lot 3 la fait passer au token
+// warning-strong (5,47:1 sur blanc). Le repli #d97706 reste l'orange
+// d'origine si tokens.css manque. Les 11 points CSS de l'écran sont
+// couverts par les variables partagées déjà aliasées (lots 1-2).
+const updatesCenterJs = read('frontend/public/js/modules/updates-center.js');
+const ucDot = updatesCenterJs.match(/const UC_DOT_COLOR = 'var\(([^,]+),\s*([^)]+)\)';/);
+assert.ok(ucDot, 'updates-center.js doit déclarer UC_DOT_COLOR = var(--hub-color-warning-strong, repli)');
+assert.equal(ucDot[1].trim(), '--hub-color-warning-strong',
+    'UC_DOT_COLOR doit lire le token --hub-color-warning-strong (point navbar, AA sur blanc)');
+assert.equal(tokenValue('--hub-color-warning-strong'), '#8f6000',
+    '--hub-color-warning-strong doit valoir #8f6000 dans tokens.css');
+assert.equal(ucDot[2].trim(), '#d97706',
+    'le repli de UC_DOT_COLOR doit rester l\'orange d\'origine #d97706');
+assert.ok(!updatesCenterJs.includes('var(--vpn-amber'),
+    'updates-center.js ne doit plus consommer var(--vpn-amber (couvert par le token strong)');
+console.log('OK point JS : UC_DOT_COLOR -> --hub-color-warning-strong, repli #d97706 conservé');
 
 // ===== 5) Câblage de la feuille dans index.html =====
 
