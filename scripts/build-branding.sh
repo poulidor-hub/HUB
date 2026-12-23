@@ -12,6 +12,9 @@
 #                                  `npm run build:client` du dépôt HUBCSS)
 #     branding/favicon.svg         favicon (optionnel — défaut : le nôtre)
 #     branding/logo.svg            logo (optionnel — aucun défaut)
+#     branding/branding.json       textes de marque (optionnel — clés
+#                                  « name » : nom affiché dans la navbar,
+#                                  « title » : titre de la page/onglet)
 #
 # ...puis lance ce script : les fichiers sont copiés dans frontend/public/
 # (css/tokens.client.css + branding/favicon.svg|logo.svg), répertoire servi
@@ -20,8 +23,9 @@
 # le dépôt ne contient aucune valeur cliente.
 #
 # Idempotent : relançable sans effet de bord. Sans branding/, le script
-# écrit le placeholder minimal et redéploie le favicon par défaut — le Hub
-# tourne alors à l'identité visuelle d'origine.
+# écrit le placeholder minimal et redéploie le favicon par défaut ; un
+# logo ou branding.json retiré de branding/ est supprimé du déploiement —
+# le Hub tourne alors à l'identité d'origine (visuelle et textuelle).
 #
 # Usage : bash scripts/build-branding.sh   (depuis n'importe quel répertoire)
 
@@ -67,6 +71,23 @@ else
         echo "branding : logo.svg absent de branding/ — ancien logo déployé supprimé."
     else
         echo "branding : pas de logo.svg (optionnel) — rien à déployer."
+    fi
+fi
+
+# 4) Textes de marque : branding.json est un objet JSON optionnel
+#    { "name": "...", "title": "..." } — appliqué au boot par
+#    frontend/public/js/modules/init.js (fetch silencieux, cf.
+#    docs/BRANDING-HUB.md). Même règle « retrait si source disparue »
+#    que le logo : frontend/public/branding/ reflète toujours branding/.
+if [ -f "$SRC_DIR/branding.json" ]; then
+    cp "$SRC_DIR/branding.json" "$BRANDING_DIR/branding.json"
+    echo "branding : branding.json ← branding/ (textes client actifs — navbar + titre)."
+else
+    if [ -f "$BRANDING_DIR/branding.json" ]; then
+        rm "$BRANDING_DIR/branding.json"
+        echo "branding : branding.json absent de branding/ — copie déployée supprimée (textes d'origine)."
+    else
+        echo "branding : pas de branding.json (optionnel) — textes par défaut du Hub."
     fi
 fi
 
