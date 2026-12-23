@@ -1,0 +1,33 @@
+    <!-- Account Request Waiting Screen -->
+    <div id="accountRequestWaiting" class="container d-flex align-items-center justify-content-center min-vh-100 d-none">
+        <div class="card shadow-lg login-card">
+            <div class="card-body p-5 text-center">
+                <div id="accountRequestWaitingPending">
+                    <i class="bi bi-envelope-check display-1 text-primary mb-3"></i>
+                    <h4 class="mb-3">Demande envoyée</h4>
+                    <p class="text-muted">Votre demande de compte a bien été transmise aux administrateurs.<br>
+                    Un administrateur la traitera prochainement et <strong>vous préviendra par email</strong> dès que votre compte sera créé et prêt à être utilisé.</p>
+                    <p class="text-muted small">L'email contiendra l'identifiant de connexion à utiliser s'il a été modifié. Le mot de passe restera celui que vous avez choisi lors de votre demande.</p>
+                    <button class="btn btn-primary mt-2" data-action="backToLoginFromRequest">
+                        <i class="bi bi-arrow-left me-1"></i>Retour à la connexion
+                    </button>
+                </div>
+                <div id="accountRequestWaitingApproved" class="d-none">
+                    <i class="bi bi-check-circle display-1 text-success"></i>
+                    <h4 class="mt-3 mb-3">Compte créé</h4>
+                    <div class="alert alert-success">Votre compte a été créé. Un email vous a été envoyé avec l'identifiant de connexion à utiliser.</div>
+                    <button class="btn btn-primary" data-action="backToLoginFromRequest">
+                        <i class="bi bi-arrow-left me-1"></i>Aller à la connexion
+                    </button>
+                </div>
+                <div id="accountRequestWaitingRejected" class="d-none">
+                    <i class="bi bi-x-circle display-1 text-danger"></i>
+                    <h4 class="mt-3 mb-3">Demande refusée</h4>
+                    <div class="alert alert-danger" id="accountRequestRejectionReason"></div>
+                    <button class="btn btn-primary" data-action="backToLoginFromRequest">
+                        <i class="bi bi-arrow-left me-1"></i>Retour à la connexion
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
