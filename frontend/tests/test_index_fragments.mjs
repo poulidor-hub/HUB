@@ -48,12 +48,13 @@ const partialsDir = join(repoRoot, 'frontend', 'partials');
 
 /**
  * sha256 de frontend/public/index.html AVANT extraction de la vue Audit
- * (page complète de 5 277 lignes, vue Audit inline, lignes 284-727).
+ * (page complète — 5 278 lignes depuis que T5 a lié css/tokens.css,
+ * 23/12/2026 — vue Audit inline dans l'état d'origine).
  * Preuve « avant/après » : après extraction, build(partials) doit le
  * reproduire à l'octet près. Procédure de mise à jour : voir en-tête.
  */
 const SHA256_AVANT_EXTRACTION =
-    '3399628726de4da07171f2011b0a9b1408f0d681749f2cfbfc834c277b5a25cf';
+    'ad3058327316c3beecaf000c8ed8e6492d8c2b807635eca52fa6991b869b7c7a';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 

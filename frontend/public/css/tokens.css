@@ -1,0 +1,89 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor) */
+
+:root {
+  color-scheme: light;
+
+  --hub-color-page: #f8f9fa;
+  --hub-color-surface: #ffffff;
+  --hub-color-surface-muted: #f1f3f5;
+  --hub-color-surface-raised: #ffffff;
+  --hub-color-border: #dee2e6;
+  --hub-color-text: #212529;
+  --hub-color-muted: #6c757d;
+  --hub-color-primary: #0d6efd;
+  --hub-color-primary-strong: #0a58ca;
+  --hub-color-primary-soft: #e6f0fd;
+  --hub-color-accent: #495057;
+  --hub-color-accent-soft: #e9ecef;
+  --hub-color-accent-strong: #343a40;
+  --hub-color-danger: #dc3545;
+  --hub-color-danger-soft: #fde8e8;
+  --hub-color-success: #198754;
+  --hub-color-success-soft: #e6f4ed;
+  --hub-color-warning: #ffc107;
+  --hub-color-warning-soft: #fff9e6;
+  --hub-color-highlight-bg: #fef08a;
+
+  --hub-space-1: 4px;
+  --hub-space-2: 8px;
+  --hub-space-3: 12px;
+  --hub-space-4: 16px;
+  --hub-space-5: 20px;
+  --hub-space-6: 24px;
+  --hub-space-8: 32px;
+  --hub-space-10: 40px;
+  --hub-space-12: 48px;
+  --hub-space-16: 64px;
+
+  --hub-font-size-xs: 0.75rem;
+  --hub-font-size-sm: 0.8125rem;
+  --hub-font-size-base: 0.9375rem;
+  --hub-font-size-lg: 1.0625rem;
+  --hub-font-size-xl: 1.25rem;
+  --hub-font-size-2xl: 1.5rem;
+  --hub-font-size-3xl: 1.875rem;
+  --hub-font-size-4xl: 2.25rem;
+
+  --hub-font-weight-normal: 400;
+  --hub-font-weight-medium: 500;
+  --hub-font-weight-semibold: 600;
+  --hub-font-weight-bold: 700;
+  --hub-font-weight-extrabold: 800;
+
+  --hub-transition-fast: 120ms;
+  --hub-transition-base: 200ms;
+  --hub-transition-slow: 300ms;
+  --hub-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --hub-easing-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
+
+  /* z-index échelle — voir docs/HOW2USE.md */
+  --hub-z-sticky: 100;
+  --hub-z-overlay: 200;
+  --hub-z-modal: 300;
+  --hub-z-toast: 400;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --hub-color-page: #1a1d20;
+  --hub-color-surface: #212529;
+  --hub-color-surface-muted: #2a3036;
+  --hub-color-surface-raised: #292e33;
+  --hub-color-border: #3a4047;
+  --hub-color-text: #e9ecef;
+  --hub-color-muted: #adb5bd;
+  --hub-color-primary: #6ea8fe;
+  --hub-color-primary-strong: #8bb9fe;
+  --hub-color-primary-soft: #0d1b33;
+  --hub-color-accent: #ced4da;
+  --hub-color-accent-soft: #2a3036;
+  --hub-color-accent-strong: #dee2e6;
+  --hub-color-danger: #f87171;
+  --hub-color-danger-soft: #3b1516;
+  --hub-color-success: #6ee7b7;
+  --hub-color-success-soft: #0f2f23;
+  --hub-color-warning: #fbbf24;
+  --hub-color-warning-soft: #3d2e02;
+  --hub-color-highlight-bg: #4a3f0a;
+}

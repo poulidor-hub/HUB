@@ -2,16 +2,20 @@
 /* Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor) */
 
 :root {
-    --primary-color: #495057;
-    --accent-color: #0d6efd;
-    --dark-bg: #212529;
-    --card-bg: #ffffff;
-    --text-muted: #6c757d;
-    --border-color: #dee2e6;
+    /* Alias tokens HUBCSS (css/tokens.css, vendorisé) : le repli littéral
+       est la valeur d'origine — rendu inchangé même si le fichier manque.
+       Correspondance verrouillée par frontend/tests/test_css_tokens.mjs.
+       ⚠️ Noms inversés, ne pas « corriger » à la main : --primary-color est
+       le gris #495057 et correspond à --hub-color-accent ; --accent-color
+       est le bleu #0d6efd et correspond à --hub-color-primary. */
+    --primary-color: var(--hub-color-accent, #495057);
+    --accent-color: var(--hub-color-primary, #0d6efd);
+    --card-bg: var(--hub-color-surface, #ffffff);
+    --text-muted: var(--hub-color-muted, #6c757d);
+    --border-color: var(--hub-color-border, #dee2e6);
 
     /* VPN — soft palette */
-    --error:           #dc3545;
-    --success:         #198754;
+    --error:           var(--hub-color-danger, #dc3545);
     --vpn-blue:        #2563eb;
     --vpn-blue-bg:     #dbeafe;
     --vpn-amber:       #d97706;
@@ -2574,7 +2578,7 @@ body {
 .usage-empty {
     text-align: center;
     padding: 3rem 1rem;
-    color: var(--text-secondary, #6c757d);
+    color: var(--text-muted, #6c757d);
 }
 
 .usage-empty i {

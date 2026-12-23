@@ -43,7 +43,7 @@ function usageChartAxisStyle() {
     const cs = getComputedStyle(document.documentElement);
     return {
         lineColor: cs.getPropertyValue('--border-color').trim() || '#dee2e6',
-        labelColor: cs.getPropertyValue('--text-secondary', '#6c757d').trim() || '#6c757d',
+        labelColor: cs.getPropertyValue('--text-muted', '#6c757d').trim() || '#6c757d',
     };
 }
 
