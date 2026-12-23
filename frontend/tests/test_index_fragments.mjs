@@ -392,13 +392,14 @@ for (const p of walkPartials(partialsDir)) {
 if (!hasFragments) {
     const sb = mkdtempSync(join(tmpdir(), 'hub-index-fragments-assembled-real-'));
     try {
-        // collapse (stdout) : le squelette régénéré porte les 22 fragments de niveau 1.
+        // collapse (stdout) : le squelette régénéré porte les 30 fragments de niveau 1.
         let r = runPy(['--index', indexPath, 'collapse']);
         assert.equal(r.status, 0, 'collapse réel doit réussir : ' + r.stderr);
         const regenSkeleton = r.stdout;
         const openings = regenSkeleton.split('\n').filter(l => l.includes('@hub:fragment '));
-        assert.equal(openings.length, 22,
-            'le squelette réel régénéré doit porter 22 fragments de niveau 1 (audit + admin + 20 modales)');
+        assert.equal(openings.length, 30,
+            'le squelette réel régénéré doit porter 30 fragments de niveau 1 '
+            + '(chrome seul : audit + admin + 20 modales + 8 vues de la tranche 5)');
         assert.ok(regenSkeleton.includes('<!-- @hub:fragment admin -->'),
             'le squelette régénéré doit porter le fragment admin');
         assert.ok(regenSkeleton.includes('<!-- @hub:fragment modals/'),
@@ -440,7 +441,7 @@ if (!hasFragments) {
         assert.match(r.stderr, /prouvée/,
             'à l\'état assemblé, le message doit annoncer la preuve partials ↔ page');
 
-        console.log('OK dépôt assemblé : collapse 22 fragments, build(collapse) ≡ page, dérives chrome/panneau au rouge, preuve annoncée');
+        console.log('OK dépôt assemblé : collapse 30 fragments, build(collapse) ≡ page, dérives chrome/panneau au rouge, preuve annoncée');
     } finally {
         rmSync(sb, { recursive: true, force: true });
     }

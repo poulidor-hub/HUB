@@ -1,0 +1,293 @@
+    <!-- Section Utilisateurs (page dédiée) -->
+    <div id="usersSection" class="container-fluid py-4 d-none" style="margin-top: 70px;">
+        <div class="container">
+            <!-- En-tête -->
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <div>
+                    <h1 class="h3 mb-1"><i class="bi bi-people me-2"></i>Gestion des Utilisateurs</h1>
+                    <p class="text-muted mb-0">Gérer les comptes utilisateurs, leurs profils et accès aux applications</p>
+                </div>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-primary btn-sm" data-action="showAddUserFormPage">
+                        <i class="bi bi-person-plus me-1"></i>Ajouter
+                    </button>
+                </div>
+            </div>
+
+            <!-- Sous-navigation avec onglets -->
+            <ul class="nav nav-tabs mb-4" id="usersPageTabs">
+                <li class="nav-item">
+                    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabUsersList">
+                        <i class="bi bi-people me-1"></i>Utilisateurs
+                        <span id="usersTabCount" class="badge bg-secondary ms-1">0</span>
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabProfiles" data-action="loadProfilesTab">
+                        <i class="bi bi-person-badge me-1"></i>Profils
+                        <span id="profilesTabCount" class="badge bg-secondary ms-1">0</span>
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabAccountRequests" data-action="loadAccountRequestsTab">
+                        <i class="bi bi-person-plus me-1"></i>Demandes
+                        <span id="accountRequestsTabCount" class="badge bg-warning text-dark ms-1 d-none">0</span>
+                    </button>
+                </li>
+            </ul>
+
+            <div class="tab-content">
+                <!-- Onglet Utilisateurs -->
+                <div class="tab-pane fade show active" id="tabUsersList">
+                    <!-- Stats utilisateurs -->
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-3">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="usersStatTotal" class="text-primary mb-0">-</h4>
+                                    <small class="text-muted">Total</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="usersStatActive" class="mb-0">-</h4>
+                                    <small class="text-muted">Actifs</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="usersStatAdmins" class="mb-0">-</h4>
+                                    <small class="text-muted">Admins</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="usersStatConnected" class="mb-0">-</h4>
+                                    <small class="text-muted">Connectés</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Barre de filtres -->
+                    <div class="card mb-3">
+                        <div class="card-body py-2">
+                            <div class="row g-2 align-items-end">
+                                <div class="col-md-2">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text"><i class="bi bi-search"></i></span>
+                                        <input type="text" class="form-control" id="usersSearchInput" 
+                                            placeholder="Rechercher (nom, email, app)..." 
+                                           data-action="debounceUsersSearch">
+                                    </div>
+                                </div>
+                                <div class="col-md-2">
+                                    <select class="form-select form-select-sm" id="usersFilterApp" data-action="loadUsersPageData">
+                                        <option value="">Toutes les apps</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <select class="form-select form-select-sm" id="usersFilterRole" data-action="loadUsersPageData">
+                                        <option value="">Tous les rôles</option>
+                                        <option value="admin">Admin</option>
+                                        <option value="manager">Manager</option>
+                                        <option value="user">User</option>
+                                        <option value="viewer">Viewer</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <select class="form-select form-select-sm" id="usersFilterProfile" data-action="loadUsersPageData">
+                                        <option value="">Tous les profils</option>
+                                        <option value="-1">Sans profil</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <select class="form-select form-select-sm" id="usersFilterStatus" data-action="loadUsersPageData">
+                                        <option value="">Tous statuts</option>
+                                        <option value="true">Actifs</option>
+                                        <option value="false">Inactifs</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-1">
+                                    <select class="form-select form-select-sm" id="usersFilterOverride" data-action="loadUsersPageData" title="Droits modifiés par rapport au profil">
+                                        <option value="">Tous</option>
+                                        <option value="true">Modifiés</option>
+                                        <option value="false">Standard</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-1 text-end">
+                                    <!-- Boutons opérations en masse -->
+                                    <div class="dropdown">
+                                        <button class="btn btn-outline-secondary btn-sm dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Actions en masse">
+                                            <i class="bi bi-people-fill"></i>
+                                        </button>
+                                        <ul class="dropdown-menu dropdown-menu-end">
+                                            <li><h6 class="dropdown-header">Gestion des accès</h6></li>
+                                            <li><a class="dropdown-item" href="#" data-action="showBulkOperationsModal" data-args="assign-roles">
+                                                <i class="bi bi-plus-circle text-success me-2"></i>Assigner des rôles
+                                            </a></li>
+                                            <li><a class="dropdown-item" href="#" data-action="showBulkOperationsModal" data-args="remove-access">
+                                                <i class="bi bi-dash-circle text-warning me-2"></i>Retirer des accès
+                                            </a></li>
+                                            <li><hr class="dropdown-divider"></li>
+                                            <li><h6 class="dropdown-header">Gestion des utilisateurs</h6></li>
+                                            <li><a class="dropdown-item" href="#" data-action="showBulkOperationsModal" data-args="create">
+                                                <i class="bi bi-person-plus text-primary me-2"></i>Créer en masse
+                                            </a></li>
+                                            <li><a class="dropdown-item" href="#" data-action="showBulkOperationsModal" data-args="csv-import">
+                                                <i class="bi bi-filetype-csv text-success me-2"></i>Importer depuis CSV
+                                            </a></li>
+                                            <li><a class="dropdown-item" href="#" data-action="showBulkOperationsModal" data-args="delete">
+                                                <i class="bi bi-trash text-danger me-2"></i>Supprimer en masse
+                                            </a></li>
+                                        </ul>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Table des utilisateurs -->
+                    <div class="card">
+                        <div class="card-body p-0">
+                            <div id="usersPageTable" class="table-responsive"></div>
+                        </div>
+                        <div class="card-footer d-flex justify-content-between align-items-center py-2" id="usersPagePaginationBar">
+                            <small class="text-muted" id="usersPageInfo">-</small>
+                            <div class="d-flex align-items-center gap-3">
+                                <select class="form-select form-select-sm" id="usersPerPage" data-action="changeUsersPerPage" style="width: 80px;">
+                                    <option value="25">25</option>
+                                    <option value="50" selected>50</option>
+                                    <option value="100">100</option>
+                                </select>
+                                <div id="usersPagePagination"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Onglet Profils -->
+                <div class="tab-pane fade" id="tabProfiles">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div>
+                            <h5 class="mb-0"><i class="bi bi-person-badge me-1"></i>Profils d'accès</h5>
+                            <small class="text-muted">Modèles de rôles applicables en un clic (ex: Cadre, Agent, Admin SI)</small>
+                        </div>
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-outline-secondary btn-sm" data-action="loadProfilesTab">
+                                <i class="bi bi-arrow-clockwise me-1"></i>Actualiser
+                            </button>
+                            <button class="btn btn-primary btn-sm" data-action="showProfileModal">
+                                <i class="bi bi-plus-lg me-1"></i>Nouveau profil
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Stats profils -->
+                    <div class="row g-3 mb-3" id="profilesStats">
+                        <div class="col-md-4">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="profilesStatTotal" class="text-primary mb-0">-</h4>
+                                    <small class="text-muted">Profils</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="profilesStatAssigned" class="mb-0">-</h4>
+                                    <small class="text-muted">Utilisateurs avec profil</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="profilesStatUnassigned" class="mb-0">-</h4>
+                                    <small class="text-muted">Sans profil</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Liste des profils -->
+                    <div id="profilesList" class="row g-3">
+                        <!-- Chargé dynamiquement -->
+                    </div>
+                </div>
+
+                <!-- Onglet Demandes de compte -->
+                <div class="tab-pane fade" id="tabAccountRequests">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <div>
+                            <h5 class="mb-0"><i class="bi bi-person-plus me-1"></i>Demandes de compte</h5>
+                            <small class="text-muted">Demandes d'inscription en attente de validation</small>
+                        </div>
+                        <div class="d-flex gap-2 align-items-center">
+                            <div class="form-check form-switch me-2" title="Activer/désactiver les demandes de compte">
+                                <input class="form-check-input" type="checkbox" id="toggleAccountRequests" data-action="handleToggleAccountRequests" data-args="$el">
+                                <label class="form-check-label small" for="toggleAccountRequests">Inscriptions</label>
+                            </div>
+                            <button class="btn btn-outline-primary btn-sm" data-action="showAccountRequestNotificationAdminsModal" title="Administrateurs notifiés">
+                                <i class="bi bi-bell me-1"></i>Notifications
+                            </button>
+                            <button class="btn btn-outline-primary btn-sm" data-action="showAccountRequestFormConfigModal" title="Configurer le formulaire de demande">
+                                <i class="bi bi-sliders me-1"></i>Formulaire
+                            </button>
+                            <select class="form-select form-select-sm" id="accountRequestsFilterStatus" data-action="loadAccountRequestsTab" style="width: auto;">
+                                <option value="">Tous les statuts</option>
+                                <option value="pending" selected>En attente</option>
+                                <option value="approved">Approuvées</option>
+                                <option value="rejected">Refusées</option>
+                            </select>
+                            <button class="btn btn-outline-secondary btn-sm" data-action="loadAccountRequestsTab">
+                                <i class="bi bi-arrow-clockwise me-1"></i>Actualiser
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Stats demandes -->
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="reqStatPending" class="text-warning mb-0">-</h4>
+                                    <small class="text-muted">En attente</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="reqStatApproved" class="text-success mb-0">-</h4>
+                                    <small class="text-muted">Approuvées</small>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="col-md-4">
+                            <div class="card border">
+                                <div class="card-body text-center py-2">
+                                    <h4 id="reqStatRejected" class="text-danger mb-0">-</h4>
+                                    <small class="text-muted">Refusées</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Table des demandes -->
+                    <div class="card">
+                        <div class="card-body p-0">
+                            <div id="accountRequestsTable" class="table-responsive"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
