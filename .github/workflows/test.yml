@@ -47,3 +47,44 @@ jobs:
         env:
           AUTO_GENERATE_KEYS: "true"
         run: make test
+
+  # Cohérence VERSION / CHANGELOG / badge (conception T3, task-12 §3.2 :
+  # « C2, C3, C4 en inline, puis le contrôle natif »). C2, C3 et le contrôle
+  # natif sont bloquants ; C4 (ordre du CHANGELOG — inversions historiques à
+  # réordonner, §6 ét. 1) et C6 (badge README en retard, §6 ét. 4) restent
+  # informationnels en cette vague, sorties visibles dans les logs.
+  version-sync:
+    name: VERSION / CHANGELOG cohérents
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tête du CHANGELOG = VERSION (C2)
+        run: |
+          V="$(cat VERSION)"
+          H="$(grep -o '^## \[[0-9.]*\]' CHANGELOG.md | head -n1 | tr -d '#[] ')"
+          [ "$H" = "$V" ] || { echo "tête du CHANGELOG=$H, VERSION=$V"; exit 1; }
+
+      - name: Entrée de tête rédigée (C3)
+        run: |
+          if awk '/^## \[/{c++; next} c==1' CHANGELOG.md | grep -q 'À compléter\|créée automatiquement par'; then
+            echo "l'entrée de tête du CHANGELOG est un placeholder"; exit 1
+          fi
+
+      - name: Ordre du CHANGELOG (C4, informationnel)
+        run: |
+          H="$(grep -o '^## \[[0-9.]*\]' CHANGELOG.md | tr -d '#[] ')"
+          if [ "$H" != "$(printf '%s\n' "$H" | sort -V -r)" ]; then
+            echo "ℹ CHANGELOG : en-têtes hors d'ordre (informationnel — réordonnage prévu, conception §6 ét. 1)"
+          fi
+
+      - name: Badge README = VERSION (C6, informationnel)
+        run: |
+          V="$(cat VERSION)"
+          grep -q "img.shields.io/badge/version-$V-blue" README.md \
+            || echo "ℹ badge README en retard sur VERSION=$V (informationnel — rattrapage prévu, conception §6 ét. 4)"
+
+      - name: Contrôle natif (sync_version.py check)
+        run: python3 sync_version.py check
