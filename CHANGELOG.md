@@ -1,8 +1,41 @@
+## [3.149.5] - 23 décembre 2026
+
+### ⚡ Outil de release
+
+- `sync_version.py` insère la nouvelle entrée de CHANGELOG en tête du fichier ; les 4 entrées hors d'ordre sont réordonnées.
+
+---
+
 ## [3.149.4] - 23 décembre 2026
 
 ### ⚡ Intégration continue
 
 - Workflow de tests : la suite pytest du backend tourne à chaque push sur `main` et sur chaque pull request.
+
+---
+
+## [3.149.3] - 22 décembre 2026
+
+### ⚡ Chip « Socle » : lecture du .env en repli quand host_path est absent
+
+- **`hub/app/routes/apps_health.py`** (nouveau helper
+  `_socle_dir_for_app`) : la version de socle d'une app n'exige plus
+  `host_path` en base — les fiches jamais passées par une mise à jour
+  moteur ni par le scan d'adoption (`host_path` NULL) restaient sur
+  « Socle ? » alors que leur `.env` déclare `APP_SOCLE_VERSION`. Repli en
+  lecture seule sur `_app_dir(slug)` (scan `APPS/` par `APP_SLUG`), avec
+  garde anti-dossier-étranger : dossier accepté seulement si son `.env`
+  déclare `APP_SLUG == slug` (ou `.env` muet/absent et nom de dossier ==
+  slug) ; un `.env` déclarant une autre app → `None`. `host_path` garde
+  la priorité ; exclusions inchangées (système, atelier, distante, non
+  gérée) ; aucune écriture DB dans la route santé ; cache socle
+  (TTL 300 s) inchangé.
+- **`hub/tests/test_api_apps_health.py`** : 3 nouveaux tests + remplacement
+  de `test_health_socle_none_for_system_and_hostless` par
+  `test_health_socle_exclusions_kept_and_hostless_fallback` (l'ancien
+  contrat « sans host_path → aucune lecture » figeait le bug). Rouge
+  prouvé avant fix (TDD) ; suite complète 2914 passed / 1 skipped /
+  0 failed.
 
 ---
 
@@ -33,31 +66,6 @@
   prouvé avant fix) — réconciliation stale absente du listing, job récent
   préservé, job `running` jamais conclu, job listé préservé, `interrupted`
   conclu. Suite complète 2911 passed / 0 failed.
-
----
-
-## [3.149.3] - 22 décembre 2026
-
-### ⚡ Chip « Socle » : lecture du .env en repli quand host_path est absent
-
-- **`hub/app/routes/apps_health.py`** (nouveau helper
-  `_socle_dir_for_app`) : la version de socle d'une app n'exige plus
-  `host_path` en base — les fiches jamais passées par une mise à jour
-  moteur ni par le scan d'adoption (`host_path` NULL) restaient sur
-  « Socle ? » alors que leur `.env` déclare `APP_SOCLE_VERSION`. Repli en
-  lecture seule sur `_app_dir(slug)` (scan `APPS/` par `APP_SLUG`), avec
-  garde anti-dossier-étranger : dossier accepté seulement si son `.env`
-  déclare `APP_SLUG == slug` (ou `.env` muet/absent et nom de dossier ==
-  slug) ; un `.env` déclarant une autre app → `None`. `host_path` garde
-  la priorité ; exclusions inchangées (système, atelier, distante, non
-  gérée) ; aucune écriture DB dans la route santé ; cache socle
-  (TTL 300 s) inchangé.
-- **`hub/tests/test_api_apps_health.py`** : 3 nouveaux tests + remplacement
-  de `test_health_socle_none_for_system_and_hostless` par
-  `test_health_socle_exclusions_kept_and_hostless_fallback` (l'ancien
-  contrat « sans host_path → aucune lecture » figeait le bug). Rouge
-  prouvé avant fix (TDD) ; suite complète 2914 passed / 1 skipped /
-  0 failed.
 
 ---
 

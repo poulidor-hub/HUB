@@ -92,6 +92,67 @@ def test_passe_si_changelog_absent(monkeypatch, tmp_path):
     assert sv.check_changelog_collision("3.62.10") is True
 
 
+# ── sync_changelog : la nouvelle entrée doit atterrir EN TÊTE ─────────
+
+# Forme réelle du CHANGELOG : pas de header « # », entrées séparées par
+# « ---\n\n ». Le défaut historique coupait sur ce séparateur ENTRE les
+# entrées 1 et 2 → l'entrée neuve atterrissait en deuxième position.
+CHANGELOG_FIXTURE = """## [3.149.4] - 23 décembre 2026
+
+### ⚡ Première entrée
+
+- contenu A
+
+---
+
+## [3.149.3] - 22 décembre 2026
+
+### ⚡ Deuxième entrée
+
+- contenu B
+
+---
+"""
+
+
+def test_sync_changelog_insere_en_tete(monkeypatch, tmp_path):
+    """L'entrée neuve doit passer AVANT le premier « ## [ », pas entre les deux."""
+    monkeypatch.setattr(sv, "CHANGELOG_FILE", tmp_path / "CHANGELOG.md")
+    (tmp_path / "CHANGELOG.md").write_text(CHANGELOG_FIXTURE)
+    assert sv.sync_changelog("3.149.5", "23 décembre 2026") is True
+    content = (tmp_path / "CHANGELOG.md").read_text()
+    assert content.index("## [3.149.5]") < content.index("## [3.149.4]"), (
+        "l'entrée neuve doit être en tête du fichier, pas en deuxième position"
+    )
+
+
+def test_sync_changelog_insere_en_tete_sans_bouger_le_reste(monkeypatch, tmp_path):
+    """Ordre final : neuve, puis les anciennes entrées intégralement préservées."""
+    monkeypatch.setattr(sv, "CHANGELOG_FILE", tmp_path / "CHANGELOG.md")
+    (tmp_path / "CHANGELOG.md").write_text(CHANGELOG_FIXTURE)
+    sv.sync_changelog("3.149.5", "23 décembre 2026")
+    content = (tmp_path / "CHANGELOG.md").read_text()
+    positions = [content.index(titre) for titre in
+                 ("## [3.149.5]", "## [3.149.4]", "## [3.149.3]")]
+    assert positions == sorted(positions)
+    assert "contenu A" in content and "contenu B" in content
+    # La première ancienne entrée reste la 3.149.4 (aucune ligne modifiée)
+    assert "## [3.149.4] - 23 décembre 2026\n\n### ⚡ Première entrée\n\n- contenu A" in content
+
+
+def test_sync_changelog_insere_apres_header(monkeypatch, tmp_path):
+    """Avec un header « # » + intro, l'entrée neuve va après le header, avant la 1re entrée."""
+    monkeypatch.setattr(sv, "CHANGELOG_FILE", tmp_path / "CHANGELOG.md")
+    (tmp_path / "CHANGELOG.md").write_text(
+        "# CHANGELOG\n\nHistorique des versions.\n\n---\n\n"
+        "## [1.0.0] - 1 janvier 2026\n\n- initial\n\n---\n"
+    )
+    assert sv.sync_changelog("1.0.1", "2 janvier 2026") is True
+    content = (tmp_path / "CHANGELOG.md").read_text()
+    assert content.index("Historique des versions.") < content.index("## [1.0.1]")
+    assert content.index("## [1.0.1]") < content.index("## [1.0.0]")
+
+
 # ── Intégration : la commande bump doit sortir en échec (code 2) ──────
 
 def test_bump_exit2_si_origin_en_avance(monkeypatch, tmp_path, capsys):

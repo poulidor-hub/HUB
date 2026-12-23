@@ -245,16 +245,15 @@ def sync_changelog(version: str, date: str, old_version: str = None) -> bool:
 
 """
     
-    # Insérer après le header du changelog
-    insert_marker = "---\n\n## ["
-    if insert_marker in content:
-        new_content = content.replace(
-            insert_marker,
-            f"---\n\n{new_entry}## [",
-            1
-        )
+    # Insérer EN TÊTE : avant la première entrée « ## [x.y.z] » (donc après
+    # un éventuel header « # »). L'ancien marqueur « ---\n\n## [ » coupait sur
+    # le séparateur ENTRE les entrées 1 et 2 quand le fichier ne comporte pas
+    # de header → l'entrée neuve atterrissait en deuxième position.
+    first_entry = re.search(r"(?m)^## \[\d+\.\d+\.\d+\]", content)
+    if first_entry:
+        new_content = content[:first_entry.start()] + new_entry + content[first_entry.start():]
         CHANGELOG_FILE.write_text(new_content)
-        print(f"✅ CHANGELOG.md: nouvelle entrée créée pour v{version}")
+        print(f"✅ CHANGELOG.md: nouvelle entrée créée pour v{version} (en tête)")
         print(f"   ⚠️  Pensez à compléter les détails de la version !")
         return True
     
