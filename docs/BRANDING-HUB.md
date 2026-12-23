@@ -59,6 +59,17 @@ Application au boot par `frontend/public/js/modules/init.js`
 invalide : les textes par défaut restent en place — le boot n'est jamais
 bloqué et la console ne hurle jamais.
 
+## Logo de la navbar (`branding/logo.svg`)
+
+Optionnel, aucun défaut : sans logo déployé, la navbar affiche l'icône
+Bootstrap d'origine (état inchangé). Au boot, `init.js`
+(`applyBrandingLogo()`) sonde l'URL de l'`<img id="brandLogo">` du
+`index.html` (sondage `new Image()` fire-and-forget, silencieux) :
+en succès l'image est affichée avant le nom de marque (hauteur
+~1.2rem, `#brandLogo` dans `style.css`) et l'icône masquée ; en échec
+(404, cas nominal) rien ne change. Un logo retiré de `branding/`
+(générateur relancé) : l'icône par défaut revient au chargement suivant.
+
 Exemple de `branding.json` complet, réunissant l'ensemble du calque client
 (les couleurs et images, elles, restent des fichiers séparés) :
 

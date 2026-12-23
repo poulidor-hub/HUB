@@ -58,7 +58,8 @@ else
     echo "branding : branding/favicon.svg absent — favicon par défaut du Hub déployé."
 fi
 
-# 3) Logo : optionnel, aucun défaut (l'UI actuelle n'affiche pas de logo).
+# 3) Logo : optionnel, aucun défaut (affiché dans la navbar par
+#    frontend/public/js/modules/init.js quand il est déployé).
 #    Un logo déployé par un run précédent mais retiré de branding/ depuis
 #    est supprimé : l'état de frontend/public/branding/ reflète toujours
 #    branding/ (généré, jamais nos fichiers).

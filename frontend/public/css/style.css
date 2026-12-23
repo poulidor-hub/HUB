@@ -257,6 +257,15 @@ body {
     font-size: 1.25rem;
 }
 
+/* Logo client de la navbar (branding/logo.svg, voir applyBrandingLogo
+ * dans init.js) : hauteur maîtrisée (~1.2rem, alignée sur la ligne de
+ * texte de la marque), largeur libre — l'axe vertical est déjà centré
+ * par le d-flex align-items-center de .navbar-brand. */
+#brandLogo {
+    height: 1.2rem;
+    width: auto;
+}
+
 /* Tables */
 .table {
     margin-bottom: 0;

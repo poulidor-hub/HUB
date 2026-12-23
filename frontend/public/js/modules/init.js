@@ -57,9 +57,35 @@ async function applyBrandingTexts() {
     }
 }
 
+/**
+ * Affiche le logo client dans la navbar — branding/logo.svg, déployé par
+ * scripts/build-branding.sh (optionnel : aucun défaut, cf.
+ * docs/BRANDING-HUB.md). Sondage fire-and-forget : une Image de sonde
+ * tente de charger la même URL que l'<img> de la navbar ; en succès
+ * l'<img> (cachée d-none) est affichée et l'icône Bootstrap masquée,
+ * en échec (cas nominal d'un Hub sans branding client, 404) rien ne
+ * change — l'icône par défaut reste en place. Silencieux : aucun
+ * console.* ni blocage du boot, l'absence de logo est un état normal.
+ */
+function applyBrandingLogo() {
+    const img = document.getElementById('brandLogo');
+    if (!img || !img.getAttribute('src')) return;
+    const probe = new Image();
+    probe.onload = () => {
+        img.classList.remove('d-none');
+        const icon = document.getElementById('brandIcon');
+        if (icon) icon.classList.add('d-none');
+    };
+    probe.onerror = () => {
+        // Pas de logo client déployé : état par défaut conservé (icône).
+    };
+    probe.src = img.getAttribute('src');
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     updateHubVersionBadge();
     applyBrandingTexts();
+    applyBrandingLogo();
 
     // Initialize Bootstrap components
     // (La modale appFormModal n'existe plus — fiche v6 : son formulaire est
