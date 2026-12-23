@@ -1,3 +1,14 @@
+## [3.150.0] - 23 décembre 2026
+
+### ⚡ Bouton « Rebuild » dans la vue Mises à jour (réparer « ⚠ tourne vX — rebuild requis »)
+- `POST /api/admin/updates/apps/{slug}/rebuild` (202) : miroir exact de la soumission de mise à jour (refus de fiche, identité résolue et commitée avant l'appel, `POST /jobs` mode `update` + `rebuild: true`, miroir SQL + audit) — le moteur saute le court-circuit `already_up_to_date` et reconstruit les conteneurs sur le code en place (plan → approbation → bascule → porte de santé → rollback auto, flux inchangés).
+- Verbalisation démon ancien : tout refus du démon hôte hors file série (le 409 « un job est déjà en cours » reste rendu tel quel) → 502 « démon hôte trop ancien pour le rebuild — mettez à jour hubctl puis redémarrez hubctl-update » ; jamais un 202 muet.
+- Front : la ligne portant le chip « rebuild requis » (état ok, version sondée ≠ VERSION du dépôt, normalisation partagée `normVersion` entre chip et bouton) affiche un bouton **Rebuild** à la place de « Mettre à jour » ; au clic, POST `/rebuild` puis le suivi existant (bandeau, plans en attente, historique, rollback). App arrêtée ou sans écart : bouton « Mettre à jour » inchangé.
+- Requiert hubctl ≥ 0.37.0 (flag `rebuild` du moteur + repli socle courant si les images du pin sont absentes) ; démon plus ancien → 502 avec le remède.
+- Tests : backend 2926 passed (+3 rebuild : flag transmis, verbalisation 502, 409 passthrough) ; front 25 fichiers verts (+2 : bouton sur la ligne en dérive, « Mettre à jour » conservé sans écart).
+
+---
+
 ## [3.149.7] - 23 décembre 2026
 
 ### ⚡ Intégration continue
