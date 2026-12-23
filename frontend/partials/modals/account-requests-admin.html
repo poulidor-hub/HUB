@@ -1,0 +1,155 @@
+    <!-- Account Request Notification Admins Modal -->
+    <div class="modal fade" id="accountRequestNotificationAdminsModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-bell me-2"></i>Notifications des demandes</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="accountRequestNotificationAdminsForm" data-action="handleSaveAccountRequestNotificationAdmins" data-args="event">
+                    <div class="modal-body">
+                        <div id="accountRequestNotificationAdminsError" class="alert alert-danger d-none" role="alert"></div>
+                        <div id="accountRequestNotificationAdminsList" class="border rounded p-2" style="max-height: 320px; overflow-y: auto;">
+                            <small class="text-muted">Chargement...</small>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-primary" id="saveAccountRequestNotificationAdminsBtn">
+                            <i class="bi bi-check-lg me-1"></i>Enregistrer
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Account Request Form Config Modal -->
+    <div class="modal fade" id="accountRequestFormConfigModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-sliders me-2"></i>Formulaire de demande</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="accountRequestFormConfigForm" data-action="handleSaveAccountRequestFormConfig" data-args="event">
+                    <div class="modal-body">
+                        <div id="accountRequestFormConfigError" class="alert alert-danger d-none" role="alert"></div>
+                        <div class="mb-3">
+                            <label class="form-label" for="accountRequestFormConfigMessage">Message « Important »</label>
+                            <textarea class="form-control" id="accountRequestFormConfigMessage" rows="3" maxlength="2000" placeholder="Laissez vide pour ne rien afficher"></textarea>
+                            <div class="form-text">Affiché en haut de la modale de demande de compte.</div>
+                        </div>
+                        <label class="form-label">Champs demandés à l'utilisateur</label>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="accountRequestFormConfigShowLastName">
+                            <label class="form-check-label" for="accountRequestFormConfigShowLastName">Nom</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="accountRequestFormConfigShowFirstName">
+                            <label class="form-check-label" for="accountRequestFormConfigShowFirstName">Prénom</label>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="accountRequestFormConfigShowEmail">
+                            <label class="form-check-label" for="accountRequestFormConfigShowEmail">Email</label>
+                        </div>
+                        <div class="form-text mt-2">Les champs désactivés ne sont pas demandés à l'utilisateur ; l'administrateur pourra les renseigner lors de l'approbation. L'identifiant et le mot de passe restent toujours demandés.</div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-primary" id="saveAccountRequestFormConfigBtn">
+                            <i class="bi bi-check-lg me-1"></i>Enregistrer
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Approve Account Request Modal -->
+    <div class="modal fade" id="approveRequestModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header bg-success text-white">
+                    <h5 class="modal-title"><i class="bi bi-check-circle me-2"></i>Approuver la demande</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="approveRequestForm" data-action="handleApproveRequest" data-args="event">
+                    <div class="modal-body">
+                        <input type="hidden" id="approveRequestId">
+                        <p>Vous allez créer un compte pour :</p>
+                        <div class="card bg-light mb-3">
+                            <div class="card-body py-2">
+                                <strong id="approveRequestName"></strong><br>
+                                <small class="text-muted">Identifiant demandé : <code id="approveRequestUsername"></code></small>
+                            </div>
+                        </div>
+                        <div class="alert alert-info py-2 small">
+                            <i class="bi bi-info-circle me-1"></i>
+                            Vous pouvez corriger l'identifiant ci-dessous. Le mot de passe choisi par l'utilisateur est conservé.
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-md-6">
+                                <label class="form-label" for="approveRequestLastNameInput">Nom</label>
+                                <input type="text" class="form-control" id="approveRequestLastNameInput" maxlength="100">
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label" for="approveRequestFirstNameInput">Prénom</label>
+                                <input type="text" class="form-control" id="approveRequestFirstNameInput" maxlength="100">
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="approveRequestUsernameInput">Identifiant du compte *</label>
+                            <input type="text" class="form-control" id="approveRequestUsernameInput" required minlength="3" maxlength="50" autocomplete="off">
+                            <div class="form-text">Identifiant qui sera créé puis communiqué à l'utilisateur par email.</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label" for="approveRequestEmail">Email de l'utilisateur <small class="text-muted">(pour la notification)</small></label>
+                            <input type="email" class="form-control" id="approveRequestEmail" placeholder="prenom.nom@exemple.com" autocomplete="off">
+                            <div class="form-text">Pré-remplit l'email indiquant que le compte est prêt à être utilisé.</div>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label">Profils à assigner <small class="text-muted">(optionnel)</small></label>
+                            <div id="approveRequestProfiles" class="border rounded p-2" style="max-height: 200px; overflow-y: auto;">
+                                <small class="text-muted">Chargement...</small>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-success">
+                            <i class="bi bi-envelope-check me-1"></i>Approuver et préparer l'email
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Reject Account Request Modal -->
+    <div class="modal fade" id="rejectRequestModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title"><i class="bi bi-x-circle me-2"></i>Refuser la demande</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="rejectRequestForm" data-action="handleRejectRequest" data-args="event">
+                    <div class="modal-body">
+                        <input type="hidden" id="rejectRequestId">
+                        <p>Vous allez refuser la demande de <strong id="rejectRequestName"></strong>.</p>
+                        <div class="mb-3">
+                            <label class="form-label">Raison du refus *</label>
+                            <textarea class="form-control" id="rejectRequestReason" rows="3" required placeholder="Ex: Identifiant non conforme, utilisateur inconnu, etc."></textarea>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-danger">
+                            <i class="bi bi-x-circle me-1"></i>Refuser
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
