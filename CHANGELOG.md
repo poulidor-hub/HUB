@@ -1,3 +1,12 @@
+## [3.159.0] - 24 décembre 2026
+
+### ⚡ echarts.min.js chargé à la demande — 333 Ko gzip économisés pour les non-audit
+- Retrait du tag `echarts.min.js` d'`index.html` (chargé par tous les visiteurs pour un seul écran) ; loader conditionnel mémoïsé `ensureAuditEcharts()` déclenché à l'ouverture de la vue Audit (script async unique, retry réseau), rendus de graphes attendant `auditChartsReady()` avec gardes anti-rendu périmé.
+- Garde `typeof echarts` dans `audit-charts.js` (dégradation propre, zéro ReferenceError) ; référence `usageChartsDispose` devenue tardive (risque B2 éradiqué).
+- Ordre du bloc script et abonnements top-level inchangés (risques B2 écartés) ; invariant « aucun chargement hors Audit » vérifié et testé.
+- Nouveau `test_echarts_conditionnel.mjs` (comportement vm) ; 29 tests front verts ; `check` = 0.
+-
+
 ## [3.158.0] - 24 décembre 2026
 
 ### ⚡ Tranche 5 — la forme source d'index.html réduite au chrome
