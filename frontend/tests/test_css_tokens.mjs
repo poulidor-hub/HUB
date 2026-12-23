@@ -181,6 +181,24 @@ for (const [hubVar, literal] of Object.entries(LITERAL_SANS_TOKEN)) {
 }
 console.log('OK littéral : --vpn-purple/--vpn-purple-bg/--vpn-gray-light sans token, valeurs d\'origine');
 
+// ===== 3 ter) lot 5 — vue Apps GitHub (6 pts, sauf violet) =====
+
+// L'écran ne définit aucune variable : ses 6 points consomment les
+// variables partagées. Les 4 non violets (integrated/archived) suivent
+// donc les alias du lot 4 ; la tuile violette (available) reste sur les
+// littéraux — ruling pilote : aucune teinte violette HUBCSS, rabattre
+// sur danger-soft fausserait le code couleur (ΔE00 9,9).
+const GH_TILES = [
+    '.gh-icon-tile-available { background: var(--vpn-purple-bg); color: var(--vpn-purple); }',
+    '.gh-icon-tile-integrated { background: var(--vpn-blue-bg); color: var(--vpn-blue); }',
+    '.gh-icon-tile-archived { background: var(--vpn-gray-bg); color: var(--vpn-gray); }',
+];
+for (const tile of GH_TILES) {
+    assert.ok(styleCss.includes(tile),
+        `la tuile GitHub doit consommer les variables partagées — règle attendue : ${tile}`);
+}
+console.log('OK lot 5 : tuiles GitHub sur variables partagées (2 sur tokens, violette en littéral)');
+
 /**
  * Vérifie un alias sous la forme `--var: var(--hub-token, repli);`.
  * Pour le niveau A, le token doit encore valoir exactement le repli
