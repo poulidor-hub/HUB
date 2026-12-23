@@ -15,6 +15,7 @@
  * Usage : node frontend/tests/test_app_detail_render.mjs
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -214,7 +215,21 @@ assert.ok(t.appDetailDeployBadgeHtml(undefined).includes('?'));
 // Zones scrollables (historique déploiements + changelog) : wrapper et règle CSS
 const detailSource = readFileSync(join(dirname(modulePath), 'admin-app-detail.js'), 'utf8');
 const styleSource = readFileSync(join(dirname(modulePath), '..', '..', 'css', 'style.css'), 'utf8');
-const indexSource = readFileSync(join(dirname(modulePath), '..', '..', 'index.html'), 'utf8');
+
+// index.html est lu en FORME ASSEMBLÉE : le dépôt peut être au squelette
+// (fragments @hub:fragment pendant les tranches T4) ou assemblé (tip
+// poussé). Le contrat porte sur la page, pas sur la forme du fichier.
+const publicDir = join(dirname(modulePath), '..', '..');
+const indexPath = join(publicDir, 'index.html');
+const buildIndexPy = join(publicDir, '..', '..', 'scripts', 'build_index.py');
+function readAssembledIndex() {
+    const raw = readFileSync(indexPath, 'utf8');
+    if (!/@hub:fragment\s/.test(raw)) return raw;
+    const r = spawnSync('python3', [buildIndexPy, '--index', indexPath, 'build'],
+        { encoding: 'buffer' });
+    if (r.status !== 0) throw new Error('build_index.py build a échoué : ' + r.stderr);
+    return r.stdout.toString('utf8');
+}const indexSource = readAssembledIndex();
 assert.ok(detailSource.includes("'<div class=\"text-muted mb-1\">Historique :</div><div class=\"appdetail-scroll\">' + items + '</div>'"),
     "l'historique des déploiements doit être enveloppé dans .appdetail-scroll");
 assert.ok(indexSource.includes('id="appDetailChangelogBody" class="appdetail-scroll"'),
