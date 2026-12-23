@@ -1,0 +1,146 @@
+<!-- Section Admin User Tags -->
+<div id="adminUserTagsSection" class="container-fluid py-4 d-none" style="margin-top: 70px;">
+        <div class="container">
+            <!-- En-tête -->
+            <div class="d-flex justify-content-between align-items-center mb-4">
+                <div>
+                    <h1 class="h3 mb-1"><i class="bi bi-sliders2 me-2"></i>Préférences</h1>
+                    <p class="text-muted mb-0">Personnalisez votre expérience — chaque changement est enregistré automatiquement</p>
+                </div>
+            </div>
+
+            <!-- Onglets -->
+            <ul class="nav nav-tabs mb-4">
+                <li class="nav-item">
+                    <button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabTagCategories">
+                        <i class="bi bi-list-ul me-1"></i>Catégories
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabTagUsers">
+                        <i class="bi bi-people me-1"></i>Utilisateurs
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabTagGroups" data-action="loadUserGroupsTab">
+                        <i class="bi bi-collection me-1"></i>Groupes
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabTagMine">
+                        <i class="bi bi-person-check me-1"></i>Mes préférences
+                    </button>
+                </li>
+            </ul>
+
+            <div class="tab-content">
+                <!-- Onglet 1 : Catégories -->
+                <div class="tab-pane fade show active" id="tabTagCategories">
+                    <!-- Toolbar unique : recherche + stats discrètes + action (maquette « dense pro » validée) -->
+                    <div class="pref-toolbar mb-3">
+                        <input type="search" id="tagCatSearch" class="form-control form-control-sm pref-toolbar-search"
+                               placeholder="Rechercher une préférence…" aria-label="Rechercher une préférence par nom ou identifiant"
+                               data-action="filterAdminTagCategories" data-arg1="$el" autocomplete="off">
+                        <span id="tagCatStats" class="pref-toolbar-stats" aria-live="polite"></span>
+                        <button class="btn btn-primary btn-sm ms-auto" data-action="showTagCategoryModal" title="Créer une nouvelle préférence">
+                            <i class="bi bi-plus-lg me-1"></i>Nouvelle préférence
+                        </button>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-body p-0">
+                            <div id="adminUserTagsTable" class="table-responsive">
+                                <div class="data-loading">Chargement...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Onglet 2 : Utilisateurs -->
+                <div class="tab-pane fade" id="tabTagUsers">
+                    <!-- Toolbar : recherche client + filtres + compteur (compté après filtres) -->
+                    <div class="pref-toolbar mb-3">
+                        <input type="search" id="tagUsersSearch" class="form-control form-control-sm pref-toolbar-search"
+                               placeholder="Rechercher un utilisateur…" aria-label="Rechercher un utilisateur par nom ou identifiant"
+                               data-action="filterAdminTagUsers" data-arg1="$el" autocomplete="off">
+                        <select id="tagUsersFilterPrimary" class="form-select form-select-sm w-auto"
+                                aria-label="Filtrer par secteur principal"
+                                data-action="filterAdminTagUsersPrimary" data-arg1="$el">
+                            <option value="all">Secteur principal : Tous</option>
+                            <option value="with">Secteur principal : Avec ★</option>
+                            <option value="without">Secteur principal : Sans ★</option>
+                        </select>
+                        <select id="tagUsersFilterPrefs" class="form-select form-select-sm w-auto"
+                                aria-label="Filtrer par préférences"
+                                data-action="filterAdminTagUsersPrefs" data-arg1="$el">
+                            <option value="all">Préférences : Toutes</option>
+                            <option value="with">Préférences : Avec</option>
+                            <option value="without">Préférences : Sans</option>
+                        </select>
+                        <select id="tagUsersFilterGroup" class="form-select form-select-sm w-auto"
+                                aria-label="Filtrer par groupe"
+                                data-action="filterAdminTagUsersGroup" data-arg1="$el">
+                            <option value="all">Groupe : Tous</option>
+                        </select>
+                        <span id="tagUsersCount" class="pref-toolbar-count" aria-live="polite">0 utilisateur</span>
+                    </div>
+                    <div class="card">
+                        <div class="card-body p-0">
+                            <div id="adminTagUsersTable" class="table-responsive">
+                                <div class="data-loading">Chargement...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Onglet 3 : Groupes (réservé aux admins — cf. applyUserTagsTabsVisibility) -->
+                <div class="tab-pane fade" id="tabTagGroups">
+                    <!-- Toolbar : recherche client + filtre par droit + stats + action -->
+                    <div class="pref-toolbar mb-3">
+                        <input type="search" id="tagGroupsSearch" class="form-control form-control-sm pref-toolbar-search"
+                               placeholder="Rechercher un groupe…" aria-label="Rechercher un groupe par nom, identifiant ou description"
+                               data-action="filterAdminUserGroups" data-arg1="$el" autocomplete="off">
+                        <select id="tagGroupsFilterDroit" class="form-select form-select-sm w-auto"
+                                aria-label="Filtrer par droit"
+                                data-action="filterAdminUserGroupsDroit" data-arg1="$el">
+                            <option value="all">Droit : Tous</option>
+                            <option value="tag-seul">Tag seul</option>
+                        </select>
+                        <span id="tagGroupsStats" class="pref-toolbar-stats" aria-live="polite"></span>
+                        <button class="btn btn-primary btn-sm ms-auto" data-action="showUserGroupModal" title="Créer un nouveau groupe">
+                            <i class="bi bi-plus-lg me-1"></i>Nouveau groupe
+                        </button>
+                    </div>
+                    <div class="card">
+                        <div class="card-body p-0">
+                            <div id="adminUserGroupsTable" class="table-responsive">
+                                <div class="data-loading">Chargement...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Onglet 4 : Mes préférences -->
+                <div class="tab-pane fade" id="tabTagMine">
+                    <div id="prefPageRoot" data-pref-autosave>
+                        <div class="pref-status-row">
+                            <span class="pref-save-status" id="prefSaveStatus" aria-live="polite"></span>
+                        </div>
+                        <div class="row g-4">
+                            <aside class="col-lg-3 d-none d-lg-block">
+                                <nav class="pref-summary" id="prefSummary" aria-label="Sommaire des préférences">
+                                    <div class="pref-summary-title">Catégories</div>
+                                    <div class="pref-summary-body">
+                                        <div class="data-loading">Chargement...</div>
+                                    </div>
+                                </nav>
+                            </aside>
+                            <div class="col-lg-9" id="prefSections">
+                                <div class="data-loading">Chargement...</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
