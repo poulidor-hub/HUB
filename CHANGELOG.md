@@ -1,3 +1,11 @@
+## [3.149.4] - 23 décembre 2026
+
+### ⚡ Intégration continue
+
+- Workflow de tests : la suite pytest du backend tourne à chaque push sur `main` et sur chaque pull request.
+
+---
+
 ## [3.149.2] - 22 décembre 2026
 
 ### ⚡ Miroir des jobs : réconciliation des attentes disparues du moteur
