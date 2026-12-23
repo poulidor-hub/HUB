@@ -1,3 +1,12 @@
+## [3.157.0] - 24 décembre 2026
+
+### ⚡ Sessions résilientes — un redémarrage de l'API ne déconnecte plus
+- `api.js` : l'échec TRANSITOIRE du refresh (réseau, timeout, 5xx, absence de réponse) ne déconnecte plus — tokens conservés, requêtes mises en file (`RefreshRequestQueue`), retry du refresh avec backoff 2/5/10 s plafonné à 30 s (réarmé au succès), rejeu des requêtes, événements doux `hub:reconnecting`/`hub:reconnected`.
+- Seule déconnexion : 401/403 **explicites** du endpoint de refresh (token révoqué/expiré) — comportement historique préservé.
+- Prédicat pur `isRetryableRefreshFailure` + logique de file/backoff extraite pour tests ; nouveau `test_session_resilience.mjs` (15 assertions : prédicat, backoff, file ordonnée sans doublon, déconnexion unique, événements) ; 28 tests front verts.
+- Contrat identique à celui codifié au socle (HUBsocle 2.52.0, skill `resilient-session`) pour les apps.
+-
+
 ## [3.156.0] - 24 décembre 2026
 
 ### ⚡ Logo client dans la navbar + 3 couples AA corrigés (§3.1)
