@@ -31,7 +31,11 @@
  *    d'origine (niveau B lot 3) ;
  *  - les deux exclusions sélectives AA (fix round 1) : --hub-alert-bg et
  *    le fond du badge VPN all-on restent en littéral, couples fg×bg
- *    verrouillés >= 4,5:1 par calcul WCAG dans le test.
+ *    verrouillés >= 4,5:1 par calcul WCAG dans le test ;
+ *  - les 3 couples préexistants sous l'AA (carte §3.1, review R2 Mineur 3)
+ *    corrigés par token existant — .hub-status-badge et
+ *    .vpn-user-last-seen -> accent, .vpn-user-avatar (texte normal)
+ *    -> primary-strong — token ET ratio exact (±0,01) verrouillés ;
  *  - style.css ne redéfinit aucun token --hub-color-* ; aucun
  *    data-theme posé par le Hub (le thème sombre des tokens ne doit pas
  *    s'activer, décision T5 : niveau A sans changement de rendu).
@@ -233,6 +237,72 @@ assert.ok(Math.abs(badgeAllOnRatio - 4.57) < 0.01,
     `ratio attendu 4,57:1 pour #15803d/#dcfce7 — calculé : ${badgeAllOnRatio.toFixed(2)}:1`);
 console.log('OK exclusions AA : .cockpit-alert.muted 4,61:1, badge all-on 4,57:1 (>= 4,5, verrou calculé)');
 
+// ===== 3 sexies) Chantier AA §3.1 — les 3 couples préexistants sous l'AA =====
+
+// Relecture R2 (constat Mineur 3) : trois couples de texte étaient
+// PRÉEXISTANTS sous l'AA texte 4,5:1 après l'adoption niveau B (dégradés,
+// non disclosés) — consignés au chantier hex/couples (carte §3.1), corrigés
+// ici par token existant (aucune valeur de token changée, aucun nouveau
+// token). Chaque règle est verrouillée deux fois : le token attendu dans
+// style.css ET le ratio calculé exact (±0,01) — toute retouche future qui
+// repasse sous 4,5:1 (ou change le couple) fait échouer le test.
+
+// Les 3 usages directs de tokens posés par ces corrections (hors alias) —
+// comptés par le verrou « style.css ne porte que les alias répertoriés ».
+const AA_DIRECT_USAGES = [
+    '.hub-status-badge',      // color: var(--hub-color-accent)
+    '.vpn-user-avatar',       // color: var(--hub-color-primary-strong)
+    '.vpn-user-last-seen',    // color: var(--hub-color-accent)
+];
+
+// A — badge de statut neutre (.hub-status-badge base, .68rem/600 = texte
+// normal) : muted (#6c757d) sur le fond muted adopté (#f1f3f5) = 4,22:1.
+// Correction : fg -> token accent (#495057) = 7,35:1.
+const badgeBase = styleCss.match(/^\.hub-status-badge \{([^}]*)\}/m);
+assert.ok(badgeBase, 'la règle .hub-status-badge (base) doit exister dans style.css');
+assert.ok(badgeBase[1].includes('color: var(--hub-color-accent)'),
+    '.hub-status-badge : le fg doit lire le token --hub-color-accent (correction AA §3.1)');
+const badgeBaseRatio = wcagContrast(tokenValue('--hub-color-accent'), resolvedValue('--hub-muted-bg'));
+assert.ok(badgeBaseRatio >= 4.5,
+    `.hub-status-badge doit tenir l'AA texte (>= 4,5:1) — calculé : ${badgeBaseRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(badgeBaseRatio - 7.35) < 0.01,
+    `ratio attendu 7,35:1 pour #495057/#f1f3f5 — calculé : ${badgeBaseRatio.toFixed(2)}:1`);
+
+// B — initiales d'avatar VPN (.vpn-user-avatar) : .82rem/700 = 13,1 px
+// gras, SOUS le seuil « texte large » (18,66 px gras) — la nature du
+// couple est donc TEXTE NORMAL, seuil 4,5:1 (le verrou d'assertion
+// font-size maintient ce raisonnement attaché à la réalité de la règle).
+// vpn-blue adopté (#0d6efd) sur blue-bg adopté (#e6f0fd) = 3,91:1.
+// Correction : fg -> token primary-strong (#0a58ca) = 5,59:1.
+const avatarRule = styleCss.match(/^#vpnPanel \.vpn-user-avatar \{([^}]*)\}/m);
+assert.ok(avatarRule, 'la règle .vpn-user-avatar doit exister dans style.css');
+assert.ok(avatarRule[1].includes('font-size:.82rem'),
+    '.vpn-user-avatar : la nature « texte normal » (.82rem < 18,66 px gras) doit rester vraie (seuil 4,5:1)');
+assert.ok(avatarRule[1].includes('color:var(--hub-color-primary-strong)'),
+    '.vpn-user-avatar : le fg doit lire le token --hub-color-primary-strong (correction AA §3.1)');
+const avatarRatio = wcagContrast(tokenValue('--hub-color-primary-strong'), resolvedValue('--vpn-blue-bg'));
+assert.ok(avatarRatio >= 4.5,
+    `.vpn-user-avatar doit tenir l'AA texte normal (>= 4,5:1) — calculé : ${avatarRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(avatarRatio - 5.59) < 0.01,
+    `ratio attendu 5,59:1 pour #0a58ca/#e6f0fd — calculé : ${avatarRatio.toFixed(2)}:1`);
+
+// C — « vu » des cartes utilisateur VPN (.vpn-user-last-seen, .72rem =
+// texte normal) sur l'en-tête de carte (vpn-gray-bg adopté, #f1f3f5) :
+// vpn-gray adopté (#6c757d) = 4,22:1. Correction : fg -> token accent
+// (#495057) = 7,35:1.
+const lastSeenRule = styleCss.match(/^#vpnPanel \.vpn-user-last-seen \{([^}]*)\}/m);
+assert.ok(lastSeenRule, 'la règle .vpn-user-last-seen doit exister dans style.css');
+assert.ok(lastSeenRule[1].includes('color:var(--hub-color-accent)'),
+    '.vpn-user-last-seen : le fg doit lire le token --hub-color-accent (correction AA §3.1)');
+const lastSeenRatio = wcagContrast(tokenValue('--hub-color-accent'), resolvedValue('--vpn-gray-bg'));
+assert.ok(lastSeenRatio >= 4.5,
+    `.vpn-user-last-seen doit tenir l'AA texte (>= 4,5:1) — calculé : ${lastSeenRatio.toFixed(2)}:1`);
+assert.ok(Math.abs(lastSeenRatio - 7.35) < 0.01,
+    `ratio attendu 7,35:1 pour #495057/#f1f3f5 — calculé : ${lastSeenRatio.toFixed(2)}:1`);
+console.log(`OK AA §3.1 : .hub-status-badge 4,22 -> ${badgeBaseRatio.toFixed(2)}:1, ` +
+    `.vpn-user-avatar (texte normal .82rem/700) 3,91 -> ${avatarRatio.toFixed(2)}:1, ` +
+    `.vpn-user-last-seen 4,22 -> ${lastSeenRatio.toFixed(2)}:1 (tokens, >= 4,5, verrous calculés)`);
+
 // ===== 3 ter) lot 5 — vue Apps GitHub (6 pts, sauf violet) =====
 
 // L'écran ne définit aucune variable : ses 6 points consomment les
@@ -301,8 +371,8 @@ console.log('OK 0.5.0 : --vpn-purple/--vpn-purple-bg/--vpn-gray-light aliasées 
 
 assert.equal((styleCss.match(/var\(--hub-color-/g) || []).length,
     Object.keys(ALIAS).length + Object.keys(ALIAS_NIVEAU_B).length
-        + Object.keys(ALIAS_TOKENS_050).length,
-    'style.css ne doit porter que les alias répertoriés (aucun autre var(--hub-color-*)');
+        + Object.keys(ALIAS_TOKENS_050).length + AA_DIRECT_USAGES.length,
+    'style.css ne doit porter que les alias répertoriés et les 3 usages directs AA §3.1 (aucun autre var(--hub-color-*)');
 console.log(`OK alias : ${Object.keys(ALIAS).length} alias niveau A (rendu inchangé) + ` +
     `${Object.keys(ALIAS_NIVEAU_B).length} adoptés niveau B + ` +
     `${Object.keys(ALIAS_TOKENS_050).length} sur tokens 0.5.0, replis = valeurs d'origine`);

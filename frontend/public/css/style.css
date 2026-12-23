@@ -667,7 +667,11 @@ body {
     font-weight: 600;
     white-space: nowrap;
     background: var(--hub-muted-bg);
-    color: var(--hub-muted-fg);
+    /* AA texte (chantier couples §3.1) : muted (#6c757d) sur le fond
+     * muted adopté (#f1f3f5) = 4,22:1 < 4,5. Le gris passe au token
+     * accent (#495057), une tonalité au-dessus : 7,35:1. Verrouillé
+     * par le test (frontend/tests/test_css_tokens.mjs). */
+    color: var(--hub-color-accent);
 }
 
 .hub-status-badge.ok {
@@ -2488,13 +2492,23 @@ body {
 }
 #vpnPanel .vpn-user-avatar {
     width:32px; height:32px; border-radius:50%; flex-shrink:0;
-    background:var(--vpn-blue-bg); color:var(--vpn-blue);
+    background:var(--vpn-blue-bg);
+    /* AA texte (chantier couples §3.1) : initiales .82rem/700 = 13,1 px
+     * gras — sous le seuil « large » (18,66 px gras) donc texte normal
+     * 4,5:1. vpn-blue adopté (#0d6efd) sur blue-bg adopté (#e6f0fd) =
+     * 3,91:1 ; le texte passe au token primary-strong (#0a58ca) :
+     * 5,59:1. Verrouillé par le test (test_css_tokens.mjs). */
+    color:var(--hub-color-primary-strong);
     font-weight:700; font-size:.82rem;
     display:flex; align-items:center; justify-content:center;
 }
 #vpnPanel .vpn-user-meta { flex:1; min-width:0; }
 #vpnPanel .vpn-user-name { font-weight:600; font-size:.84rem; color:#1f2937; display:block; line-height:1.2; }
-#vpnPanel .vpn-user-last-seen { font-size:.72rem; color:var(--vpn-gray); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* AA texte (chantier couples §3.1) : « vu » .72rem sur l'en-tête
+ * (vpn-gray-bg adopté #f1f3f5) — vpn-gray adopté (#6c757d) = 4,22:1 ;
+ * idem .hub-status-badge, passage au token accent (#495057) : 7,35:1.
+ * Verrouillé par le test (test_css_tokens.mjs). */
+#vpnPanel .vpn-user-last-seen { font-size:.72rem; color:var(--hub-color-accent); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #vpnPanel .vpn-user-badge {
     padding:3px 10px; border-radius:10px; font-size:.72rem; font-weight:600;
     white-space:nowrap; flex-shrink:0; border:1px solid transparent;
