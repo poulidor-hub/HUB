@@ -378,20 +378,6 @@ async function batchImportDockerSelection() {
     }
 }
 
-/**
- * Copie du texte dans le presse-papier
- */
-function copyToClipboard(text) {
-    navigator.clipboard.writeText(text).then(() => {
-        showToast('Copié', 'Credentials copiés dans le presse-papier', 'success');
-    }).catch(() => {
-        // Fallback
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        showToast('Copié', 'Credentials copiés', 'success');
-    });
-}
+// copyToClipboard : déplacée dans modules/utils.js — fonction canonique
+// unique acceptant le texte direct (cet appel data-arg1) comme l'id d'un
+// champ, cf. tests/test_copy_to_clipboard.mjs.
