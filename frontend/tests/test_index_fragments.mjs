@@ -19,10 +19,18 @@
  *    marqueurs au-delà de la profondeur 2 (check et build = 1) ;
  *  - bac à sable sous-dossier : nom `modals/demo` →
  *    partials/modals/demo.html (extract crée le sous-dossier) ;
+ *  - bac à sable état assemblé : collapse régénère le squelette depuis la
+ *    page + partials (round trip build → collapse → build octet pour
+ *    octet), idempotence, et check à l'état assemblé PROUVE la cohérence
+ *    partials ↔ page : toute dérive d'un partial — chrome d'un conteneur,
+ *    panneau de niveau 2, feuille — ou un partial orphelin met le check
+ *    au rouge ; collapse échoue aussi sur la dérive (même moteur) ;
  *  - dépôt réel, état SANS fragment (page assemblée : tip poussé ou
  *    pré-extraction) : build doit reproduire index.html à l'octet près
- *    (identité), check doit sortir 0 (et balayer les partials à
- *    marqueurs) ;
+ *    (identité), check doit sortir 0 EN PROUVANT la cohérence partials ↔
+ *    page (squelette régénéré puis ré-assemblé ≡ page) ; les deux
+ *    injections de dérive du relecteur (chrome admin.html, panneau de
+ *    niveau 2) doivent le mettre au rouge ;
  *  - dépôt réel, état AVEC fragments (squelette) : build(partials) doit
  *    reproduire la page d'avant extraction à l'octet près, les marqueurs
  *    doivent être adjacents, la vue Audit ne doit plus être dans le
@@ -53,7 +61,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -229,8 +237,8 @@ if (!hasFragments) {
         'build sans fragment doit reproduire index.html à l\'octet près (identité)');
     pageAssembled = r.stdout;
     r = runPy(['--index', indexPath, 'check']);
-    assert.equal(r.status, 0, 'check (sans fragment) doit sortir 0 — il balaye aussi les partials à marqueurs');
-    console.log('OK dépôt : état sans marqueur — build = identité octet pour octet, check = 0');
+    assert.equal(r.status, 0, 'check (sans fragment) doit sortir 0 — il prouve la cohérence partials ↔ page par reconstruction');
+    console.log('OK dépôt : état sans marqueur — build = identité octet pour octet, check = 0 (preuve partials ↔ page)');
 } else {
     // État post-extraction : build(partials) reproduit la page d'avant
     // extraction à l'octet près (preuve par sha256 normalisé, voir plus bas).
@@ -283,6 +291,157 @@ function walkPartials(dir) {
 for (const p of walkPartials(partialsDir)) {
     assert.ok(!readFileSync(p, 'utf8').includes('?v='),
         `le partial ${p} ne doit contenir aucune URL ?v= (sync_version.py ne les réécrit pas)`);
+}
+
+// ===== 5) Bac à sable : état assemblé — collapse + preuve partials ↔ page =====
+
+{
+    const sb = mkdtempSync(join(tmpdir(), 'hub-index-fragments-assembled-'));
+    try {
+        const sbIndex = join(sb, 'index.html');
+        const sbPartials = join(sb, 'partials');
+        mkdirSync(join(sbPartials, 'modals'), { recursive: true });
+        writeFileSync(sbIndex,
+            'CHROME-HAUT\n'
+            + '<!-- @hub:fragment admin -->\n<!-- @hub:endfragment admin -->\n'
+            + '<!-- @hub:fragment modals/demo -->\n<!-- @hub:endfragment modals/demo -->\n'
+            + 'CHROME-BAS\n');
+        writeFileSync(join(sbPartials, 'admin.html'),
+            'ADMIN-A\n<!-- @hub:fragment admin-tab-x -->\n<!-- @hub:endfragment admin-tab-x -->\nADMIN-B\n');
+        writeFileSync(join(sbPartials, 'admin-tab-x.html'), 'PANEL\n');
+        writeFileSync(join(sbPartials, 'modals', 'demo.html'), 'MODAL\n');
+
+        // État assemblé (workflow release) : build --in-place efface les marqueurs.
+        let r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'build', '--in-place']);
+        assert.equal(r.status, 0, 'build --in-place doit réussir : ' + r.stderr);
+        const page = readFileSync(sbIndex, 'utf8');
+        assert.equal(page, 'CHROME-HAUT\nADMIN-A\nPANEL\nADMIN-B\nMODAL\nCHROME-BAS\n');
+        assert.ok(!page.includes('@hub:'), 'la page assemblée ne doit plus porter de marqueur');
+
+        // collapse --in-place : le squelette est régénéré depuis page + partials.
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'collapse', '--in-place']);
+        assert.equal(r.status, 0, 'collapse --in-place doit réussir : ' + r.stderr);
+        const regen = readFileSync(sbIndex, 'utf8');
+        assert.ok(regen.includes('<!-- @hub:fragment admin -->'), 'collapse doit recoller le marqueur admin');
+        assert.ok(regen.includes('<!-- @hub:fragment modals/demo -->'), 'collapse doit recoller le marqueur modals/demo (sous-dossier)');
+        assert.ok(!regen.includes('ADMIN-A') && !regen.includes('MODAL'),
+            'le squelette régénéré ne doit plus porter le contenu des fragments');
+
+        // Idempotence : collapse sur un squelette ne touche à rien.
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'collapse', '--in-place']);
+        assert.equal(r.status, 0, 'collapse idempotent doit réussir : ' + r.stderr);
+        assert.equal(readFileSync(sbIndex, 'utf8'), regen, 'collapse idempotent : squelette inchangé');
+
+        // Round trip : build --in-place restaure la page à l'octet près.
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'build', '--in-place']);
+        assert.equal(r.status, 0, 'build après collapse doit réussir : ' + r.stderr);
+        assert.equal(readFileSync(sbIndex, 'utf8'), page,
+            'build(collapse(page)) doit reproduire la page à l\'octet près');
+
+        // check à l'état assemblé : cohérence partials ↔ page PROUVÉE.
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'check']);
+        assert.equal(r.status, 0, 'check assemblé doit sortir 0 : ' + r.stderr);
+        assert.match(r.stderr, /prouvée/,
+            'à l\'état assemblé, le message doit annoncer la preuve partials ↔ page');
+
+        // Dérive 1 — chrome d'un partial conteneur (niveau 1) : check au rouge.
+        const adminPath = join(sbPartials, 'admin.html');
+        const admin0 = readFileSync(adminPath, 'utf8');
+        writeFileSync(adminPath, admin0.replace('ADMIN-A', 'ADMIN-DERIVE'));
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'check']);
+        assert.equal(r.status, 1, 'check doit détecter une dérive dans le chrome d\'un conteneur');
+        writeFileSync(adminPath, admin0);
+
+        // Dérive 2 — partial de niveau 2 : check au rouge.
+        writeFileSync(join(sbPartials, 'admin-tab-x.html'), 'PANEL-DERIVE\n');
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'check']);
+        assert.equal(r.status, 1, 'check doit détecter une dérive dans un partial de niveau 2');
+        writeFileSync(join(sbPartials, 'admin-tab-x.html'), 'PANEL\n');
+
+        // Dérive 3 — partial feuille (niveau 1) : check au rouge, et collapse aussi.
+        writeFileSync(join(sbPartials, 'modals', 'demo.html'), 'MODAL-DERIVE\n');
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'check']);
+        assert.equal(r.status, 1, 'check doit détecter une dérive dans un partial feuille');
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'collapse']);
+        assert.equal(r.status, 1, 'collapse doit échouer sur une dérive partial ↔ page');
+        writeFileSync(join(sbPartials, 'modals', 'demo.html'), 'MODAL\n');
+
+        // Partial orphelin (ni dans la page, ni référencé) : check au rouge.
+        writeFileSync(join(sbPartials, 'orphan.html'), 'ORPHAN\n');
+        r = runPy(['--index', sbIndex, '--partials-dir', sbPartials, 'check']);
+        assert.equal(r.status, 1, 'check doit refuser un partial orphelin à l\'état assemblé');
+        rmSync(join(sbPartials, 'orphan.html'));
+
+        // État assemblé SANS partial : rien à relier — check vert sans prétendre d'égalité.
+        const sbSolo = join(sb, 'solo.html');
+        writeFileSync(sbSolo, 'PAGE\n');
+        r = runPy(['--index', sbSolo, '--partials-dir', join(sb, 'empty'), 'check']);
+        assert.equal(r.status, 0, 'check assemblé sans partial doit sortir 0 : ' + r.stderr);
+        assert.match(r.stderr, /aucun partial/, 'le message doit dire qu\'aucune égalité n\'est prétendue');
+
+        console.log('OK bac à sable assemblé : collapse round trip octet, idempotence, dérives chrome/panneau/feuille/orphelin au rouge, preuve annoncée');
+    } finally {
+        rmSync(sb, { recursive: true, force: true });
+    }
+}
+
+// ===== 6) Dépôt réel, état assemblé : collapse + dérives réelles (copies) =====
+
+if (!hasFragments) {
+    const sb = mkdtempSync(join(tmpdir(), 'hub-index-fragments-assembled-real-'));
+    try {
+        // collapse (stdout) : le squelette régénéré porte les 22 fragments de niveau 1.
+        let r = runPy(['--index', indexPath, 'collapse']);
+        assert.equal(r.status, 0, 'collapse réel doit réussir : ' + r.stderr);
+        const regenSkeleton = r.stdout;
+        const openings = regenSkeleton.split('\n').filter(l => l.includes('@hub:fragment '));
+        assert.equal(openings.length, 22,
+            'le squelette réel régénéré doit porter 22 fragments de niveau 1 (audit + admin + 20 modales)');
+        assert.ok(regenSkeleton.includes('<!-- @hub:fragment admin -->'),
+            'le squelette régénéré doit porter le fragment admin');
+        assert.ok(regenSkeleton.includes('<!-- @hub:fragment modals/'),
+            'le squelette régénéré doit porter les fragments modals/ (sous-dossier)');
+
+        // Reconstruction squelette ↔ page : build(collapse(page)) ≡ page, octet pour octet.
+        const skelPath = join(sb, 'skeleton-regen.html');
+        writeFileSync(skelPath, regenSkeleton);
+        r = runPy(['--index', skelPath, 'build']);
+        assert.equal(r.status, 0, 'build du squelette régénéré doit réussir : ' + r.stderr);
+        assert.equal(r.stdout, skeleton,
+            'build(collapse(page)) doit reproduire la page réelle à l\'octet près');
+
+        // Les deux injections de dérive du relecteur, sur une COPIE des
+        // partials — le dépôt n'est jamais modifié.
+        const pCopy = join(sb, 'partials');
+        cpSync(partialsDir, pCopy, { recursive: true });
+        const adminCopy = join(pCopy, 'admin.html');
+        const adminOriginal = readFileSync(adminCopy, 'utf8');
+
+        // Dérive 1 : une ligne de markup du chrome admin.html (conteneur).
+        writeFileSync(adminCopy, adminOriginal.replace('\n', ' DÉRIVE\n'));
+        r = runPy(['--index', indexPath, '--partials-dir', pCopy, 'check']);
+        assert.equal(r.status, 1,
+            'dérive du chrome admin.html doit mettre check au rouge à l\'état assemblé');
+        assert.match(r.stderr, /introuvable/, 'l\'erreur doit nommer la dérive partial ↔ page');
+
+        // Dérive 2 : le contenu d'un partial de niveau 2 (admin-tab-apps).
+        writeFileSync(adminCopy, adminOriginal);
+        const panelCopy = join(pCopy, 'admin-tab-apps.html');
+        writeFileSync(panelCopy, readFileSync(panelCopy, 'utf8').replace('\n', ' DÉRIVE\n'));
+        r = runPy(['--index', indexPath, '--partials-dir', pCopy, 'check']);
+        assert.equal(r.status, 1,
+            'dérive d\'un panneau de niveau 2 doit mettre check au rouge à l\'état assemblé');
+
+        // Positif : les partials réels non dérivés → check vert avec preuve.
+        r = runPy(['--index', indexPath, 'check']);
+        assert.equal(r.status, 0, 'check réel à l\'état assemblé doit rester vert : ' + r.stderr);
+        assert.match(r.stderr, /prouvée/,
+            'à l\'état assemblé, le message doit annoncer la preuve partials ↔ page');
+
+        console.log('OK dépôt assemblé : collapse 22 fragments, build(collapse) ≡ page, dérives chrome/panneau au rouge, preuve annoncée');
+    } finally {
+        rmSync(sb, { recursive: true, force: true });
+    }
 }
 
 console.log('OK dépôt : pin normalisé stable, aucun ?v= dans les partials.');
