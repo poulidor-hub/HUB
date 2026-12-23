@@ -1,3 +1,9 @@
+## [3.149.7] - 23 décembre 2026
+
+### ⚡ Intégration continue
+- Job `version-sync` inline : cohérence VERSION/CHANGELOG/badge bloquante, ordre du CHANGELOG informationnel.
+
+
 ## [3.149.6] - 23 décembre 2026
 
 ### ⚡ Design system
