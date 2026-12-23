@@ -2501,20 +2501,8 @@
          son formulaire vit désormais dans la carte « Réglages » de la fiche
          application (#appDetailPane, mêmes IDs app*) — plus de backdrop. -->
 
-    <!-- App Group Modal (dashboard) : liste les applications d'un groupe -->
-    <div class="modal fade" id="appGroupModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header">
-                    <h5 class="modal-title d-flex align-items-center gap-2" id="appGroupModalTitle">Groupe</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
-                </div>
-                <div class="modal-body">
-                    <div id="appGroupModalGrid" class="row g-3"></div>
-                </div>
-            </div>
-        </div>
-    </div>
+    <!-- @hub:fragment modals/app-group-view -->
+    <!-- @hub:endfragment modals/app-group-view -->
 
     <!-- App Group Form Modal (admin) : création/édition d'un groupe -->
     <div class="modal fade" id="appGroupFormModal" tabindex="-1" aria-hidden="true">
