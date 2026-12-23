@@ -1,3 +1,12 @@
+## [3.149.6] - 23 décembre 2026
+
+### ⚡ Design system
+
+- Tokens HUBCSS 0.3.9 vendorisés (`css/tokens.css`) et 6 alias posés avec repli littéral : rendu inchangé. `--dark-bg` et `--success` (sans usage) supprimés, `--text-secondary` renommé en `--text-muted` (CSS + lecture ECharts d'`audit-charts.js`).
+- Nouveau test `frontend/tests/test_css_tokens.mjs` : vendorisation épinglée par sha256 (≡ source HUBCSS), alias et inversion de noms verrouillés (`--primary-color` gris ↔ `--hub-color-accent`, `--accent-color` bleu ↔ `--hub-color-primary`), suppression/renommage contrôlés, `tokens.css` liée avant `style.css` avec `?v=`.
+
+---
+
 ## [3.149.5] - 23 décembre 2026
 
 ### ⚡ Outil de release

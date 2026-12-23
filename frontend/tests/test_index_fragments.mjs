@@ -54,7 +54,7 @@ const partialsDir = join(repoRoot, 'frontend', 'partials');
  * reproduire à l'octet près. Procédure de mise à jour : voir en-tête.
  */
 const SHA256_AVANT_EXTRACTION =
-    '46ca595609386b226681c1ec1b946806317553b9d551109b794127bf741490b3';
+    'ad3058327316c3beecaf000c8ed8e6492d8c2b807635eca52fa6991b869b7c7a';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 
