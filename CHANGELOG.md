@@ -1,3 +1,11 @@
+## [3.149.5] - 23 décembre 2026
+
+### ⚡ Outil de release
+
+- `sync_version.py` insère la nouvelle entrée de CHANGELOG en tête du fichier ; les 4 entrées hors d'ordre sont réordonnées.
+
+---
+
 ## [3.149.4] - 23 décembre 2026
 
 ### ⚡ Intégration continue
