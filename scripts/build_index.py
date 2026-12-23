@@ -5,9 +5,10 @@
 """Assembleur de frontend/public/index.html — découpage « par assemblage ».
 
 index.html (5 000+ lignes, 7 vues, 41 modales) est découpé progressivement
-en fragments, à raison d'une vue par tranche (décision mainteneur du
-23/12/2026, vague 1 : vue Audit). Un fragment est délimité par DEUX lignes
-de marqueurs — des commentaires HTML seuls sur leur ligne :
+en fragments, à raison d'une famille par tranche (décision mainteneur du
+23/12/2026 : vue Audit, puis modales, puis panneaux admin). Un fragment est
+délimité par DEUX lignes de marqueurs — des commentaires HTML seuls sur
+leur ligne :
 
     <!-- @hub:fragment <nom> -->
     <!-- @hub:endfragment <nom> -->
@@ -18,19 +19,39 @@ paire de marqueurs par le contenu du fragment correspondant : la page
 assemblée est identique octet pour octet à la page d'avant extraction
 (fidélité prouvée par sha256 dans frontend/tests/test_index_fragments.mjs).
 
+Profondeur 2 (tranche « panneaux admin », conception task-10)
+------------------------------------------------------------
+Un partial peut LUI-MÊME contenir des marqueurs : partials/admin.html porte
+la section Administration et des marqueurs admin-tab-* dont le contenu vit
+dans partials/admin-tab-<panneau>.html. Deux niveaux de fragments sont
+autorisés (index.html → admin.html → panneaux) ; un fichier partiel de
+niveau 2 ne doit contenir AUCUN marqueur (`check` le refuse).
+
+Noms de fragments
+-----------------
+Alphanumérique + « - » + « _ », avec au plus UN segment de sous-dossier :
+`modals/account-request` → frontend/partials/modals/account-request.html
+(`extract` crée le sous-dossier).
+
 Sous-commandes
 --------------
-extract    index.html → partials. Écrit frontend/partials/<nom>.html avec le
-           contenu trouvé entre les marqueurs (verbatim) puis collapse
-           index.html aux deux lignes de marqueurs. Idempotent : un fragment
+extract    <fichier> → partials. Écrit frontend/partials/<nom>.html avec le
+           contenu trouvé entre les marqueurs (verbatim) puis collapse le
+           fichier aux deux lignes de marqueurs. Idempotent : un fragment
            déjà collapsé est ignoré (le partial existant n'est pas écrasé).
-build      partials → index.html. Produit la page complète assemblée :
-           stdout par défaut, --output PATH pour écrire ailleurs, --in-place
-           pour réécrire index.html. Sans fragment : copie à l'identique.
-check      Sortie 1 si index.html ≠ build(partials) — comparaison « hors
-           lignes de marqueurs » : marqueurs mal formés ou appariés de près,
-           partial manquant ou vide, assemblage impossible, écart structurel
-           entre le squelette et l'assemblage. Sortie 0 sinon.
+           Cible index.html par défaut ; pour les marqueurs imbriqués d'un
+           partial, invoquer explicitement :
+             python3 scripts/build_index.py --index frontend/partials/admin.html extract
+           (un appel par fichier — pas de récursion automatique).
+build      partials → page complète assemblée : stdout par défaut, --output
+           PATH pour écrire ailleurs, --in-place pour réécrire index.html.
+           Récursif : les marqueurs d'un partial sont assemblés aussi
+           (profondeur ≤ 2). Sans fragment : copie à l'identique.
+check      Sortie 1 si un fichier à marqueurs diverge de son assemblage —
+           marqueurs mal formés, partial manquant ou vide, fragments au-delà
+           de la profondeur 2, écart structurel. Vérifie index.html ET, par
+           balayage, tout partial contenant des marqueurs (utile quand
+           index.html est déjà en forme assemblée : l'état « tip poussé »).
 
 Workflow release (validation mainteneur du 23/12/2026)
 ------------------------------------------------------
@@ -41,9 +62,8 @@ Après merge sur main et AVANT push, assembler la page servie :
 Idempotent : sans marqueurs (page déjà assemblée), aucune écriture. Pendant
 les tranches (branche de dev), index.html reste au squelette + partials :
 ne pas servir le squelette tel quel. La vérification de fidélité au fichier
-d'avant extraction est épinglée par sha256 dans le test
-frontend/tests/test_index_fragments.mjs (à mettre à jour délibérément à
-chaque nouvelle tranche, procédure documentée dans son en-tête).
+d'avant extraction est épinglée par sha256 (normalisé des versions) dans le
+test frontend/tests/test_index_fragments.mjs.
 
 Standards uniquement (aucune dépendance). Fidélité octet : le fichier est
 traité en lignes à fins de ligne préservées (LF comme CRLF).
@@ -58,11 +78,19 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INDEX = REPO_ROOT / "frontend" / "public" / "index.html"
 DEFAULT_PARTIALS = REPO_ROOT / "frontend" / "partials"
 
+# Profondeur maximale de fragments : niveau 1 = marqueurs de index.html,
+# niveau 2 = marqueurs dans un partial de niveau 1 (admin.html → panneaux).
+# Un partial de niveau 2 ne doit contenir aucun marqueur.
+MAX_DEPTH = 2
+
 # Marqueurs : commentaires HTML seuls sur leur ligne. Le nom du fragment est
 # obligatoire à l'ouverture, facultatif à la fermeture (mais vérifié s'il est
-# présent). Nom : alphanumérique + - + _, pas commençant par un chiffre.
-OPEN_RE = re.compile(r"^\s*<!--\s*@hub:fragment\s+([A-Za-z][A-Za-z0-9_-]*)\s*-->\s*$")
-END_RE = re.compile(r"^\s*<!--\s*@hub:endfragment(?:\s+([A-Za-z][A-Za-z0-9_-]*))?\s*-->\s*$")
+# présent). Nom : alphanumérique + - + _, avec au plus un « / » de
+# sous-dossier, pas commençant par un chiffre (segment par segment).
+SEGMENT = r"[A-Za-z][A-Za-z0-9_-]*"
+NAME_PATTERN = rf"{SEGMENT}(?:/{SEGMENT})?"
+OPEN_RE = re.compile(rf"^\s*<!--\s*@hub:fragment\s+({NAME_PATTERN})\s*-->\s*$")
+END_RE = re.compile(rf"^\s*<!--\s*@hub:endfragment(?:\s+({NAME_PATTERN}))?\s*-->\s*$")
 
 
 def read_lines(path):
@@ -82,11 +110,19 @@ def core(line):
     return line.rstrip("\r\n")
 
 
-def parse_fragments(lines, index_path):
-    """Analyse le squelette : liste de (nom, idx_open, idx_close, lignes_contenu).
+def has_markers(lines):
+    """Vrai si au moins une ligne est un marqueur d'ouverture de fragment."""
+    return any(OPEN_RE.match(core(line)) for line in lines)
 
-    Erreurs fatales (sys.exit 1) : ouverture sans fermeture, fermeture sans
-    ouverture, imbrication, nom dupliqué, nom de fermeture discordant.
+
+def parse_fragments(lines, source_label):
+    """Analyse les marqueurs TOP-LEVEL d'un fichier : (nom, idx_open, idx_close, lignes).
+
+    Les marqueurs d'un même fichier ne s'imbriquent PAS : l'imbrication est
+    inter-fichiers (index.html → admin.html → panneaux), jamais dans un même
+    fichier. Erreurs fatales (sys.exit 1) : ouverture sans fermeture,
+    fermeture sans ouverture, imbrication dans le même fichier, nom dupliqué,
+    nom de fermeture discordant.
     """
     fragments = []
     seen = set()
@@ -96,37 +132,39 @@ def parse_fragments(lines, index_path):
         open_m = OPEN_RE.match(c)
         end_m = END_RE.match(c)
         if open_m and end_m:
-            fail(index_path, i + 1, "ligne à la fois ouverture et fermeture de fragment")
+            fail(source_label, i + 1, "ligne à la fois ouverture et fermeture de fragment")
         if open_m:
             if stack:
-                fail(index_path, i + 1,
-                     f"fragment '{open_m.group(1)}' imbriqué dans '{stack[-1][0]}' (non supporté)")
+                fail(source_label, i + 1,
+                     f"fragment '{open_m.group(1)}' imbriqué dans '{stack[-1][0]}' "
+                     f"(l'imbrication est inter-fichiers, pas dans un même fichier)")
             stack.append((open_m.group(1), i))
             continue
         if end_m:
             if not stack:
-                fail(index_path, i + 1, "fermeture @hub:endfragment sans ouverture")
+                fail(source_label, i + 1, "fermeture @hub:endfragment sans ouverture")
             name, oi = stack.pop()
             if end_m.group(1) is not None and end_m.group(1) != name:
-                fail(index_path, i + 1,
+                fail(source_label, i + 1,
                      f"fermeture '{end_m.group(1)}' ne correspond pas à l'ouverture '{name}'")
             if name in seen:
-                fail(index_path, i + 1, f"fragment '{name}' déclaré deux fois")
+                fail(source_label, i + 1, f"fragment '{name}' déclaré deux fois")
             seen.add(name)
             fragments.append((name, oi, i, lines[oi + 1:i]))
     if stack:
         name, oi = stack.pop()
-        fail(index_path, oi + 1, f"fragment '{name}' jamais fermé (@hub:endfragment absent)")
+        fail(source_label, oi + 1, f"fragment '{name}' jamais fermé (@hub:endfragment absent)")
     return fragments
 
 
-def fail(index_path, line_no, message):
-    print(f"ERREUR {index_path}:{line_no} — {message}", file=sys.stderr)
+def fail(source_label, line_no, message):
+    print(f"ERREUR {source_label}:{line_no} — {message}", file=sys.stderr)
     sys.exit(1)
 
 
 def partial_path(partials_dir, name):
-    return Path(partials_dir) / f"{name}.html"
+    """Chemin du partial d'un fragment ; le nom peut porter un sous-dossier."""
+    return Path(partials_dir) / Path(name + ".html")
 
 
 def read_partial(partials_dir, name):
@@ -142,9 +180,53 @@ def read_partial(partials_dir, name):
     return lines
 
 
-def assemble(lines, fragments, partials_dir):
-    """Assemble en mémoire : chaque paire de marqueurs remplacée par le partial."""
+def splice_raw(lines, fragments, partials_dir):
+    """Concatène le squelette et les partials BRUTS (sans récursion).
+
+    Sert à la comparaison structurelle de `check` : le contenu d'un partial
+    est inséré tel quel (marqueurs imbriqués compris).
+    """
     partials = {name: read_partial(partials_dir, name) for name, _, _, _ in fragments}
+    out = []
+    i = 0
+    by_open = {oi: (name, ci) for name, oi, ci, _ in fragments}
+    while i < len(lines):
+        if i in by_open:
+            name, ci = by_open[i]
+            content = partials[name]
+            # Partial produit par extract : chaque ligne se termine par \n.
+            # Tolérance : un partial final sans \n serait concaténé à la ligne
+            # suivante — on le termine explicitement (averti en stderr).
+            if not core(content[-1]) or not content[-1].endswith(("\n", "\r\n")):
+                content = content + ["\n"]
+                print(f"AVERTISSEMENT — partial '{name}' sans saut de ligne final : "
+                      f"\\n ajouté à l'assemblage", file=sys.stderr)
+            out.extend(content)
+            i = ci + 1
+            continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+def assemble(lines, partials_dir, depth=0, label="index.html"):
+    """Assemble en mémoire, récursivement (profondeur ≤ MAX_DEPTH).
+
+    Le contenu d'un fragment dont le partial porte des marqueurs est lui-même
+    assemblé ; au-delà de deux niveaux, erreur.
+    """
+    fragments = parse_fragments(lines, label)
+    partials = {}
+    for name, _, _, _ in fragments:
+        content = read_partial(partials_dir, name)
+        if has_markers(content):
+            if depth + 1 >= MAX_DEPTH:
+                fail(label, 0,
+                     f"fragment '{name}' : marqueurs au-delà de la profondeur "
+                     f"{MAX_DEPTH} interdits ({partial_path(partials_dir, name)})")
+            content = assemble(content, partials_dir, depth + 1,
+                               str(partial_path(partials_dir, name)))
+        partials[name] = content
     out = []
     i = 0
     by_open = {oi: (name, ci) for name, oi, ci, _ in fragments}
@@ -188,12 +270,12 @@ def resolve_paths(args):
 
 
 def cmd_extract(args):
-    """index.html → partials : écrit les partials, collapse index.html."""
+    """<fichier> → partials : écrit les partials, collapse le fichier."""
     args = resolve_paths(args)
     lines = read_lines(args.index)
-    fragments = parse_fragments(lines, args.index)
+    fragments = parse_fragments(lines, str(args.index))
     if not fragments:
-        print("extract : aucun fragment dans index.html — rien à faire.", file=sys.stderr)
+        print("extract : aucun fragment dans ce fichier — rien à faire.", file=sys.stderr)
         return 0
     errors = []
     changed = False
@@ -201,7 +283,7 @@ def cmd_extract(args):
         target = partial_path(args.partials_dir, name)
         if any(l.strip() for l in content):
             # Contenu inline : extraire verbatim puis collapse.
-            args.partials_dir.mkdir(parents=True, exist_ok=True)
+            target.parent.mkdir(parents=True, exist_ok=True)
             write_lines(target, content)
             del lines[oi + 1:ci]
             changed = True
@@ -221,10 +303,10 @@ def cmd_extract(args):
 
 
 def cmd_build(args):
-    """partials → index.html : page complète assemblée."""
+    """partials → page complète assemblée (récursif, profondeur ≤ 2)."""
     args = resolve_paths(args)
     lines = read_lines(args.index)
-    fragments = parse_fragments(lines, args.index)
+    fragments = parse_fragments(lines, str(args.index))
     if not fragments:
         if args.in_place:
             print("build : aucun fragment — index.html déjà assemblé, aucune écriture.",
@@ -233,41 +315,39 @@ def cmd_build(args):
         # Identité : recopier tel quel vers la destination.
         out = lines
     else:
-        out = assemble(lines, fragments, args.partials_dir)
+        out = assemble(lines, args.partials_dir, 0, str(args.index))
     if args.in_place:
         write_lines(args.index, out)
         print(f"build : {args.index} assemblé ({len(out)} lignes, "
-              f"{len(fragments)} fragment(s)).", file=sys.stderr)
+              f"{len(fragments)} fragment(s) de niveau 1).", file=sys.stderr)
     elif args.output:
         write_lines(args.output, out)
         print(f"build : {args.output} écrit ({len(out)} lignes, "
-              f"{len(fragments)} fragment(s)).", file=sys.stderr)
+              f"{len(fragments)} fragment(s) de niveau 1).", file=sys.stderr)
     else:
         sys.stdout.buffer.write("".join(out).encode("utf-8"))
     return 0
 
 
-def cmd_check(args):
-    """Sortie 1 si index.html ≠ build(partials) (hors lignes de marqueurs).
+def check_file(path, partials_dir, depth):
+    """Vérifie un fichier à marqueurs (récursif). Retourne (erreurs, nb fragments).
 
-    Garanties vérifiées : marqueurs bien formés et uniques, chaque fragment
-    a un partial présent et non vide, l'assemblage réussit, et la page
-    assemblée amputée des contenus de fragments est identique au squelette
-    amputé de ses lignes de marqueurs (les deux sources racontent la même
-    page). La fidélité au fichier d'avant extraction est du ressort du test
-    frontend/tests/test_index_fragments.mjs (épinglage sha256).
+    Garanties vérifiées par fichier : marqueurs bien formés et uniques, chaque
+    fragment a un partial présent et non vide, pas de fragments au-delà de la
+    profondeur MAX_DEPTH, récursion dans les partials portant des marqueurs,
+    et égalité structurelle hors marqueurs (les lignes de l'assemblage brut
+    qui ne viennent pas d'un partial sont exactement les lignes du fichier
+    hors paires de marqueurs).
     """
-    args = resolve_paths(args)
-    lines = read_lines(args.index)
+    lines = read_lines(path)
     errors = []
+    fragments = parse_fragments(lines, str(path))
+    if depth >= MAX_DEPTH and fragments:
+        errors.append(f"{path} : fragments au-delà de la profondeur {MAX_DEPTH} interdits")
 
-    # 1) Marqueurs bien formés (parse_fragments sort en cas d'erreur fatale).
-    fragments = parse_fragments(lines, args.index)
-
-    # 2) Chaque fragment a un partial présent et non vide.
     partial_lens = {}
     for name, _, _, _ in fragments:
-        target = partial_path(args.partials_dir, name)
+        target = partial_path(partials_dir, name)
         if not target.exists():
             errors.append(f"partial manquant pour '{name}' : {target}")
             continue
@@ -275,12 +355,18 @@ def cmd_check(args):
         partial_lens[name] = len(content)
         if not any(l.strip() for l in content):
             errors.append(f"partial vide pour '{name}' : {target}")
+            continue
+        if has_markers(content):
+            if depth + 1 < MAX_DEPTH:
+                sub_errors, _ = check_file(target, partials_dir, depth + 1)
+                errors.extend(sub_errors)
+            else:
+                errors.append(f"fragment '{name}' : marqueurs au-delà de la profondeur "
+                              f"{MAX_DEPTH} interdits ({target})")
 
-    # 3) Assemblage réussi + égalité structurelle hors marqueurs : les lignes
-    #    de la page assemblée qui ne viennent pas d'un partial doivent être
-    #    exactement les lignes du squelette hors paires de marqueurs.
+    # Assemblage brut réussi + égalité structurelle hors marqueurs.
     if not errors:
-        built = assemble(lines, fragments, args.partials_dir)
+        built = splice_raw(lines, fragments, partials_dir)
         by_open = {oi: (name, ci) for name, oi, ci, _ in fragments}
         rebuilt, pos, i = [], 0, 0
         while i < len(lines):
@@ -297,16 +383,57 @@ def cmd_check(args):
             first = next((k for k, (a, b) in enumerate(zip(rebuilt, expected)) if a != b),
                          min(len(rebuilt), len(expected)))
             errors.append(
-                "index.html ≠ build(partials) hors lignes de marqueurs "
+                f"{path} ≠ assemblage de ses partials hors lignes de marqueurs "
                 f"(première divergence à la ligne {first + 1})")
+    return errors, len(fragments)
+
+
+def cmd_check(args):
+    """Sortie 1 si un fichier à marqueurs diverge de son assemblage.
+
+    Vérifie index.html puis, par balayage, tout partial contenant des
+    marqueurs (utile sur un tip en forme assemblée : index.html n'a plus de
+    marqueurs, les partials restent la source des régions extraites).
+    """
+    args = resolve_paths(args)
+    errors = []
+
+    top_errors, top_count = check_file(args.index, args.partials_dir, 0)
+    errors.extend(top_errors)
+
+    # Balayage des partials à marqueurs non déjà visités (récursion de check_file).
+    visited = {args.index.resolve()}
+    pending = [args.index]
+    while pending:
+        current = pending.pop()
+        lines = read_lines(current)
+        for name, _, _, _ in parse_fragments(lines, str(current)):
+            target = partial_path(args.partials_dir, name)
+            if target.exists():
+                rp = target.resolve()
+                if rp not in visited:
+                    visited.add(rp)
+                    if has_markers(read_lines(target)):
+                        pending.append(target)
+    if args.partials_dir.exists():
+        for candidate in sorted(args.partials_dir.rglob("*.html")):
+            rp = candidate.resolve()
+            if rp in visited:
+                continue
+            lines = read_lines(candidate)
+            if not has_markers(lines):
+                continue
+            visited.add(rp)
+            sub_errors, _ = check_file(candidate, args.partials_dir, 1)
+            errors.extend(sub_errors)
 
     if errors:
         for e in errors:
             print(f"ERREUR — {e}", file=sys.stderr)
-        print(f"check : ÉCHEC ({len(fragments)} fragment(s) déclaré(s)).", file=sys.stderr)
+        print(f"check : ÉCHEC ({top_count} fragment(s) de niveau 1).", file=sys.stderr)
         return 1
-    print(f"check : OK — {len(fragments)} fragment(s), index.html ≡ build(partials) "
-          f"hors lignes de marqueurs.", file=sys.stderr)
+    print(f"check : OK — {top_count} fragment(s) de niveau 1, index.html et partials "
+          f"≡ assemblage hors lignes de marqueurs.", file=sys.stderr)
     return 0
 
 
@@ -316,27 +443,28 @@ def main(argv=None):
         description="Assembleur de frontend/public/index.html (fragments @hub:fragment).",
         epilog="Exemples :\n"
                "  %(prog)s extract\n"
+               "  %(prog)s --index frontend/partials/admin.html extract\n"
                "  %(prog)s build --in-place\n"
                "  %(prog)s build --output /tmp/index.html\n"
                "  %(prog)s check\n",
     )
     parser.add_argument("--index", default=str(DEFAULT_INDEX),
-                        help=f"chemin de index.html (défaut : {DEFAULT_INDEX})")
+                        help=f"chemin du fichier à marqueurs (défaut : {DEFAULT_INDEX})")
     parser.add_argument("--partials-dir", default=str(DEFAULT_PARTIALS),
                         help=f"répertoire des fragments (défaut : {DEFAULT_PARTIALS})")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_extract = sub.add_parser("extract", help="index.html → partials (collapse les marqueurs)")
+    p_extract = sub.add_parser("extract", help="fichier → partials (collapse les marqueurs)")
     p_extract.set_defaults(func=cmd_extract)
 
-    p_build = sub.add_parser("build", help="partials → index.html (page assemblée)")
+    p_build = sub.add_parser("build", help="partials → page assemblée (récursif)")
     p_build.add_argument("--output", default=None,
                          help="fichier de sortie (défaut : stdout)")
     p_build.add_argument("--in-place", action="store_true",
-                         help="réécrit index.html assemblé à la place du squelette")
+                         help="réécrit le fichier assemblé à la place du squelette")
     p_build.set_defaults(func=cmd_build)
 
-    p_check = sub.add_parser("check", help="sortie 1 si index.html ≠ build(partials)")
+    p_check = sub.add_parser("check", help="sortie 1 si un fichier ≠ assemblage de ses partials")
     p_check.set_defaults(func=cmd_check)
 
     args = parser.parse_args(argv)
