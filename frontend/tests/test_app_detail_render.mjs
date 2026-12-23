@@ -229,7 +229,8 @@ function readAssembledIndex() {
         { encoding: 'buffer' });
     if (r.status !== 0) throw new Error('build_index.py build a échoué : ' + r.stderr);
     return r.stdout.toString('utf8');
-}const indexSource = readAssembledIndex();
+}
+const indexSource = readAssembledIndex();
 assert.ok(detailSource.includes("'<div class=\"text-muted mb-1\">Historique :</div><div class=\"appdetail-scroll\">' + items + '</div>'"),
     "l'historique des déploiements doit être enveloppé dans .appdetail-scroll");
 assert.ok(indexSource.includes('id="appDetailChangelogBody" class="appdetail-scroll"'),
