@@ -14,23 +14,26 @@
     --text-muted: var(--hub-color-muted, #6c757d);
     --border-color: var(--hub-color-border, #dee2e6);
 
-    /* VPN — soft palette */
+    /* VPN — palette adoptée sur tokens HUBCSS (T5 niveau B, lot 4, carte
+       §2.1/§2.2) ; replis = littéraux d'origine (palette Tailwind).
+       Restent en littéral, sans token HUBCSS (ruling pilote, hors vague
+       B) : --vpn-purple, --vpn-purple-bg, --vpn-gray-light. */
     --error:           var(--hub-color-danger, #dc3545);
-    --vpn-blue:        #2563eb;
-    --vpn-blue-bg:     #dbeafe;
-    --vpn-amber:       #d97706;
-    --vpn-amber-bg:    #fef3c7;
-    --vpn-green:       #16a34a;
-    --vpn-green-bg:    #dcfce7;
+    --vpn-blue:        var(--hub-color-primary, #2563eb);
+    --vpn-blue-bg:     var(--hub-color-primary-soft, #dbeafe);
+    --vpn-amber:       var(--hub-color-warning-strong, #d97706);
+    --vpn-amber-bg:    var(--hub-color-warning-soft, #fef3c7);
+    --vpn-green:       var(--hub-color-success, #16a34a);
+    --vpn-green-bg:    var(--hub-color-success-soft, #dcfce7);
     --vpn-purple:      #9333ea;
     --vpn-purple-bg:   #f3e8ff;
-    --vpn-gray:        #6b7280;
+    --vpn-gray:        var(--hub-color-muted, #6b7280);
     --vpn-gray-light:  #9ca3af;
-    --vpn-gray-bg:     #f1f5f9;
-    --vpn-surface:     #f8fafc;
-    --vpn-border:      #e2e8f0;
-    --vpn-online:      #22c55e;
-    --vpn-offline:     #d1d5db;
+    --vpn-gray-bg:     var(--hub-color-surface-muted, #f1f5f9);
+    --vpn-surface:     var(--hub-color-page, #f8fafc);
+    --vpn-border:      var(--hub-color-border, #e2e8f0);
+    --vpn-online:      var(--hub-color-success-strong, #22c55e);
+    --vpn-offline:     var(--hub-color-border, #d1d5db);
 }
 
 /* Loading Screen */

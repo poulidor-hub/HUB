@@ -144,7 +144,42 @@ const ALIAS_NIVEAU_B = {
     '--hub-ok-fg': ['--hub-color-success-strong', '#1a7d4a'],
     '--hub-warn-fg': ['--hub-color-warning-strong', '#a8690a'],
     '--hub-err-fg': ['--hub-color-danger-strong', '#b02a37'],
+    // lot 4 — serveur VPN (56 pts, PARTIEL) : 12 variables adoptées ;
+    // changement de palette assumé (bleu ΔE00 4,4, fonds 0,6–7,9, vert
+    // 11,1, « en ligne » 30,4). vpn-green -> success (option carte §2.1 ;
+    // la variante vive n'a pas de strong dédié en 0.4.0) : contraste sur
+    // green-bg 3,00 -> 4,13:1, texte .rx sur blanc 3,30 -> 4,53:1.
+    // vpn-online -> success-strong : pastille 2,18 -> 6,16:1.
+    '--vpn-blue': ['--hub-color-primary', '#2563eb'],
+    '--vpn-blue-bg': ['--hub-color-primary-soft', '#dbeafe'],
+    '--vpn-border': ['--hub-color-border', '#e2e8f0'],
+    '--vpn-gray': ['--hub-color-muted', '#6b7280'],
+    '--vpn-gray-bg': ['--hub-color-surface-muted', '#f1f5f9'],
+    '--vpn-surface': ['--hub-color-page', '#f8fafc'],
+    '--vpn-offline': ['--hub-color-border', '#d1d5db'],
+    '--vpn-amber': ['--hub-color-warning-strong', '#d97706'],
+    '--vpn-amber-bg': ['--hub-color-warning-soft', '#fef3c7'],
+    '--vpn-green': ['--hub-color-success', '#16a34a'],
+    '--vpn-green-bg': ['--hub-color-success-soft', '#dcfce7'],
+    '--vpn-online': ['--hub-color-success-strong', '#22c55e'],
 };
+
+// lot 4 — variables SANS token HUBCSS, restées en littéral (ruling du
+// pilote, hors vague B : les tokens violets et la nuance grise claire ne
+// sont pas créés en 0.4.0). La teinte de remplacement la plus proche
+// fausserait le code couleur (danger-soft ΔE00 9,9 pour purple-bg).
+const LITERAL_SANS_TOKEN = {
+    '--vpn-purple': '#9333ea',
+    '--vpn-purple-bg': '#f3e8ff',
+    '--vpn-gray-light': '#9ca3af',
+};
+for (const [hubVar, literal] of Object.entries(LITERAL_SANS_TOKEN)) {
+    const m = styleCss.match(new RegExp('^    ' + hubVar + ':\\s*([^;]+);', 'm'));
+    assert.ok(m, `la variable ${hubVar} (sans token) doit rester définie dans style.css`);
+    assert.equal(m[1].trim(), literal,
+        `${hubVar} doit rester en littéral ${literal} (aucun token HUBCSS — ruling pilote vague B)`);
+}
+console.log('OK littéral : --vpn-purple/--vpn-purple-bg/--vpn-gray-light sans token, valeurs d\'origine');
 
 /**
  * Vérifie un alias sous la forme `--var: var(--hub-token, repli);`.
