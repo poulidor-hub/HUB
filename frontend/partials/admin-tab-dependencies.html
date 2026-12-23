@@ -1,0 +1,46 @@
+                <!-- Dependencies Graph Tab -->
+                <div class="admin-tool-pane d-none" id="tabDependencies">
+                    <div class="hub-tool-header mb-3">
+                        <button class="btn btn-outline-secondary btn-sm" data-action="showAdminHub" title="Retour au hub Administration">
+                            <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-arrow-left"></use></svg>
+                            Administration
+                        </button>
+                        <h5 class="mb-0 d-flex align-items-center gap-2">
+                            <svg class="hub-icon hub-row-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-share-2"></use></svg>
+                            Dépendances
+                        </h5>
+                    </div>
+                    <div class="mb-3">
+                        <h2 class="h5 mb-0"><i class="bi bi-diagram-3 me-2"></i>Dépendances inter-apps</h2>
+                        <p class="text-muted mb-0 small">Déclarations <code>depends.yaml</code> poussées au Hub au register — la fraîcheur reflète le dernier register réussi de chaque app.</p>
+                    </div>
+                    <div class="deps-split">
+                        <div class="deps-col-left">
+                            <div class="d-flex align-items-center gap-2 mb-2">
+                                <div class="btn-group btn-group-sm" role="group" aria-label="Mode d'affichage des dépendances">
+                                    <button type="button" id="depsViewGraphBtn" class="btn btn-outline-secondary active" aria-pressed="true">
+                                        <i class="bi bi-diagram-3 me-1"></i>Graphe
+                                    </button>
+                                    <button type="button" id="depsViewMatrixBtn" class="btn btn-outline-secondary" aria-pressed="false">
+                                        <i class="bi bi-grid-3x3-gap me-1"></i>Matrice
+                                    </button>
+                                </div>
+                                <button class="btn btn-sm btn-outline-secondary" data-action="depsRefresh">
+                                    <i class="bi bi-arrow-clockwise me-1"></i>Actualiser
+                                </button>
+                            </div>
+                            <div id="depsGraphStatus" class="text-muted small mb-2"></div>
+                            <div id="depsGraphWrapper" class="position-relative">
+                                <div id="depsGraphContainer"></div>
+                                <div id="depsTooltip" class="d-none position-absolute"
+                                     style="background:#212529;color:#fff;border-radius:.375rem;padding:.5rem .65rem;font-size:.8rem;max-width:320px;z-index:1050;pointer-events:none;"></div>
+                            </div>
+                        </div>
+                        <div class="deps-col-right">
+                            <input type="search" id="depsSearchInput" class="form-control form-control-sm mb-2"
+                                   placeholder="Rechercher une app, une dépendance, une note…" data-action="depsSearchInput" data-args="event">
+                            <div id="depsBadgesBar" class="d-none"></div>
+                            <div id="depsTable"></div>
+                        </div>
+                    </div>
+                </div>

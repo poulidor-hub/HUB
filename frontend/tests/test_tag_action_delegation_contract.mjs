@@ -21,6 +21,7 @@
  * Usage : node frontend/tests/test_tag_action_delegation_contract.mjs
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -28,6 +29,18 @@ import { dirname, join } from 'node:path';
 const here = dirname(fileURLToPath(import.meta.url));
 const modulePath = join(here, '..', 'public', 'js', 'modules', 'admin-user-tags.js');
 const indexPath = join(here, '..', 'public', 'index.html');
+
+// index.html est lu en FORME ASSEMBLÉE : le dépôt peut être au squelette
+// (fragments @hub:fragment pendant les tranches T4) ou assemblé (tip
+// poussé). Le contrat porte sur la page, pas sur la forme du fichier.
+function readAssembledIndex() {
+    const raw = readFileSync(indexPath, 'utf8');
+    if (!/@hub:fragment\s/.test(raw)) return raw;
+    const r = spawnSync('python3', [join(here, '..', '..', 'scripts', 'build_index.py'),
+        '--index', indexPath, 'build'], { encoding: 'buffer' });
+    if (r.status !== 0) throw new Error('build_index.py build a échoué : ' + r.stderr);
+    return r.stdout.toString('utf8');
+}
 
 // --- Stubs minimaux (cf. test_tag_assignment_render.mjs) ---
 globalThis.escapeHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -120,7 +133,7 @@ function buttonArgs(html, action, textMustContain, label) {
     return args.map(a => a === '$el' ? elStub({}) : a);
 }
 
-const html = readFileSync(indexPath, 'utf8');
+const html = readAssembledIndex();
 
 // ===== 1. Toggle Attribution : clic « Droit (admin) » doit produire admin =====
 {

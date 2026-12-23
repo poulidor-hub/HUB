@@ -1,0 +1,171 @@
+                <!-- VPN Panel -->
+                <div class="admin-tool-pane d-none" id="vpnPanel">
+                    <div class="hub-tool-header mb-3">
+                        <button class="btn btn-outline-secondary btn-sm" data-action="showAdminHub" title="Retour au hub Administration">
+                            <svg class="hub-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-arrow-left"></use></svg>
+                            Administration
+                        </button>
+                        <h5 class="mb-0 d-flex align-items-center gap-2">
+                            <svg class="hub-icon hub-row-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><use href="/vendor/design-system/lucide.svg#icon-wifi"></use></svg>
+                            VPN
+                        </h5>
+                    </div>
+                    <div class="card">
+                        <div class="card-body">
+
+                            <!-- En-tête -->
+                            <div class="vpn-head">
+                                <div class="vpn-badge"><i class="bi bi-shield-lock"></i></div>
+                                <div class="flex-grow-1">
+                                    <h5 class="vpn-title">Serveur VPN WireGuard</h5>
+                                    <p class="vpn-subtitle">Permet aux utilisateurs d'accéder au HUB à distance.</p>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span id="vpnStatusBadge" class="badge bg-secondary d-none">—</span>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input" type="checkbox" id="toggleVpn"
+                                               data-action="handleVpnToggle">
+                                        <label class="form-check-label small" for="toggleVpn">Activer</label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Bandeau cycle de vie -->
+                            <div class="alert alert-info py-2 mb-3 small">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Le conteneur WireGuard démarre au prochain boot du Hub ou via
+                                <code>hubctl vpn sync</code>. Le bouton ci-dessus exprime l'intention ;
+                                l'application effective se fait côté hôte.
+                            </div>
+
+                            <!-- Bandeau état résiduel : conf absente (réparation 1-clic) -->
+                            <div id="vpnConfMissingBanner" class="alert alert-warning py-2 mb-3 small d-none">
+                                <i class="bi bi-exclamation-triangle me-1"></i>
+                                Configuration WireGuard absente du serveur — clés et peers restent
+                                intacts en base.
+                                <button type="button" class="btn btn-sm btn-warning ms-2 py-0"
+                                        data-action="repairVpnConf">Réparer</button>
+                            </div>
+
+                            <!-- État : non initialisé -->
+                            <div id="vpnInitPanel" class="d-none">
+                                <p class="text-muted">
+                                    Le serveur VPN n'est pas encore configuré. Saisissez l'endpoint public
+                                    du HUB (IP ou domaine par lequel les utilisateurs le joindront).
+                                </p>
+                                <div class="row g-3 align-items-end">
+                                    <div class="col-md-6 vpn-field">
+                                        <label>Endpoint public du HUB</label>
+                                        <input type="text" id="vpnInitEndpoint" placeholder="203.0.113.10">
+                                    </div>
+                                    <div class="col-md-3 vpn-field">
+                                        <label>Port</label>
+                                        <input type="number" id="vpnInitPort" value="51820">
+                                    </div>
+                                    <div class="col-md-3">
+                                        <button class="btn btn-primary btn-sm w-100" data-action="handleVpnInit">
+                                            <i class="bi bi-magic me-1"></i>Initialiser
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- État : initialisé -->
+                            <div id="vpnMainPanel" class="d-none">
+                                <!-- ZONE 1 : KPI -->
+                                <div class="vpn-kpi-row" id="vpnKpiRow">
+                                    <div class="vpn-kpi-card">
+                                        <div class="vpn-kpi-icon users"><i class="bi bi-people-fill"></i></div>
+                                        <div>
+                                            <div class="vpn-kpi-value" id="vpnKpiUsers">—</div>
+                                            <div class="vpn-kpi-sub">utilisateurs actifs</div>
+                                        </div>
+                                    </div>
+                                    <div class="vpn-kpi-card">
+                                        <div class="vpn-kpi-icon peers"><i class="bi bi-key-fill"></i></div>
+                                        <div>
+                                            <div class="vpn-kpi-value" id="vpnKpiPeers">—</div>
+                                            <div class="vpn-kpi-sub">peers total</div>
+                                        </div>
+                                    </div>
+                                    <div class="vpn-kpi-card">
+                                        <div class="vpn-kpi-icon connected"><i class="bi bi-record-circle-fill"></i></div>
+                                        <div>
+                                            <div class="vpn-kpi-value" id="vpnKpiConnected">—</div>
+                                            <div class="vpn-kpi-sub" id="vpnKpiConnectedSub">connectés</div>
+                                        </div>
+                                    </div>
+                                    <div class="vpn-kpi-card">
+                                        <div class="vpn-kpi-icon traffic"><i class="bi bi-arrow-down-up"></i></div>
+                                        <div>
+                                            <div class="vpn-kpi-value" id="vpnKpiTraffic" style="font-size:1.1rem;">—</div>
+                                            <div class="vpn-kpi-sub">trafic global</div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- ZONE 2 : Contrôles (ajout + recherche + filtres + réglages) -->
+                                <div class="vpn-controls">
+                                    <div class="vpn-controls-left">
+                                        <button class="btn btn-primary btn-sm"
+                                                data-bs-toggle="modal" data-bs-target="#vpnAddPeerModal">
+                                            <i class="bi bi-person-plus me-1"></i>Ajouter un peer
+                                        </button>
+                                        <span class="vpn-peer-count" id="vpnPeerCount"></span>
+                                    </div>
+                                    <div class="vpn-controls-right">
+                                        <input type="search" class="vpn-filter-search" id="vpnFilterSearch"
+                                               placeholder="Rechercher...">
+                                        <div class="vpn-filter-chips">
+                                            <span class="vpn-filter-chip active" data-filter="all">Tous</span>
+                                            <span class="vpn-filter-chip" data-filter="connected">Connectés</span>
+                                        </div>
+                                        <button class="vpn-advanced-toggle" type="button"
+                                                data-bs-toggle="collapse" data-bs-target="#vpnServerSettings"
+                                                title="Réglages serveur">
+                                            <i class="bi bi-gear me-1"></i><span class="d-none d-lg-inline">Réglages</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <!-- ZONE 3 : Grille cartes utilisateur -->
+                                <div id="vpnUsersGrid" class="vpn-users-grid">
+                                    <p class="text-muted text-center py-4">Aucun peer. Ajoutez-en un pour commencer.</p>
+                                </div>
+
+                                <!-- ZONE 4 : Pagination -->
+                                <div class="vpn-pagination" id="vpnPagination" style="display:none;">
+                                    <button class="btn btn-sm btn-outline-secondary" id="vpnPagePrev">← Précédent</button>
+                                    <span class="page-info" id="vpnPageInfo">Page 1 sur 1</span>
+                                    <button class="btn btn-sm btn-outline-secondary" id="vpnPageNext">Suivant →</button>
+                                </div>
+
+                                <!-- Réglages serveur (conservé) -->
+                                <div class="collapse mt-3" id="vpnServerSettings">
+                                    <div class="card card-body bg-light">
+                                        <div class="row g-3">
+                                            <div class="col-md-6 vpn-field">
+                                                <label>Endpoint public</label>
+                                                <input type="text" id="vpnSettingsEndpoint">
+                                            </div>
+                                            <div class="col-md-3 vpn-field">
+                                                <label>Port d'écoute</label>
+                                                <input type="number" id="vpnSettingsPort" value="51820">
+                                            </div>
+                                            <div class="col-md-3 vpn-field">
+                                                <label>Clé publique serveur</label>
+                                                <input type="text" id="vpnServerPubkey" readonly class="font-monospace small">
+                                            </div>
+                                        </div>
+                                        <div class="mt-2">
+                                            <button class="btn btn-outline-primary btn-sm" data-action="handleSaveServerConfig">
+                                                <i class="bi bi-check-lg me-1"></i>Enregistrer
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+                </div>

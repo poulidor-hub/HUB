@@ -35,12 +35,25 @@
  * Usage : node frontend/tests/test_copy_to_clipboard.mjs
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url)); // frontend/tests
 const publicDir = join(here, '..', 'public');
+
+// index.html est lu en FORME ASSEMBLÉE : le dépôt peut être au squelette
+// (fragments @hub:fragment pendant les tranches T4) ou assemblé (tip
+// poussé). Le contrat porte sur la page servie, pas sur la forme du fichier.
+function readAssembledIndex() {
+    const raw = readFileSync(join(publicDir, 'index.html'), 'utf8');
+    if (!/@hub:fragment\s/.test(raw)) return raw;
+    const r = spawnSync('python3', [join(here, '..', '..', 'scripts', 'build_index.py'),
+        '--index', join(publicDir, 'index.html'), 'build'], { encoding: 'buffer' });
+    if (r.status !== 0) throw new Error('build_index.py build a échoué : ' + r.stderr);
+    return r.stdout.toString('utf8');
+}
 
 // ===== 1) Contrat statique : une seule définition, bien placée =====
 
@@ -77,7 +90,7 @@ for (const old of ['js/modules/admin-service-accounts.js', 'js/modules/admin-doc
 }
 
 // Ordre de chargement : utils.js AVANT les deux modules (sans épingler les ?v=).
-const indexHtml = readFileSync(join(publicDir, 'index.html'), 'utf8');
+const indexHtml = readAssembledIndex();
 const at = name => indexHtml.indexOf(`js/modules/${name}`);
 const atUtils = at('utils.js');
 assert.notEqual(atUtils, -1, 'index.html charge modules/utils.js');

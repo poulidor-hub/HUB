@@ -1,0 +1,99 @@
+    <!-- Profile Form Modal -->
+    <div class="modal fade" id="profileFormModal" tabindex="-1">
+        <div class="modal-dialog modal-lg">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="profileFormTitle">Nouveau Profil</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form id="profileForm" data-action="handleSaveProfile" data-args="event">
+                    <div class="modal-body">
+                        <input type="hidden" id="profileId">
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label">Nom du profil *</label>
+                                <input type="text" class="form-control" id="profileName" required placeholder="Ex: Cadre, Agent, Admin SI">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">Couleur</label>
+                                <input type="color" class="form-control form-control-color" id="profileColor" value="#6c757d">
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label">Aperçu</label>
+                                <div class="mt-1">
+                                    <span class="badge" id="profilePreviewBadge" style="background-color: #6c757d; font-size: 0.9em;">Cadre</span>
+                                </div>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label">Description</label>
+                                <textarea class="form-control" id="profileDescription" rows="2" placeholder="Description des droits de ce profil"></textarea>
+                            </div>
+                            <div class="col-12">
+                                <label class="form-label">Applications et rôles</label>
+                                <div class="mb-2">
+                                    <div class="input-group input-group-sm">
+                                        <span class="input-group-text"><i class="bi bi-search"></i></span>
+                                        <input type="text" class="form-control" id="profileAppsSearchInput" placeholder="Filtrer les applications..." data-action="filterProfileApps">
+                                    </div>
+                                </div>
+                                <div class="mb-2 d-flex gap-2">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-action="profileSelectAllApps" data-args="true">
+                                        <i class="bi bi-check-all me-1"></i>Tout cocher
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary btn-sm" data-action="profileSelectAllApps" data-args="false">
+                                        <i class="bi bi-x-lg me-1"></i>Tout décocher
+                                    </button>
+                                </div>
+                                <div id="profileAppsCheckboxes" class="border rounded p-2" style="max-height: 300px; overflow-y: auto;">
+                                    <!-- Checkboxes chargées dynamiquement -->
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-lg me-1"></i>Enregistrer
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Apply Profile to Users Modal -->
+    <div class="modal fade" id="applyProfileModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Appliquer le profil <span id="applyProfileName" class="badge" style="font-size: 0.9em;"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="hidden" id="applyProfileId">
+                    <p class="text-muted small">Cochez pour attribuer le profil, décochez pour le retirer. Les rôles seront synchronisés automatiquement.</p>
+                    <div class="mb-3">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text"><i class="bi bi-search"></i></span>
+                            <input type="text" class="form-control" id="applyProfileSearchInput" placeholder="Filtrer les utilisateurs..." data-action="filterApplyProfileUsers">
+                        </div>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="applyProfileSyncRoles" checked>
+                        <label class="form-check-label small" for="applyProfileSyncRoles">
+                            Synchroniser les rôles (remplacer les accès existants)
+                        </label>
+                    </div>
+                    <div id="applyProfileUsersList" class="border rounded p-2" style="max-height: 300px; overflow-y: auto;">
+                        <!-- Chargé dynamiquement -->
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                    <button type="button" class="btn btn-primary" data-action="handleApplyProfile">
+                        <i class="bi bi-check-lg me-1"></i>Appliquer
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
