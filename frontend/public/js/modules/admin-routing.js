@@ -161,7 +161,13 @@ function renderRoutingAdmin() {
     }
 
     if (!s.configured) {
-        container.innerHTML = renderRoutingNotConfigured();
+        // Les cinq pilules restent rendues sans zone (firewall/connections
+        // compris, spec §13) : la carte « non configuré » passe sous les
+        // pilules, le bandeau d'état reste réservé au routage configuré.
+        container.innerHTML = `
+            ${renderRoutingSubTabs()}
+            ${renderRoutingNotConfigured()}
+        `;
         return;
     }
 

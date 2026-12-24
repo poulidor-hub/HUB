@@ -112,6 +112,20 @@ assert.equal((html.match(/data-subtab="/g) || []).length, 5);
 assert.match(html, /data-subtab="firewall"/);
 assert.match(html, /data-subtab="connections"/);
 
+// --- Cinq pilules rendues même sur un hub non configuré (chemin d'entrée par défaut) ---
+// La branche !configured ne rend pas renderRoutingSubTabs() seul : les cinq
+// pilules (firewall/connections compris) précèdent la carte « non configuré »,
+// sans le bandeau d'état — sinon l'admin ne peut jamais atteindre Firewall ni
+// Connexions sur un hub sans zone (spec §13, vue Connexions dans cet état).
+routing.routingState = { configured: false, zone: '', resolver: {}, wildcard: null, apps: [], services: [] };
+routing.routingActiveSubTab = 'apps';
+routing.renderRoutingAdmin();
+const html0 = els.routingContent.innerHTML;
+assert.equal((html0.match(/data-subtab="/g) || []).length, 5);
+assert.match(html0, /data-subtab="firewall"/);
+assert.match(html0, /data-subtab="connections"/);
+assert.match(html0, /non configuré|Configurer/);   // la carte de configuration reste visible
+
 // --- Pas de bandeau d'état sur les nouveaux onglets, bandeau présent sur « apps » ---
 routing.routingState = {
     configured: true, zone: 'hub.example.lan', resolver: { active: true, count: 1 },
