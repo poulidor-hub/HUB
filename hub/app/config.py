@@ -252,6 +252,7 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = 7  # 7 jours pour le refresh token
     refresh_token_grace_seconds: int = 60  # Fenêtre de re-délivrance d'un refresh token récemment rotaté (course inter-onglets)
     session_timeout_minutes: int = 20  # Seuil pour considérer une session comme terminée (sans logout explicite)
+    app_idle_minutes: int = 20  # Seuil de fermeture d'un segment d'usage sans preuve de présence (last_seen_at)
     admin_username: str = "admin"
     admin_password: str = ""  # Doit être défini via ADMIN_PASSWORD
     admin_email: str = "admin@local.lan"

@@ -74,14 +74,14 @@ const partialsDir = join(repoRoot, 'frontend', 'partials');
 
 /**
  * sha256 de la page assemblée APRÈS normalisation des versions (?v= et
- * badge navbar → « @ ») — point de référence : page 3.158.0 sans le tag
- * echarts.min.js (chargement à la demande de la vue Audit, branche
- * feat/echarts-conditionnel du 24/12/2026 — le fichier vendor reste servi,
- * seul le tag systématique est retiré).
+ * badge navbar → « @ ») — point de référence : page 3.159.0 après la Task 12
+ * du plan 2026-12-24-hub-admin-acces-firewall-connexions (outil Accès &
+ * routage : second en-tête retiré du partial/page, balises script
+ * admin-connections.js et admin-firewall.js ajoutées après admin-routing.js).
  * Procédure de mise à jour délibérée : voir en-tête.
  */
 const SHA256_PAGE_NORMALISEE =
-    'ca095372f8d240158a924dbb6ade6366a7473ff08e16b5f74bfe7ff9c1d88528';
+    '4413d693f43ee5786a08ae75ba6a7daa976177be57fd5de8967d37217a89b150';
 
 const sha256 = buf => createHash('sha256').update(buf).digest('hex');
 

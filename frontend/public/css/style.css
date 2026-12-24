@@ -689,6 +689,396 @@ body {
     color: var(--hub-err-fg);
 }
 
+/* ─── Admin « Connexions » (cx-*, admin-connections.js, tâche 13) ───
+ * Schéma live en trois colonnes : SVG chaîne réécrite à chaque relevé —
+ * AUCUNE animation ni transition (charte perf du parc). Couleurs
+ * exclusivement via les var(--hub-*) ; tuiles, liste et détail hébergés
+ * dans le même panneau (pagination, pas de zone de défilement interne). */
+
+.cx-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.cx-search {
+    max-width: 260px;
+}
+
+.cx-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.cx-tiles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.cx-tile {
+    border: 1px solid var(--hub-row-border);
+    background: var(--hub-head-bg);
+    border-radius: 8px;
+    padding: 6px 14px;
+    min-width: 104px;
+}
+
+.cx-tile-value {
+    display: block;
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.cx-tile-label {
+    display: block;
+    font-size: 0.7rem;
+    color: var(--hub-muted-fg);
+}
+
+.cx-fresh {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: var(--hub-muted-fg);
+}
+
+.cx-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+
+.cx-svg text {
+    fill: var(--hub-muted-fg);
+}
+
+.cx-card {
+    fill: var(--hub-head-bg);
+    stroke: var(--hub-row-border);
+}
+
+.cx-card-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.cx-title-vpn { fill: var(--hub-accent); }
+.cx-title-local { fill: var(--hub-ok-fg); }
+.cx-title-external { fill: var(--hub-warn-fg); }
+
+.cx-lane-vpn { stroke: var(--hub-accent); }
+.cx-lane-local { stroke: var(--hub-ok-fg); }
+.cx-lane-external { stroke: var(--hub-warn-fg); }
+
+.cx-edge {
+    fill: none;
+}
+
+.cx-edge-accent { stroke: var(--hub-accent); }
+
+.cx-edge-dashed {
+    stroke-dasharray: 6 4;
+}
+
+.cx-user {
+    font-size: 11px;
+}
+
+.cx-user-meta {
+    font-size: 9.5px;
+    opacity: 0.8;
+}
+
+.cx-mention-badge {
+    fill: var(--hub-warn-fg);
+    font-size: 9.5px;
+}
+
+.cx-state-warn {
+    fill: var(--hub-warn-fg);
+    font-size: 9.5px;
+}
+
+.cx-more {
+    fill: var(--hub-muted-fg);
+    font-size: 10px;
+    font-style: italic;
+}
+
+.cx-col-title {
+    fill: var(--hub-muted-fg);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+}
+
+.cx-hub {
+    fill: var(--hub-muted-bg);
+    stroke: var(--hub-muted-fg);
+}
+
+.cx-hub-title {
+    fill: var(--hub-muted-fg);
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.cx-hub-sub {
+    fill: var(--hub-muted-fg);
+    font-size: 9px;
+    opacity: 0.85;
+}
+
+.cx-app {
+    fill: var(--hub-muted-bg);
+    stroke: var(--hub-row-border);
+}
+
+.cx-app-name {
+    fill: var(--hub-muted-fg);
+    font-size: 11px;
+}
+
+.cx-svc-box {
+    fill: none;
+    stroke: var(--hub-warn-fg);
+    stroke-dasharray: 6 4;
+}
+
+.cx-svc-title {
+    fill: var(--hub-warn-fg);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.cx-svc-name {
+    fill: var(--hub-muted-fg);
+    font-size: 10.5px;
+}
+
+.cx-svc-note {
+    fill: var(--hub-muted-fg);
+    font-size: 9.5px;
+    font-style: italic;
+}
+
+.cx-hit {
+    cursor: pointer;
+}
+
+.cx-foot {
+    margin-top: 6px;
+}
+
+.cx-mention {
+    font-size: 0.75rem;
+    color: var(--hub-muted-fg);
+    margin: 0 0 2px;
+}
+
+.cx-legend {
+    font-size: 0.75rem;
+    color: var(--hub-muted-fg);
+    margin: 4px 0 0;
+    border-top: 1px solid var(--hub-row-border);
+    padding-top: 6px;
+}
+
+.cx-empty {
+    color: var(--hub-muted-fg);
+    padding: 14px 4px;
+    font-size: 0.85rem;
+}
+
+.cx-detail {
+    border: 1px solid var(--hub-row-border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-top: 10px;
+    background: var(--hub-head-bg);
+}
+
+.cx-detail-hint {
+    color: var(--hub-muted-fg);
+    font-size: 0.8rem;
+}
+
+.cx-list {
+    font-size: 0.85rem;
+}
+
+.cx-svc-list {
+    font-size: 0.8rem;
+    padding-left: 1.1rem;
+}
+
+.cx-muted {
+    color: var(--hub-muted-fg);
+    font-size: 0.78rem;
+}
+
+.cx-top {
+    margin-top: 12px;
+}
+
+.cx-num {
+    font-variant-numeric: tabular-nums;
+}
+
+.cx-spark {
+    stroke: var(--hub-accent);
+    fill: none;
+    stroke-width: 1.5;
+}
+
+/* ─── Admin « Firewall » (fw-*, admin-firewall.js, tâche 14) ───
+ * Vue technique en lecture seule : six sous-onglets (seconde rangée de
+ * pilules, plus petite), chaque bloc porte sa commande CLI constante et la
+ * voie de lecture. Sorties brutes échappées dans <pre class="fw-pre"> —
+ * aucune animation ni transition ; couleurs uniquement via var(--hub-*).
+ * Le document reste l'unique source de défilement (pas de sous-fenêtre). */
+
+.fw-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.fw-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.fw-tab {
+    font-size: 0.78rem;
+    padding: 0.2rem 0.7rem;
+}
+
+.fw-facts {
+    border: 1px solid var(--hub-row-border);
+    border-radius: 8px;
+    background: var(--hub-head-bg);
+    padding: 8px 14px;
+    margin-bottom: 12px;
+}
+
+.fw-fact {
+    font-size: 0.78rem;
+    color: var(--hub-muted-fg);
+}
+
+.fw-portstools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.fw-search {
+    max-width: 240px;
+}
+
+.fw-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.fw-block {
+    border: 1px solid var(--hub-row-border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+}
+
+.fw-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+    margin-bottom: 6px;
+}
+
+.fw-via {
+    font-size: 0.72rem;
+    color: var(--hub-muted-fg);
+    font-style: italic;
+}
+
+.fw-command {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.fw-command code {
+    background: var(--hub-muted-bg);
+    color: var(--hub-muted-fg);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 0.78rem;
+}
+
+.fw-pre {
+    background: var(--hub-head-bg);
+    border: 1px solid var(--hub-row-border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin: 0;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.fw-pre-hit {
+    background: var(--hub-warn-bg);
+    border-color: var(--hub-warn-fg);
+}
+
+.fw-hit {
+    background: var(--hub-warn-bg);
+}
+
+.fw-line {
+    display: block;
+}
+
+.fw-unavailable {
+    background: var(--hub-head-bg);
+}
+
+.fw-reason {
+    font-size: 0.8rem;
+    color: var(--hub-muted-fg);
+    margin-bottom: 6px;
+}
+
+.fw-table {
+    font-size: 0.82rem;
+}
+
+.fw-num {
+    font-variant-numeric: tabular-nums;
+}
+
+.fw-muted {
+    color: var(--hub-muted-fg);
+    font-size: 0.78rem;
+}
+
 /* ─── Cockpit système (colonne gauche, cockpit.js) ───
  * Métriques hôte via /api/admin/system/stats (proxy hubctl), polling 10 s.
  * Maquette cockpit-v3 validée. Redessin SVG sec à chaque tick — aucune

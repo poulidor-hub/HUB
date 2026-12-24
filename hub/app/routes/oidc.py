@@ -52,9 +52,29 @@ from app.oidc_helpers import (
     validate_pkce,
 )
 from app.routes.audit import ensure_session_presence, log_action
+from app.usage_tracking import touch_app_presence_for_user
 
 router = APIRouter(tags=["OIDC"])
 settings = get_settings()
+
+
+async def _touch_app_presence_for_client(db, oauth_client, user_id: int) -> bool:
+    """Preuve de présence OIDC : si le client est lié à une app HUB, délègue à
+    touch_app_presence_for_user sur le slug de cette app. Client sans app
+    liée, ou app introuvable : aucun effet.
+
+    Résolution de l'app par oauth_client.app_id + select(Application) —
+    JAMAIS par la relation oauth_client.application (lazy="raise").
+    """
+    if oauth_client is None or not oauth_client.app_id:
+        return False
+    result = await db.execute(
+        select(Application).where(Application.id == oauth_client.app_id)
+    )
+    application = result.scalar_one_or_none()
+    if application is None:
+        return False
+    return await touch_app_presence_for_user(db, user_id, application.slug)
 
 # ============================================================================
 # Anti-abus /api/oidc/token : throttle sur les ÉCHECS, par client (pas par IP)
@@ -570,6 +590,11 @@ async def _handle_authorization_code_grant(
     )
     user = user_result.scalar_one()
 
+    # 4b. Preuve de présence (client lié à une app HUB) — aucun effet si
+    # l'utilisateur n'a pas de session ouverte : un token OIDC ne crée JAMAIS
+    # de session.
+    await _touch_app_presence_for_client(db, oauth_client, user.id)
+
     # 5. Générer tokens
     id_token = create_id_token(
         sub=user.oidc_sub or user.username,  # défensif : backfill pas encore passé
@@ -641,6 +666,11 @@ async def _handle_refresh_token_grant(
     # Lookup user
     user_result = await db.execute(select(User).where(User.id == rt.user_id))
     user = user_result.scalar_one()
+
+    # Preuve de présence (client lié à une app HUB) — aucun effet si
+    # l'utilisateur n'a pas de session ouverte : un refresh OIDC ne crée
+    # JAMAIS de session ni ne rouvre une session close.
+    await _touch_app_presence_for_client(db, oauth_client, user.id)
 
     # Rotation : révoquer l'ancien, créer un nouveau
     rt.revoked_at = utcnow()
@@ -758,6 +788,25 @@ async def userinfo_endpoint(
     if "email" in scopes:
         claims["email"] = compute_email_claim(token_sub, settings)
         claims["email_verified"] = True
+
+    # Preuve de présence : si le client du token est lié à une app HUB,
+    # rafraîchit le segment d'usage de l'utilisateur (s'il a une session
+    # ouverte — sinon aucun effet). Résolution user tolérante (oidc_sub,
+    # fallback username pré-migration) sans changer les claims émis.
+    presence_user = user
+    if presence_user is None:
+        presence_user = await resolve_user_by_oidc_sub(db, token_sub)
+    if presence_user is not None:
+        client_id_claim = payload.get("aud")
+        if client_id_claim:
+            client_result = await db.execute(
+                select(OAuthClient).where(OAuthClient.client_id == client_id_claim)
+            )
+            oauth_client = client_result.scalar_one_or_none()
+            if oauth_client is not None and oauth_client.app_id:
+                await _touch_app_presence_for_client(db, oauth_client, presence_user.id)
+                # get_db ne commit pas : la preuve de présence doit persister
+                await db.commit()
     return claims
 
 

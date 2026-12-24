@@ -45,6 +45,7 @@ from app.host_commands import get_apps_dir
 from app.models import Application, ApprovalStatus, AuditLog, \
     PortAllocation, UpdateJob
 from app.routes import updates as updates_routes
+from app.routes.updates import proxy_host_tolerant
 from app.update_cache import TTLCache
 from app.update_identity import REMEDIES, HubAppIdentity, IdentityError
 from tests.conftest import get_auth_header
@@ -2331,3 +2332,56 @@ async def test_daemon_probe_no_token_unreachable(client, admin_token,
         "hint": ("vérifier hubctl-update.service "
                  "(systemctl status hubctl-update)"),
     }
+
+
+# ── Lecture tolérante du service hôte (proxy_host_tolerant) ─────────────────
+#
+# Les vues admin « Connexions » / « Firewall » lisent l'état du service
+# hôte sans JAMAIS lever : tout échec est traduit en {"available": False,
+# "reason": …, "data": None} — "unreachable" (le proxy répond
+# « unreachable » : ConnectError/timeout), "token-missing" (jeton atelier
+# absent côté Hub, 503), "host-error" (tout autre échec du proxy, dont
+# le 502 verbalisé — 404 d'un service hôte ancien sans la route demandée
+# compris).
+
+
+async def test_host_tolerant_ok(respx_mock, monkeypatch, tmp_path):
+    """GET …/host-state → 200 {"service": "ok"} ⇒ {"available": True,
+    "reason": None, "data": <objet du service>}."""
+    _use_engine(monkeypatch, tmp_path)
+    respx_mock.get(f"{ENGINE_HOST}/host-state").respond(
+        200, json={"service": "ok"})
+    out = await proxy_host_tolerant("/host-state")
+    assert out == {"available": True, "reason": None,
+                   "data": {"service": "ok"}}
+
+
+async def test_host_tolerant_old_service(respx_mock, monkeypatch, tmp_path):
+    """Le service hôte répond 404 {"erreur": "route inconnue"} (service
+    ancien sans la route demandée) ⇒ 502 verbalisé du proxy ⇒
+    host-error."""
+    _use_engine(monkeypatch, tmp_path)
+    respx_mock.get(f"{ENGINE_HOST}/host-state").respond(
+        404, json={"erreur": "route inconnue"})
+    out = await proxy_host_tolerant("/host-state")
+    assert out["available"] is False and out["reason"] == "host-error"
+
+
+async def test_host_tolerant_unreachable(respx_mock, monkeypatch, tmp_path):
+    """ConnectError ⇒ « unreachable » du proxy ⇒ reason "unreachable"."""
+    _use_engine(monkeypatch, tmp_path)
+    respx_mock.get(f"{ENGINE_HOST}/interfaces").mock(
+        side_effect=httpx.ConnectError("Connection refused"))
+    out = await proxy_host_tolerant("/interfaces")
+    assert out["available"] is False and out["reason"] == "unreachable"
+
+
+async def test_host_tolerant_token_missing(monkeypatch):
+    """Jeton atelier absent côté Hub (503 TOKEN_MISSING_DETAIL) ⇒
+    reason "token-missing" ; aucun appel HTTP n'est tenté (le test ne
+    monte aucune route respx : tout échange lèverait
+    AllMockedAssertionError)."""
+    monkeypatch.setattr(updates_routes, "_read_atelier_token",
+                        lambda _p: None)
+    out = await proxy_host_tolerant("/interfaces")
+    assert out["available"] is False and out["reason"] == "token-missing"

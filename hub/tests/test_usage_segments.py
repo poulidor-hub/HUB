@@ -130,3 +130,13 @@ async def test_start_session_closes_orphan_open_segments(async_session, test_use
     seg = (await async_session.execute(select(AppUsageSegment))).scalar_one()
     assert seg.ended_at is not None
     assert seg.end_reason == "timeout"
+
+
+async def test_new_segment_sets_last_seen(async_session, test_user):
+    from app.routes.audit import start_session
+
+    session = await start_session(async_session, test_user.id)
+    await touch_app_presence(async_session, session, "app-alpha")
+    seg = (await async_session.execute(select(AppUsageSegment))).scalar_one()
+    assert seg.last_seen_at is not None
+    assert abs((seg.last_seen_at - seg.started_at).total_seconds()) < 2

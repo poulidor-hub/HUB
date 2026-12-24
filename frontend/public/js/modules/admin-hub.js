@@ -172,11 +172,17 @@ function showAdminPane(panelId) {
 // (handshake) n'est PAS une mutation → pas d'event sse:vpn_changed, le poll
 // 10 s est le seul rafraîchissement live — il est donc stoppé ici à la
 // sortie, comme le cockpit. Le polling routing a disparu (temps réel —
-// Task 3) : plus rien à stopper.
+// Task 3) ; les pollings Firewall / Connexions de l'Accès & routage
+// (Tasks 13-14) sont stoppés dans leaveAdminHubView.
 function leaveAdminHubView() {
     if (typeof stopConnectivityRefresh === 'function') stopConnectivityRefresh();
     if (typeof stopCockpitPolling === 'function') stopCockpitPolling();
     if (typeof stopVpnPolling === 'function') stopVpnPolling();
+    // Onglets Firewall / Connexions de l'Accès & routage (Tasks 13-14) :
+    // pollings démarrés à l'entrée dans l'onglet, stoppés à la sortie de la
+    // vue (modules chargés après : gardes typeof, comme partout ici).
+    if (typeof stopFirewallPolling === 'function') stopFirewallPolling();
+    if (typeof stopConnectionsPolling === 'function') stopConnectionsPolling();
     // Fiche application ouverte (vue apps) : fermée à la sortie de l'outil
     // (poll « déploiement en cours » compris) — admin-app-detail.js.
     if (typeof leaveAppDetail === 'function') leaveAppDetail();

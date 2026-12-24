@@ -251,3 +251,72 @@ function copyToClipboardFallback(text) {
     document.execCommand('copy');
     document.body.removeChild(ta);
 }
+
+// =============================================================================
+// ===== Formatage FR des débits/tailles & deltas de compteurs réseau ==========
+// ===== (panneaux admin « Connexions » / « Firewall », tâche 11) ==============
+// =============================================================================
+
+// Formatters Intl fr-FR en cache (Node >= 13 et navigateurs : ICU complet).
+// Présentation de la maquette validée : débits à 3 chiffres significatifs
+// (« 512 o/s », « 38,8 Ko/s », « 1,10 Mo/s », « 1,20 Go/s »), tailles à
+// 1 décimale maximum (« 1,8 Go ») — virgule décimale française partout.
+const _FR_FMT_O = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 });
+const _FR_FMT_RATE = new Intl.NumberFormat('fr-FR', { minimumSignificantDigits: 3, maximumSignificantDigits: 3 });
+const _FR_FMT_BYTES = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+
+/**
+ * Formate un débit en octets/seconde à la française (échelle binaire
+ * o/Ko/Mo/Go, virgule décimale). Valeur absente → « — » (pas encore de
+ * relevé) ; négative ou non finie (NaN, compteur incohérent) → « 0 o/s ».
+ *
+ * @param {number|null|undefined} bytesPerSec - débit en octets/s.
+ * @returns {string} ex. « 512 o/s », « 38,8 Ko/s », « 1,10 Mo/s », « 1,20 Go/s ».
+ */
+function formatRateFr(bytesPerSec) {
+    if (bytesPerSec === null || bytesPerSec === undefined) return '—';
+    if (!Number.isFinite(bytesPerSec) || bytesPerSec < 0) return '0 o/s';
+    if (bytesPerSec < 1024) return `${_FR_FMT_O.format(bytesPerSec)} o/s`;
+    if (bytesPerSec < 1048576) return `${_FR_FMT_RATE.format(bytesPerSec / 1024)} Ko/s`;
+    if (bytesPerSec < 1073741824) return `${_FR_FMT_RATE.format(bytesPerSec / 1048576)} Mo/s`;
+    return `${_FR_FMT_RATE.format(bytesPerSec / 1073741824)} Go/s`;
+}
+
+/**
+ * Formate une taille en octets à la française — même échelle que
+ * formatRateFr sans le suffixe /s (1 décimale maximum : « 1,8 Go »).
+ *
+ * @param {number|null|undefined} bytes - taille en octets.
+ * @returns {string} ex. « 512 o », « 38,8 Ko », « 1,10 Mo », « 1,8 Go ».
+ */
+function formatBytesFr(bytes) {
+    if (bytes === null || bytes === undefined) return '—';
+    if (!Number.isFinite(bytes) || bytes < 0) return '0 o';
+    if (bytes < 1024) return `${_FR_FMT_O.format(bytes)} o`;
+    if (bytes < 1048576) return `${_FR_FMT_BYTES.format(bytes / 1024)} Ko`;
+    if (bytes < 1073741824) return `${_FR_FMT_BYTES.format(bytes / 1048576)} Mo`;
+    return `${_FR_FMT_BYTES.format(bytes / 1073741824)} Go`;
+}
+
+/**
+ * Débit entre deux relevés de compteurs réseau CUMULÉS (prev et cur :
+ * { rx, tx } en octets ; dtMs : écart de relevé en millisecondes).
+ * Cas dégradés → débits null (l'appelant affiche « — ») : prev absent
+ * (premier relevé), dtMs <= 0 (horloge non avancée / mêmes horodatages),
+ * compteur remis à zéro (valeur courante inférieure à la précédente :
+ * reboot de l'hôte ou réinitialisation du compteur d'interface).
+ *
+ * @param {{rx: number, tx: number}|null|undefined} prev - relevé précédent.
+ * @param {{rx: number, tx: number}|null|undefined} cur - relevé courant.
+ * @param {number} dtMs - écart entre relevés, en ms.
+ * @returns {{rx_bps: number|null, tx_bps: number|null}} débits en octets/s.
+ */
+function rateDelta(prev, cur, dtMs) {
+    const none = { rx_bps: null, tx_bps: null };
+    if (!prev || !cur || !Number.isFinite(dtMs) || dtMs <= 0) return none;
+    const dRx = cur.rx - prev.rx;
+    const dTx = cur.tx - prev.tx;
+    if (!Number.isFinite(dRx) || !Number.isFinite(dTx) || dRx < 0 || dTx < 0) return none;
+    const seconds = dtMs / 1000;
+    return { rx_bps: dRx / seconds, tx_bps: dTx / seconds };
+}

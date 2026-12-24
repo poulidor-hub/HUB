@@ -1273,6 +1273,37 @@ async def _proxy_get_status_or_job(path: str) -> dict:
     return dict(payload)
 
 
+async def proxy_host_tolerant(path: str) -> dict:
+    """Lecture tolérante du service hôte pour les vues admin (Connexions,
+    Firewall) — NE LÈVE JAMAIS.
+
+    Enveloppe _proxy_get_status_or_job et traduit tout échec en verdict :
+    succès ⇒ {"available": True, "reason": None, "data": <objet du
+    service>} ; échec ⇒ {"available": False, "reason": <str>,
+    "data": None} avec reason :
+
+    - "unreachable" : le proxy répond « unreachable » (service
+      injoignable — ConnectError/timeout) ;
+    - "token-missing" : jeton atelier absent côté Hub (503) ;
+    - "host-error" : tout autre échec — 502 verbalisé du proxy (réponse
+      invalide, code ≠ 200 — 404 d'un service hôte ancien sans la route
+      demandée compris).
+
+    L'état hôte est une information de cockpit, jamais une erreur : la
+    tuile appelante doit dégrader proprement sur {"available": False}.
+    """
+    try:
+        data = await _proxy_get_status_or_job(path)
+    except HTTPException as e:
+        if e.status_code == 503:
+            return {"available": False, "reason": "token-missing",
+                    "data": None}
+        return {"available": False, "reason": "host-error", "data": None}
+    if data.get("service") == "unreachable":
+        return {"available": False, "reason": "unreachable", "data": None}
+    return {"available": True, "reason": None, "data": data}
+
+
 @system_router.get("/stats")
 async def system_stats(_: User = Depends(get_current_admin)):
     """Métriques serveur de l'hôte (cockpit admin) — proxy GET
