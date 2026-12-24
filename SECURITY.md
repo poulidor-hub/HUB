@@ -4,8 +4,10 @@
 
 **Ne pas ouvrir d'issue publique.** Signalez toute vulnérabilité par e-mail à
 l'adresse de contact indiquée dans le dépôt principal du projet
-([POULIDOR](../POULIDOR/SECURITY.md)) ou via GitHub Security Advisories
-(onglet *Security* → *Report a vulnerability*).
+([SECURITY.md du méta-repo
+POULIDOR](https://github.com/poulidor-hub/POULIDOR/blob/main/SECURITY.md))
+ou via GitHub Security Advisories (onglet *Security* → *Report a
+vulnerability*).
 
 - Réponse visée : accusé de réception sous 72 h, évaluation sous 7 jours.
 - Merci d'inclure : version concernée (`VERSION`), étapes de reproduction,

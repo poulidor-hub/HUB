@@ -3,7 +3,7 @@
 Merci de votre intérêt ! HUB_base est le centre SSO du stack POULIDOR
 (AGPLv3). Les conventions complètes (CLA, double licence, style de code,
 process de release) vivent dans le [CONTRIBUTING.md du méta-repo
-POULIDOR](https://github.com/POULIDOR-Audit-Developpement/POULIDOR/blob/main/CONTRIBUTING.md).
+POULIDOR](https://github.com/poulidor-hub/POULIDOR/blob/main/CONTRIBUTING.md).
 
 ## En résumé
 
