@@ -1,6 +1,6 @@
 # HUB — Hub central POULIDOR
 
-![version](https://img.shields.io/badge/version-3.149.5-blue)
+![version](https://img.shields.io/badge/version-3.159.0-blue)
 
 Portail central du parc POULIDOR : **authentification SSO**, registre des applications,
 messagerie, sauvegardes et administration. Toutes les applications du parc s'y
@@ -150,8 +150,11 @@ git submodule update --init --recursive
 
 ## Versionnage
 
-`VERSION` fait foi (actuellement 3.133.1), synchronisée dans le frontend par
-`sync_version.py`. Historique : [`CHANGELOG.md`](CHANGELOG.md).
+`VERSION` fait foi, synchronisée par `sync_version.py` dans `INTEGRATION.md`,
+`CHANGELOG.md`, le badge d'en-tête de ce README et le frontend (`?v=` des
+assets, badge de la navbar). `python3 sync_version.py check` contrôle la
+cohérence (code de sortie 1 si un dérivé diffère). Historique :
+[`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 

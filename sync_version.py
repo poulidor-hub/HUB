@@ -8,9 +8,10 @@ Script de synchronisation de version pour le Hub
 
 Ce script permet de :
 1. Lire la version depuis le fichier VERSION (source de vérité)
-2. Synchroniser cette version dans INTEGRATION.md, CHANGELOG.md et
-   frontend/public/index.html (cache-busting ?v= des assets JS/CSS
-   + badge de version affiché dans la navbar)
+2. Synchroniser cette version dans INTEGRATION.md, CHANGELOG.md, README.md
+   (badge de version en tête) et frontend/public/index.html
+   (cache-busting ?v= des assets JS/CSS + badge de version affiché dans la
+   navbar)
 3. Optionnellement incrémenter la version (patch, minor, major)
 
 Usage:
@@ -41,6 +42,7 @@ VERSION_FILE = ROOT_DIR / "VERSION"
 INTEGRATION_FILE = ROOT_DIR / "INTEGRATION.md"
 CHANGELOG_FILE = ROOT_DIR / "CHANGELOG.md"
 INDEX_HTML_FILE = ROOT_DIR / "frontend" / "public" / "index.html"
+README_FILE = ROOT_DIR / "README.md"
 
 # Pattern de cache-busting des assets : href/src "...?v=X.Y.Z"
 ASSET_VERSION_RE = re.compile(r"(\?v=)\d+\.\d+\.\d+")
@@ -49,6 +51,13 @@ ASSET_VERSION_RE = re.compile(r"(\?v=)\d+\.\d+\.\d+")
 # <small class="navbar-version ...">vX.Y.Z</small>
 # Tolère tout attribut entre class et le contenu (ex: id="navbarVersionBadge")
 NAVBAR_VERSION_RE = re.compile(r'(class="navbar-version[^"]*"[^>]*>\s*v)\d+\.\d+\.\d+')
+
+# Badge de version du README (shields.io, en tête du fichier) :
+# ![version](https://img.shields.io/badge/version-X.Y.Z-blue)
+# Seul CE badge porte la version (les autres badges shields ne bougent pas).
+README_BADGE_RE = re.compile(r"(img\.shields\.io/badge/version-)\d+\.\d+\.\d+")
+README_BADGE_VERSION_RE = re.compile(
+    r"img\.shields\.io/badge/version-(\d+\.\d+\.\d+)")
 
 # Format de date français
 MOIS_FR = {
@@ -169,6 +178,36 @@ def sync_index_html(version: str) -> bool:
         else:
             print(f"ℹ️  index.html déjà à jour ({asset_count} asset(s), navbar v{version})")
         return False
+
+
+def get_version_from_readme_badge() -> str | None:
+    """Extrait la version du badge de README.md (None si le badge est absent)."""
+    if not README_FILE.exists():
+        return None
+    match = README_BADGE_VERSION_RE.search(README_FILE.read_text())
+    return match.group(1) if match else None
+
+
+def sync_readme_badge(version: str) -> bool:
+    """Réécrit le badge de version du README (uniquement lui : les autres
+    badges shields.io et le texte sont intacts)."""
+    if not README_FILE.exists():
+        print(f"⚠️  {README_FILE} non trouvé, ignoré")
+        return False
+
+    content = README_FILE.read_text()
+    new_content, badge_count = README_BADGE_RE.subn(f"\\g<1>{version}", content)
+
+    if new_content != content:
+        README_FILE.write_text(new_content)
+        print(f"✅ README.md mis à jour: badge → v{version}")
+        return True
+    if badge_count == 0:
+        print("⚠️  README.md: badge de version introuvable "
+              "(img.shields.io/badge/version-)")
+    else:
+        print(f"ℹ️  README.md déjà à jour (badge v{version})")
+    return False
 
 
 def sync_integration(version: str, date: str) -> bool:
@@ -370,6 +409,7 @@ def check_versions() -> bool:
     changelog_version = get_version_from_changelog()
     index_versions = get_versions_from_index()
     navbar_version = get_version_from_navbar()
+    readme_version = get_version_from_readme_badge()
 
     if not index_versions:
         index_display = "❌ Non trouvée"
@@ -382,6 +422,7 @@ def check_versions() -> bool:
     print(f"   VERSION:        {version}")
     print(f"   INTEGRATION.md: {integration_version or '❌ Non trouvée'}")
     print(f"   CHANGELOG.md:   {changelog_version or '❌ Non trouvée'}")
+    print(f"   README.md:      {readme_version or '❌ Non trouvée'}")
     print(f"   index.html:     {index_display}")
     print(f"   navbar:         {navbar_version or '❌ Non trouvée'}")
 
@@ -391,6 +432,9 @@ def check_versions() -> bool:
         all_match = False
     if changelog_version and changelog_version != version:
         print(f"\n⚠️  CHANGELOG.md ({changelog_version}) != VERSION ({version})")
+        all_match = False
+    if readme_version and readme_version != version:
+        print(f"\n⚠️  README.md ({readme_version}) != VERSION ({version})")
         all_match = False
     if index_versions and index_versions != {version}:
         print(f"\n⚠️  index.html ({', '.join(sorted(index_versions))}) != VERSION ({version})")
@@ -420,6 +464,7 @@ def sync_all(version: str = None) -> None:
     
     sync_integration(version, date)
     sync_changelog(version, date)
+    sync_readme_badge(version)
     sync_index_html(version)
     
     print("-" * 50)
