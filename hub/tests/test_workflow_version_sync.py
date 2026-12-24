@@ -7,7 +7,9 @@ informationnels en cette vague, contrôle natif ``sync_version.py check``).
 
 Un workflow YAML qui perd une étape (refonte, réindentation) rend ce test
 rouge avant que la CI ne démarre sur un contrôle affaibli. Lecture de texte
-brute : aucune dépendance YAML, le fichier reste exécutable partout.
+brute : aucune dépendance YAML, le fichier reste exécutable partout — sauf
+dans l'image Docker : `.github/` n'y est pas (contexte de build `./hub`,
+non copié par `make test-docker`), le module s'y ignore (run hôte).
 """
 
 from __future__ import annotations
@@ -15,8 +17,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 RACINE = Path(__file__).resolve().parents[2]
 WORKFLOW = RACINE / ".github" / "workflows" / "test.yml"
+
+# HOST_ONLY : le workflow vit à la racine du checkout, jamais dans l'image
+# Docker — run hôte uniquement (même convention que test_compose_socket_proxy).
+if not WORKFLOW.is_file():
+    pytest.skip(".github/workflows/test.yml hors image — run hôte",
+                allow_module_level=True)
 
 
 def _job_version_sync() -> str:
