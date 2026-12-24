@@ -129,21 +129,18 @@ async def periodic_session_cleanup():
     Démarre automatiquement au premier client SSE connecté.
     """
     from app.database import async_session_maker
-    from app.routes.audit import cleanup_stale_sessions
-    
+
     while True:
         try:
             await asyncio.sleep(120)  # 2 minutes
-            
+
             async with async_session_maker() as db:
-                # Flush batché de la présence mémoire (1 tx pour tous les users)
-                flushed = await _flush_presence_to_db(db)
-                cleaned = await cleanup_stale_sessions(db)
+                sweep = await presence_sweep(db)
                 await db.commit()
-                if cleaned > 0:
-                    logger.info(f"🧹 Cleanup périodique: {cleaned} session(s) expirée(s) fermée(s)")
-                elif flushed > 0:
-                    logger.debug(f"💾 Flush présence SSE: {flushed} utilisateur(s)")
+                if sweep["sessions_closed"] > 0 or sweep["segments_closed"] > 0:
+                    logger.info(f"🧹 Cleanup périodique: {sweep['sessions_closed']} session(s) expirée(s) fermée(s), {sweep['segments_closed']} segment(s) inactif(s) fermé(s)")
+                elif sweep["flushed"] > 0:
+                    logger.debug(f"💾 Flush présence SSE: {sweep['flushed']} utilisateur(s)")
         except asyncio.CancelledError:
             break
         except Exception as e:
@@ -322,6 +319,42 @@ async def _flush_presence_to_db(db: AsyncSession) -> int:
         flushed += 1
     await db.commit()
     return flushed
+
+
+async def refresh_live_segments(db: AsyncSession) -> int:
+    """Rafraîchit la preuve de présence (last_seen_at) du segment d'usage de
+    CHAQUE couple (user, app) encore connecté en SSE — pas seulement la
+    dernière app vue : sans cela, les segments des autres onglets vivants
+    seraient fermés 'idle' à tort par close_idle_app_segments.
+    Returns: le nombre de couples traités."""
+    from app.usage_tracking import touch_app_presence_for_user
+
+    refreshed = 0
+    for user_id, app_slug in list(_app_connections.keys()):
+        await touch_app_presence_for_user(db, user_id, app_slug)
+        refreshed += 1
+    return refreshed
+
+
+async def presence_sweep(db: AsyncSession) -> dict:
+    """Un passage de balayage de présence : flush batché mémoire -> DB, preuves
+    de présence des couples SSE vivants, cleanup des sessions expirées, puis
+    fermeture des segments d'usage sans preuve depuis app_idle_minutes
+    (un segment d'usage ne reste ouvert que s'il reçoit des preuves)."""
+    from app.config import get_settings
+    from app.routes.audit import cleanup_stale_sessions
+    from app.usage_tracking import close_idle_app_segments
+
+    flushed = await _flush_presence_to_db(db)
+    refreshed = await refresh_live_segments(db)
+    sessions_closed = await cleanup_stale_sessions(db)
+    segments_closed = await close_idle_app_segments(db, get_settings().app_idle_minutes)
+    return {
+        "flushed": flushed,
+        "refreshed": refreshed,
+        "sessions_closed": sessions_closed,
+        "segments_closed": segments_closed,
+    }
 
 
 async def handle_app_disconnect(user_id: int, app_slug: str):

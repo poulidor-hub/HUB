@@ -41,6 +41,7 @@ from app.usage_stats import (
 )
 from app.usage_tracking import (
     SEGMENT_REASON_MAP,
+    close_idle_app_segments,
     close_segments_for_session,
     touch_app_presence,
 )
@@ -504,6 +505,10 @@ async def get_active_sessions(
     
     # Nettoyer les sessions expirées d'abord
     cleaned = await cleanup_stale_sessions(db)
+    # Fermer les segments d'usage sans preuve de présence depuis app_idle_minutes
+    idle_closed = await close_idle_app_segments(db, settings.app_idle_minutes)
+    if idle_closed:
+        await db.commit()   # get_db ne commit pas : la fermeture doit persister
     
     result = await db.execute(
         select(UserSession)
@@ -526,6 +531,7 @@ async def get_active_sessions(
     now = utcnow()
     return {
         "stale_sessions_cleaned": cleaned,
+        "idle_segments_closed": idle_closed,
         "active_count": len(active_sessions),
         "sessions": [
             {

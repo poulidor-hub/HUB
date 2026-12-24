@@ -9,9 +9,12 @@ from datetime import timedelta
 import pytest
 import jwt as pyjwt
 from httpx import AsyncClient
+from sqlalchemy import select
 
-from app.models import OAuthAuthorizationCode, OAuthClient
+from app.models import OAuthAuthorizationCode, OAuthClient, AppUsageSegment, UserSession
 from app.auth import get_password_hash, hash_token, utcnow
+from app.routes.audit import start_session
+from app.usage_tracking import touch_app_presence
 
 
 @pytest.fixture
@@ -425,3 +428,59 @@ class TestTokenEndpointAbuseThrottle:
             "/api/oidc/token", data={"grant_type": "authorization_code"}
         )
         assert response.status_code == 429
+
+
+@pytest.fixture
+async def setup_code_linked(async_session, test_user, test_app):
+    """Comme setup_code, mais le client est lié à test_app (présence suivie)."""
+    async_session.add(OAuthClient(
+        client_id="vikunja", client_secret_hash=get_password_hash("vike-secret"),
+        name="Vikunja", redirect_uris=["https://vikunja.example.com/auth/openid/auth"],
+        scopes=["openid", "profile", "email"], app_id=test_app.id))
+    await async_session.flush()
+    raw_code = "raw-code-123"
+    async_session.add(OAuthAuthorizationCode(
+        code_hash=hash_token(raw_code), client_id="vikunja", user_id=test_user.id,
+        redirect_uri="https://vikunja.example.com/auth/openid/auth",
+        scope="openid profile email", nonce="nonce-xyz",
+        expires_at=utcnow() + timedelta(minutes=10)))
+    await async_session.commit()
+    return raw_code
+
+
+CODE_GRANT = {"grant_type": "authorization_code",
+              "redirect_uri": "https://vikunja.example.com/auth/openid/auth",
+              "client_id": "vikunja", "client_secret": "vike-secret"}
+
+
+class TestTokenPresence:
+
+    @pytest.mark.asyncio
+    async def test_token_grant_without_open_session_creates_nothing(
+        self, client: AsyncClient, setup_code_linked, async_session
+    ):
+        r1 = await client.post("/api/oidc/token", data={**CODE_GRANT, "code": setup_code_linked})
+        assert r1.status_code == 200
+        r2 = await client.post("/api/oidc/token", data={
+            "grant_type": "refresh_token", "refresh_token": r1.json()["refresh_token"],
+            "client_id": "vikunja", "client_secret": "vike-secret"})
+        assert r2.status_code == 200
+        assert (await async_session.execute(
+            select(UserSession).where(UserSession.logout_at == None))).scalars().all() == []
+        assert (await async_session.execute(select(AppUsageSegment))).scalars().all() == []
+
+    @pytest.mark.asyncio
+    async def test_token_refresh_touches_last_seen(
+        self, client: AsyncClient, setup_code_linked, async_session, test_user, test_app
+    ):
+        session = await start_session(async_session, test_user.id)
+        await touch_app_presence(async_session, session, test_app.slug)
+        seg = (await async_session.execute(select(AppUsageSegment))).scalar_one()
+        seg.last_seen_at = utcnow() - timedelta(minutes=30)
+        await async_session.commit()
+        r1 = await client.post("/api/oidc/token", data={**CODE_GRANT, "code": setup_code_linked})
+        r2 = await client.post("/api/oidc/token", data={
+            "grant_type": "refresh_token", "refresh_token": r1.json()["refresh_token"],
+            "client_id": "vikunja", "client_secret": "vike-secret"})
+        assert r2.status_code == 200
+        assert (utcnow() - (await async_session.get(AppUsageSegment, seg.id)).last_seen_at).total_seconds() < 5
