@@ -118,6 +118,8 @@ globalThis.rateDelta = () => ({ rx_bps: null, tx_bps: null });
     set connSelected(v) { connSelected = v; },
     get connRates() { return connRates; },
     set connRates(v) { connRates = v; },
+    get connCountersError() { return connCountersError; },
+    set connCountersError(v) { connCountersError = v; },
     get connTimer() { return connTimer; },
     connSkeletonHtml: (typeof connSkeletonHtml !== 'undefined') ? connSkeletonHtml : undefined,
     renderConnectionsPanel: (typeof renderConnectionsPanel !== 'undefined') ? renderConnectionsPanel : undefined,
@@ -422,6 +424,46 @@ connRender();
 
     globalThis.setInterval = realSet;
     globalThis.clearInterval = realClear;
+}
+
+// ===== Correctif I-2 de la relecture finale : sources du payload compteurs =====
+// Une source morte (service hôte ou API Docker) s'affiche « non disponible »,
+// jamais un débit fabriqué (« 0 o/s ») ni un « Aucun débit mesuré » mensonger.
+{
+    const prev = {
+        sampled_at: 't0',
+        containers: [{ id: '1', name: 'a-api', app_slug: 'a', rx_bytes: 100, tx_bytes: 100 }],
+        interfaces: [{ name: 'enp6s0', kind: 'physical', rx_bytes: 1000, tx_bytes: 1000 }],
+        sources: { docker: 'ok', host: 'ok' },
+    };
+    const curHostDown = {
+        sampled_at: 't1',
+        containers: [{ id: '1', name: 'a-api', app_slug: 'a', rx_bytes: 200, tx_bytes: 200 }],
+        interfaces: [],
+        sources: { docker: 'ok', host: 'unavailable' },
+    };
+    const r1 = connComputeRates(prev, curHostDown, 2000);
+    assert.equal(r1.hostUnavailable, true, 'I-2 : source hôte marquée indisponible');
+    assert.equal(r1.dockerUnavailable, false, 'I-2 : source Docker saine');
+    assert.equal(r1.lanes.local, null, 'I-2 : aucun débit fabriqué quand la source hôte est morte');
+    t.connMode = 'debits'; t.connState = SNAP; t.connView = 'schema'; t.connRates = r1;
+    connRender();
+    assert.match(els.connKpis.innerHTML, /non disponible/, 'I-2 : tuiles VPN / carte réseau → non disponible');
+    assert.doesNotMatch(els.connKpis.innerHTML, /0 o\/s/, 'I-2 : aucun zéro affiché quand la source hôte est morte');
+
+    const curDockerDown = {
+        sampled_at: 't1',
+        containers: [],
+        interfaces: [{ name: 'enp6s0', kind: 'physical', rx_bytes: 2000, tx_bytes: 2000 }],
+        sources: { docker: 'unavailable', host: 'ok' },
+    };
+    const r2 = connComputeRates(prev, curDockerDown, 2000);
+    assert.equal(r2.dockerUnavailable, true, 'I-2 : source Docker marquée indisponible');
+    t.connRates = r2; connRender();
+    assert.match(els.connTopDebits.innerHTML, /non disponibles/i, 'I-2 : débits applicatifs annoncés non disponibles');
+    assert.doesNotMatch(els.connTopDebits.innerHTML, /Aucun débit mesuré/, 'I-2 : pas de « Aucun débit mesuré » quand la source Docker est morte');
+
+    t.connRates = null; t.connMode = 'connexions';
 }
 
 console.log('OK — test_admin_connections (agrégat, échelle, plafonds, échappement, mentions §7.5, liste paginée, contrat polling) : toutes les assertions passent.');

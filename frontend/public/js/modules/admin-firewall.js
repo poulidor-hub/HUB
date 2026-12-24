@@ -85,6 +85,7 @@ let fwPrevCounters = null; // { at: <Date.now()>, data: <payload cumulé> }
 let fwRates = null;        // { ifaces: {nom: {rx_bps, tx_bps, kind}}, conts: {nom: {rx_bps, tx_bps}} }
 let fwCountersAt = null;
 let fwCountersError = null;
+let fwCountersSources = null;   // sources{docker, host} du dernier relevé (ok | unavailable) — spec §10
 let fwChip = 'all';        // 'all' | 'hub' | 'apps' | 'ateliers'
 let fwQuery = '';          // recherche ports (conteneur, slug, port…)
 let fwPage = 1;            // pagination du tableau des ports
@@ -268,6 +269,7 @@ async function fwFetchCounters() {
         return;
     }
     fwCountersError = null;
+    fwCountersSources = (payload && payload.sources) || null;
     const now = Date.now();
     const prev = fwPrevCounters;
     fwPrevCounters = { at: now, data: payload };
@@ -292,6 +294,7 @@ async function fwTick() {
     if (!fwHost) jobs.push(fwFetchHost());   // bandeau de faits : service hôte
     if (fwTab === 'ports') {
         jobs.push(fwFetchPorts());
+        jobs.push(fwFetchRules());   // bloc « Chaîne NAT de Docker » : alimenté dès cet onglet
     } else {
         jobs.push(fwFetchRules());   // rules / ufw / listen / raw : conteneur VPN
         if (fwTab === 'listen') jobs.push(fwFetchPorts());   // ports publiés à repérer
@@ -480,7 +483,9 @@ function fwPortsBodyHtml() {
                 <span class="fw-muted ms-2">${mappings.length} liaison${mappings.length > 1 ? 's' : ''}</span>
             </div>` : ''}
         `, 'via l’API Docker')}
-        ${fwBlockHtml('Chaîne NAT de Docker', 1, fwPreHtml((fwRules && fwRules.available && fwRules.sections && fwRules.sections.nat_docker) || ''), 'via le conteneur VPN')}
+        ${fwBlockHtml('Chaîne NAT de Docker', 1, (!fwRules || !fwRules.available)
+            ? fwUnavailableHtml('Chaîne NAT de Docker', (fwRules && fwRules.reason) || 'vpn-container-stopped', [FIREWALL_TAB_COMMANDS.ports[1]])
+            : fwPreHtml((fwRules.sections && fwRules.sections.nat_docker) || ''), 'via le conteneur VPN')}
     `;
 }
 
@@ -582,6 +587,10 @@ function fwDebitsBodyHtml() {
     if (!fwRates) {
         return `${commandHtml}<div class="fw-reason">Débits visibles après deux relevés — cadence 2 s.</div>`;
     }
+    // Sources du relevé (spec §3/§10) : une source morte s'affiche « Non disponible », jamais des zéros.
+    const sources = fwCountersSources || {};
+    const hostDown = Boolean(sources.host && sources.host !== 'ok');
+    const dockerDown = Boolean(sources.docker && sources.docker !== 'ok');
     const ifRows = Object.entries(fwRates.ifaces)
         .filter(([, r]) => (r.rx_bps || 0) + (r.tx_bps || 0) > 0)
         .sort((a, b) => ((b[1].rx_bps || 0) + (b[1].tx_bps || 0)) - ((a[1].rx_bps || 0) + (a[1].tx_bps || 0)))
@@ -612,13 +621,13 @@ function fwDebitsBodyHtml() {
         ${fwBlockHtml('Interfaces de l’hôte (débit instantané)', 0, `
             <table class="table table-sm table-striped fw-table mb-1">
                 <thead><tr><th>Interface</th><th>Nature</th><th>Reçu</th><th>Envoyé</th></tr></thead>
-                <tbody>${ifRows || '<tr><td colspan="4" class="text-muted">Aucun débit mesuré.</td></tr>'}</tbody>
+                <tbody>${hostDown ? '<tr><td colspan="4" class="fw-reason">Non disponible — le service hôte ne répond pas (route /interfaces).</td></tr>' : (ifRows || '<tr><td colspan="4" class="text-muted">Aucun débit mesuré.</td></tr>')}</tbody>
             </table>
         `, 'via le service hôte')}
         ${fwBlockHtml('Conteneurs', 0, `
             <table class="table table-sm table-striped fw-table mb-0">
                 <thead><tr><th>Conteneur</th><th>Application</th><th>Reçu</th><th>Envoyé</th></tr></thead>
-                <tbody>${ctRows || '<tr><td colspan="4" class="text-muted">Aucun débit mesuré.</td></tr>'}</tbody>
+                <tbody>${dockerDown ? '<tr><td colspan="4" class="fw-reason">Non disponible — l’API Docker ne répond pas.</td></tr>' : (ctRows || '<tr><td colspan="4" class="text-muted">Aucun débit mesuré.</td></tr>')}</tbody>
             </table>
         `, 'via l’API Docker')}
         <p class="fw-muted mt-2 mb-0">${escapeHtml(fresh)}</p>

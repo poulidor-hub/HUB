@@ -118,6 +118,13 @@ const modulePath = join(here, '..', 'public', 'js', 'modules', 'admin-firewall.j
     set fwHost(v) { fwHost = v; },
     get fwPrevCounters() { return fwPrevCounters; },
     set fwPrevCounters(v) { fwPrevCounters = v; },
+    get fwRates() { return fwRates; },
+    set fwRates(v) { fwRates = v; },
+    get fwCountersError() { return fwCountersError; },
+    set fwCountersError(v) { fwCountersError = v; },
+    get fwCountersSources() { return (typeof fwCountersSources !== 'undefined') ? fwCountersSources : undefined; },
+    set fwCountersSources(v) { if (typeof fwCountersSources !== 'undefined') fwCountersSources = v; },
+    fwTick: (typeof fwTick !== 'undefined') ? fwTick : undefined,
     get fwChip() { return fwChip; },
     set fwChip(v) { fwChip = v; },
     get fwQuery() { return fwQuery; },
@@ -426,6 +433,61 @@ assert.match(els.fwBody.innerHTML, /deux relevés/, 'honnêteté : rien avant de
 
     globalThis.setInterval = realSet;
     globalThis.clearInterval = realClear;
+}
+
+// ===== Correctifs de la relecture finale (I-1, I-2) =====
+// I-1 : sur l'onglet par défaut « Ports exposés », le bloc « Chaîne NAT de Docker » ne doit
+// jamais être un <pre> muet : règles non relevées → « Relevé indisponible » + raison.
+{
+    t.fwTab = 'ports';
+    t.fwRules = null;
+    t.fwHost = { available: true, data: {} };
+    t.fwPorts = { mappings: [], summary: { ports: 0, mappings: 0, all_interfaces: 0, specific_ip: 0 }, hub_ports: {} };
+    fwRender();
+    const html = els.fwBody.innerHTML;
+    assert.match(html, /Chaîne NAT de Docker/, 'I-1 : bloc NAT présent sur l’onglet ports');
+    assert.match(html, /Relevé indisponible/, 'I-1 : règles non relevées → état indisponible verbalisé');
+    assert.doesNotMatch(html, /<pre class="fw-pre"><\/pre>/, 'I-1 : aucun <pre> vide');
+    // et l'onglet ports relève bien les règles (sinon le bloc resterait vide jusqu'au prochain onglet)
+    const fetched = [];
+    globalThis.api = {
+        getFirewallPorts: async () => { fetched.push('ports'); return t.fwPorts; },
+        getFirewallRules: async () => {
+            fetched.push('rules');
+            return { available: true, reason: null, sections: { nat_docker: '-A DOCKER -p tcp --dport 80 -j DNAT' }, facts: {} };
+        },
+        getFirewallHost: async () => { fetched.push('host'); return t.fwHost; },
+        getNetworkCounters: async () => ({ containers: [], interfaces: [], sources: {} }),
+    };
+    t.fwRules = null;
+    await fwTick();
+    assert.ok(fetched.includes('rules'), 'I-1 : l’onglet ports relève aussi les règles (bloc NAT)');
+    assert.ok(t.fwRules && t.fwRules.available, 'I-1 : règles disponibles après le relevé');
+    assert.match(els.fwBody.innerHTML, /-A DOCKER -p tcp --dport 80 -j DNAT/, 'I-1 : bloc NAT alimenté dès le premier relevé');
+}
+
+// I-2 : une source de compteurs morte s'affiche « Non disponible », jamais des zéros mesurés.
+{
+    t.fwTab = 'debits';
+    t.fwCountersError = null;
+    t.fwRates = { ifaces: {}, conts: {} };
+    t.fwCountersSources = { docker: 'ok', host: 'unavailable' };
+    fwRender();
+    const html = els.fwBody.innerHTML;
+    const ifStart = html.indexOf('Interfaces de l’hôte');
+    const ctStart = html.indexOf('Conteneurs', ifStart);
+    const ifBlock = html.slice(ifStart, ctStart);
+    const ctBlock = html.slice(ctStart);
+    assert.match(ifBlock, /Non disponible/, 'I-2 : source hôte morte → Non disponible');
+    assert.doesNotMatch(ifBlock, /Aucun débit mesuré/, 'I-2 : pas de « rien à mesurer » quand la source hôte est morte');
+    assert.doesNotMatch(ctBlock, /Non disponible/, 'I-2 : la source Docker, elle, est saine');
+    t.fwCountersSources = { docker: 'unavailable', host: 'ok' };
+    fwRender();
+    const html2 = els.fwBody.innerHTML;
+    const ctStart2 = html2.indexOf('Conteneurs', html2.indexOf('Interfaces de l’hôte'));
+    assert.match(html2.slice(ctStart2), /Non disponible/, 'I-2 : source Docker morte → Non disponible');
+    t.fwCountersSources = null;
+    t.fwRates = null;
 }
 
 console.log('OK — test_admin_firewall (helpers purs, commandes constantes, dégradé honnête, échappement, sous-onglets, contrat polling) : toutes les assertions passent.');

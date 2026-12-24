@@ -166,11 +166,15 @@ function connComputeRates(prev, cur, dtMs) {
         }
         return { rx, tx };
     };
+    // Sources du relevé (spec §3/§10) : une source morte ne fabrique pas de débit.
+    const sources = (cur && cur.sources) || {};
+    const hostUnavailable = Boolean(sources.host && sources.host !== 'ok');
+    const dockerUnavailable = Boolean(sources.docker && sources.docker !== 'ok');
     const lanes = {
-        vpn: rateDelta(iface(prev, 'wireguard'), iface(cur, 'wireguard'), dtMs),
-        local: rateDelta(iface(prev, 'physical'), iface(cur, 'physical'), dtMs),
+        vpn: hostUnavailable ? null : rateDelta(iface(prev, 'wireguard'), iface(cur, 'wireguard'), dtMs),
+        local: hostUnavailable ? null : rateDelta(iface(prev, 'physical'), iface(cur, 'physical'), dtMs),
     };
-    return { apps, lanes };
+    return { apps, lanes, hostUnavailable, dockerUnavailable };
 }
 
 // ===== Petits helpers d'affichage =====
@@ -402,11 +406,14 @@ function connKpisHtml() {
     const rateMode = connMode === 'debits';
     const laneRate = (r) => (rateMode ? formatRateFr(r ? connRateTotal(r) : null) : null);
     const rates = (connRates && connRates.lanes) || {};
+    // Source hôte morte (service hôte injoignable) : « non disponible », jamais un zéro fabriqué.
+    const hostDown = Boolean(rateMode && connRates && connRates.hostUnavailable);
+    const laneTile = (r) => (hostDown ? 'non disponible' : laneRate(r));
     const tiles = [
         { label: 'En ligne', value: String(agg.online) },
-        { label: 'VPN', value: rateMode ? laneRate(rates.vpn) : String(agg.laneCounts.vpn || 0) },
+        { label: 'VPN', value: rateMode ? laneTile(rates.vpn) : String(agg.laneCounts.vpn || 0) },
         { label: rateMode ? 'carte réseau (LAN et Internet)' : 'Local',
-          value: rateMode ? laneRate(rates.local) : String(agg.laneCounts.local || 0) },
+          value: rateMode ? laneTile(rates.local) : String(agg.laneCounts.local || 0) },
         { label: 'Externe', value: rateMode ? '—' : String(agg.laneCounts.external || 0) },
     ].map(tile => `
         <div class="cx-tile">
@@ -860,6 +867,9 @@ function connTopDebitsHtml() {
     }
     if (!connRates) {
         return '<div class="cx-empty">Débits visibles après deux relevés — cadence 2 s.</div>';
+    }
+    if (connRates.dockerUnavailable) {
+        return '<div class="cx-empty">Débits des applications non disponibles — l’API Docker ne répond pas.</div>';
     }
     const appsIndex = {};
     for (const a of (connState && connState.apps) || []) appsIndex[a.slug] = a;
