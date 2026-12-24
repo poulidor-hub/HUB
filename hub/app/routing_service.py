@@ -390,47 +390,73 @@ class _ReloadCommandError(RuntimeError):
     """La commande de reload a RÉPONDU en échec (fatal, pas de retry)."""
 
 
-def _reload_containers(reloads: list[tuple[str, str]], attempts: int = 4,
-                       delay: float = 5.0, client=None) -> None:
+def _reload_containers(reloads: list[tuple[str, str]],
+                       wait_running_s: float = 60.0,
+                       poll_s: float = 2.0, client=None) -> None:
     """docker exec des reloads — via le proxy socket (chantier A, EXEC=1).
 
-    Au boot du hub, hub-api peut finir son lifespan avant que hub-frontend /
-    hub-dns soient running (409 « is not running » sur exec) : on RETENTE les
-    reloads en attente au lieu de poser une erreur dans le bandeau. Une
-    commande qui répond en échec (code != 0) reste fatale (rollback géré par
-    publish()).
+    Attente par CONDITION sur l'état du conteneur : remplace le budget fixe
+    4 tentatives × 5 s (~20 s), épuisé 4 s AVANT le démarrage de
+    hub-frontend lors de l'incident du 24/12/2026 (hub-api publie dès son
+    lifespan, hub-frontend n'a démarré que 37 s plus tard → « 409 … is not
+    running », rollback et erreur persistée dans le bandeau). Désormais,
+    tant que la deadline (wait_running_s, défaut 60 s) n'est pas passée, on
+    interroge container.status toutes les poll_s secondes : tout statut
+    autre que « running » (created, restarting, exited, paused, dead…), un
+    conteneur absent (course au boot) ou une exception transitoire pendant
+    l'exec (409 juste après le check) est une CONDITION D'ATTENTE (round
+    suivant), PAS un échec immédiat. Une commande qui RÉPOND en échec (code
+    retour ∉ (0, None)) reste FATALE sans retry (_ReloadCommandError —
+    rollback géré par publish()). À l'échéance : RuntimeError actionnable
+    (noms restants, dernier état connu, consigne à l'administrateur).
     """
     import time
 
     client = client or _get_docker_client()
     pending = list(reloads)
-    last_exc: Exception | None = None
-    for _attempt in range(attempts):
+    last_status: dict[str, str] = {}
+    deadline = time.monotonic() + wait_running_s
+    while pending and time.monotonic() < deadline:
         still_pending: list[tuple[str, str]] = []
         for name, cmd in pending:
             try:
                 container = client.containers.get(name)
+                container.reload()
+                status = getattr(container, "status", None)
+                if status:
+                    last_status[name] = status
+                if status != "running":
+                    # created / restarting / exited / paused / dead… : on
+                    # ATTEND la condition « running » (round suivant).
+                    still_pending.append((name, cmd))
+                    continue
                 result = container.exec_run(cmd)
-                code = result[0] if isinstance(result, tuple) else getattr(result, "exit_code", 0)
-                output = result[1] if isinstance(result, tuple) else getattr(result, "output", b"")
-                if code not in (0, None):
-                    shown = output if isinstance(output, str) else output.decode(errors="replace")[:400]
-                    raise _ReloadCommandError(
-                        f"reload {name} (« {cmd} ») a échoué (code {code}) : {shown}"
-                    )
             except _ReloadCommandError:
-                raise
-            except Exception as exc:  # conteneur absent/pas prêt → retry
+                raise  # fatal JAMAIS traité comme transitoire
+            except Exception:
+                # conteneur absent (course au boot) ou 409 « is not running »
+                # juste après le check : transitoire → round suivant.
                 still_pending.append((name, cmd))
-                last_exc = exc
+                continue
+            code = result[0] if isinstance(result, tuple) else getattr(result, "exit_code", 0)
+            output = result[1] if isinstance(result, tuple) else getattr(result, "output", b"")
+            if code not in (0, None):
+                shown = output if isinstance(output, str) else output.decode(errors="replace")[:400]
+                raise _ReloadCommandError(
+                    f"reload {name} (« {cmd} ») a échoué (code {code}) : {shown}"
+                )
         pending = still_pending
-        if not pending:
-            return
-        if _attempt < attempts - 1:
-            time.sleep(delay)
-    raise RuntimeError(
-        f"reloads impossibles après {attempts} tentatives : {last_exc}"
-    )
+        if pending and time.monotonic() < deadline:
+            time.sleep(poll_s)
+    if pending:
+        noms = ", ".join(name for name, _ in pending)
+        etats = ", ".join(
+            last_status.get(name, "inconnu") for name, _ in pending)
+        raise RuntimeError(
+            f"reload {noms} impossible après {wait_running_s:.0f}s "
+            f"(état « {etats} ») — démarrez le conteneur puis relancez "
+            f"la publication"
+        )
 
 
 async def _set_last_error(session, message: str) -> None:
