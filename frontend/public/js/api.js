@@ -13,12 +13,14 @@
  *   2. Échec du refresh, DEUX cas distincts (prédicat pur
  *      isRetryableRefreshFailure) :
  *      - TRANSITOIRE (fetch rejeté TypeError, timeout/AbortError,
- *        status ≥ 500, absence de réponse) → tokens CONSERVÉS, requête(s)
- *        mise(s) en file d'attente (RefreshRequestQueue), retry du refresh
- *        en backoff 2 s → 5 s → 10 s (plafond 30 s, réarmé à chaque
- *        succès) ; au succès du refresh → rejeu des requêtes en attente ;
- *        état doux exposé : flag `api._reconnecting` + événements
- *        `hub:reconnecting` / `hub:reconnected` (aucune UI imposée) ;
+ *        status ≥ 500 ou 429, absence de réponse) → tokens CONSERVÉS,
+ *        requête(s) mise(s) en file d'attente (RefreshRequestQueue),
+ *        retry du refresh en backoff 1 s → 30 s BORNÉ à sept essais de
+ *        refresh au total, file de rejeu BORNÉE à 2 minutes (valeurs du
+ *        contrat du socle, réarmées à chaque succès) ; au succès du
+ *        refresh → rejeu des requêtes en attente ; état doux exposé :
+ *        flag `api._reconnecting` + événements `hub:reconnecting` /
+ *        `hub:reconnected` (aucune UI imposée) ;
  *      - REFUS EXPLICITE du refresh token (401/403 : révoqué/expiré/
  *        invalide) → SEUL cas de déconnexion (clearToken +
  *        hub:sessionExpired, comportement historique inchangé).
@@ -49,10 +51,11 @@ const _shown403Toasts = new Map();
  *        renvoyé par le endpoint de refresh, OU l'erreur levée par fetch
  *        (réseau/timeout), OU null/undefined (absence de réponse).
  * @returns {boolean} true = échec TRANSITOIRE (réseau, timeout, 5xx,
- *          absence de réponse) → tokens conservés + retry du refresh en
- *          backoff ; false = le serveur a répondu explicitement hors 5xx
- *          (401/403 : refresh token révoqué/expiré/invalide → SEUL cas de
- *          déconnexion ; autres 4xx → échec sec, tokens conservés).
+ *          429, absence de réponse) → tokens conservés + retry du
+ *          refresh en backoff ; false = le serveur a répondu
+ *          explicitement hors transitoire (401/403 : refresh token
+ *          révoqué/expiré/invalide → SEUL cas de déconnexion ; autres
+ *          4xx → échec sec, tokens conservés).
  */
 function isRetryableRefreshFailure(statusOrError) {
     // Pas de réponse du tout (fetch jamais résolu, passerelle morte) :
@@ -61,10 +64,12 @@ function isRetryableRefreshFailure(statusOrError) {
     // Erreur JS : fetch rejeté (TypeError réseau), AbortError (timeout),
     // réponse illisible (JSON tronqué) — toujours transitoire.
     if (statusOrError instanceof Error) return true;
-    if (typeof statusOrError === 'number') return statusOrError >= 500;
+    // 429 transitoire (contrat du socle : toute réponse hors 401/403 est
+    // transitoire) — throttling du endpoint de refresh, on retente.
+    if (typeof statusOrError === 'number') return statusOrError >= 500 || statusOrError === 429;
     if (typeof statusOrError === 'string') {
         const n = Number(statusOrError);
-        return Number.isNaN(n) ? true : n >= 500;
+        return Number.isNaN(n) ? true : n >= 500 || n === 429;
     }
     // Forme inconnue : ne JAMAIS déconnecter sur une supposition.
     return true;
@@ -75,20 +80,33 @@ function isRetryableRefreshFailure(statusOrError) {
  * échoué + backoff du retry de refresh. Unité testable sans DOM :
  * l'ordonnanceur (setTimeout) et son annulation sont injectables.
  *
+ * VALEURS DU CONTRAT DU SOCLE (AuthContext.jsx) : backoff 1 s → 2 s →
+ * 4 s → 8 s → 15 s → 30 s sur SEPT essais de refresh au total (l'initial
+ * + six retries programmés), file de rejeu BORNÉE à 2 minutes.
+ *
  * Cycle : add(replayFn) pendant l'indisponibilité → scheduleRetry(refreshFn)
- * arme le backoff (2 s → 5 s → 10 s, plafond 30 s) → au succès du refresh
- * (flush, appelé via HubAPI._onRefreshSucceeded) les requêtes en attente
- * sont REJOUÉES (resolve avec leur résultat, reject avec leur erreur) et
- * le backoff est RÉARMÉ. Un refus définitif du refresh (401/403) →
- * rejectAll : la déconnexion (seul cas du contrat) rejette la file.
+ * arme le backoff → au succès du refresh (flush, appelé via
+ * HubAPI._onRefreshSucceeded) les requêtes en attente sont REJOUÉES
+ * (resolve avec leur résultat, reject avec leur erreur) et le backoff est
+ * RÉARMÉ. Un refus définitif du refresh (401/403) → rejectAll avec
+ * l'erreur canonique (status + endpoint) : la déconnexion (seul cas du
+ * contrat) rejette la file. À la borne des 7 essais → suspension
+ * (onExhausted, tokens conservés, cycle neuf au prochain déclencheur) ;
+ * chaque requête en file est rejetée (transitoire) si l'attente dépasse
+ * 2 minutes.
  */
 class RefreshRequestQueue {
     constructor(options = {}) {
-        this.retryDelays = options.retryDelays || [2000, 5000, 10000, 30000];
+        // Contrat du socle : backoff 1 s → 30 s, 7 essais de refresh au
+        // total (l'initial + six retries), file de rejeu bornée à 2 min.
+        this.retryDelays = options.retryDelays || [1000, 2000, 4000, 8000, 15000, 30000];
         this.maxDelay = options.maxDelay || 30000;
+        this.maxRetries = options.maxRetries || 6;
+        this.queueTimeout = options.queueTimeout || 120000; // 2 min (contrat socle)
+        this.onExhausted = options.onExhausted || null;
         this._schedule = options.schedule || ((fn, ms) => setTimeout(fn, ms));
         this._cancel = options.cancel || (id => clearTimeout(id));
-        this._pending = [];      // { replayFn, resolve, reject }
+        this._pending = [];      // { replayFn, resolve, reject, timer }
         this._timerId = null;
         this._waiting = false;   // un retry de refresh est programmé
         this._attempt = 0;       // échecs consécutifs (index du backoff)
@@ -109,22 +127,39 @@ class RefreshRequestQueue {
 
     /**
      * Met une requête en attente ; la promesse résoudra avec le résultat du
-     * rejeu (refresh réussi) ou rejettera (session définitivement perdue).
+     * rejeu (refresh réussi) ou rejettera (session définitivement perdue,
+     * ou borne d'attente de 2 min dépassée — rejet TRANSITOIRE).
      * @param {() => Promise<any>} replayFn - rejoue la requête complète.
      */
     add(replayFn) {
         return new Promise((resolve, reject) => {
-            this._pending.push({ replayFn, resolve, reject });
+            const entry = { replayFn, resolve, reject, timer: null };
+            // Borne du contrat socle : une requête n'attend la reconnexion
+            // que 2 minutes — au-delà elle est rejetée (TRANSITOIRE, les
+            // appelants gardent la main) pour ne jamais accumuler une file
+            // infinie.
+            entry.timer = this._schedule(() => {
+                const idx = this._pending.indexOf(entry);
+                if (idx !== -1) this._pending.splice(idx, 1);
+                const err = new Error('Hub injoignable — requête abandonnée après 2 min d\'attente de reconnexion');
+                err.transient = true;
+                reject(err);
+            }, this.queueTimeout);
+            this._pending.push(entry);
         });
     }
 
     /**
      * Programme le prochain essai de refresh avec backoff. refreshFn doit
-     * résoudre avec un outcome { ok, retryable } (HubAPI._performRefresh).
+     * résoudre avec un outcome { ok, retryable, definitive?, status?,
+     * error? } (HubAPI._performRefreshForRetryQueue). Un cycle suspendu
+     * (borne des 7 essais atteinte) est ré-armé COMPLET par un nouveau
+     * déclencheur (« retry au prochain déclencheur », contrat socle).
      * @returns {number} le délai appliqué (ms).
      */
     scheduleRetry(refreshFn) {
         this._cancel(this._timerId);
+        if (this._attempt >= this.maxRetries) this._attempt = 0;
         const delay = this.nextDelay;
         this._attempt += 1;
         this._waiting = true;
@@ -142,12 +177,30 @@ class RefreshRequestQueue {
                 return;
             }
             if (!outcome || outcome.retryable !== false) {
-                // Toujours transitoire : maillon suivant du backoff.
+                // Toujours transitoire : maillon suivant du backoff — SAUF
+                // si la borne du contrat est atteinte (7 essais de refresh
+                // au total) : suspension, tokens conservés, les requêtes en
+                // file restent à leur borne propre (2 min) ; un prochain
+                // déclencheur ré-armera un cycle neuf.
+                if (this._attempt >= this.maxRetries) {
+                    this._waiting = false;
+                    if (typeof this.onExhausted === 'function') this.onExhausted();
+                    return;
+                }
                 this.scheduleRetry(refreshFn);
             } else {
-                // Refus définitif (401/403) : la déconnexion a rejeté la
-                // file ; filet de sécurité si elle n'était pas vide.
-                this.rejectAll(new Error('Session expirée'));
+                // Refus définitif (401/403) : la déconnexion canonique
+                // (HubAPI._expireSession, via _performRefreshForRetryQueue)
+                // a déjà rejeté la file avec l'erreur canonique (status +
+                // endpoint) ; filet de sécurité — rejeter le reste avec
+                // cette même erreur.
+                const err = (outcome && outcome.error) || new Error('Session expirée');
+                if (err.status === undefined) {
+                    err.status = outcome && outcome.status !== undefined ? outcome.status : 401;
+                }
+                if (!err.endpoint) err.endpoint = 'refresh';
+                if (!err.detail) err.detail = 'Session expirée';
+                this.rejectAll(err);
             }
         }, delay);
         return delay;
@@ -155,8 +208,8 @@ class RefreshRequestQueue {
 
     /**
      * Rejoue TOUTES les requêtes en attente (en parallèle, pas de
-     * head-of-line blocking) et RÉARME le backoff (contrat : réarmé à
-     * chaque succès du refresh).
+     * head-of-line blocking), annule leur borne d'attente et RÉARME le
+     * backoff (contrat : réarmé à chaque succès du refresh).
      * @returns {number} le nombre de requêtes rejouées.
      */
     flush() {
@@ -167,6 +220,7 @@ class RefreshRequestQueue {
         const pending = this._pending.splice(0);
         this.lastReplayed = pending.length;
         for (const p of pending) {
+            if (p.timer) this._cancel(p.timer);   // borne de 2 min annulée
             Promise.resolve().then(p.replayFn).then(p.resolve, p.reject);
         }
         return pending.length;
@@ -179,7 +233,10 @@ class RefreshRequestQueue {
         this._waiting = false;
         this._attempt = 0;
         const pending = this._pending.splice(0);
-        for (const p of pending) p.reject(err);
+        for (const p of pending) {
+            if (p.timer) this._cancel(p.timer);   // borne de 2 min annulée
+            p.reject(err);
+        }
         return pending.length;
     }
 }
@@ -196,7 +253,12 @@ class HubAPI {
         // cours (état doux, événements hub:reconnecting/hub:reconnected) et
         // requêtes en attente de rejeu après un refresh transitoirement échoué.
         this._reconnecting = false;
-        this._replayQueue = new RefreshRequestQueue();
+        this._replayQueue = new RefreshRequestQueue({
+            // Borne du contrat atteinte (7 essais de refresh) : suspension —
+            // l'état doux s'éteint, les tokens sont conservés (contrat
+            // d'en-tête : un échec RÉSEAU ne déconnecte JAMAIS).
+            onExhausted: () => this._onRefreshAttemptsExhausted(),
+        });
         
         // Si on a un token, parser son expiration et planifier le refresh
         if (this.token) {
@@ -456,9 +518,16 @@ class HubAPI {
                     if (response.status === 401 || response.status === 403) {
                         // REFUS EXPLICITE du refresh token (révoqué/expiré/
                         // invalide) — le SEUL cas de déconnexion (contrat).
-                        console.warn('Refresh token refusé (' + response.status + '), suppression');
+                        // Journal VÉRIDIQUE : seul le 401 efface le refresh
+                        // token à ce stade ; sur 403 les jetons sont
+                        // conservés ici et la déconnexion canonique
+                        // (_expireSession, appliquée par les appelants sur
+                        // un outcome definitive) effacera les deux.
                         if (response.status === 401) {
+                            console.warn('Refresh token refusé (401), suppression du refresh token');
                             this.setRefreshToken(null);
+                        } else {
+                            console.warn('Refresh token refusé (403), jetons conservés à ce stade — la déconnexion (_expireSession) les effacera');
                         }
                         return { ok: false, retryable: false, definitive: true, status: response.status };
                     }
@@ -565,14 +634,54 @@ class HubAPI {
     }
 
     /**
+     * Refresh pour le retry PROGRAMMÉ de la file : au refus définitif
+     * (401/403), applique la déconnexion canonique (_expireSession) au lieu
+     * d'un simple rejet muet de la file — tokens effacés + hub:sessionExpired
+     * émis + file rejetée avec l'erreur canonique (contrat : le refus du
+     * refresh est LE SEUL cas de déconnexion, quel que soit le chemin).
+     */
+    _performRefreshForRetryQueue() {
+        return this._performRefresh().then((outcome) => {
+            if (outcome && outcome.definitive) {
+                let expired = null;
+                try {
+                    this._expireSession('refresh');   // rejette la file + jette
+                } catch (err) {
+                    expired = err;
+                }
+                return {
+                    ok: false,
+                    retryable: false,
+                    definitive: true,
+                    status: outcome.status !== undefined ? outcome.status : null,
+                    error: expired || this._sessionExpiredError('refresh'),
+                };
+            }
+            return outcome;
+        });
+    }
+
+    /**
+     * Borne du contrat atteinte (7 essais de refresh) : suspension — tokens
+     * conservés, état doux éteint ; les requêtes en file restent à leur
+     * borne propre (2 min). Un prochain 401 ré-armera un cycle neuf.
+     */
+    _onRefreshAttemptsExhausted() {
+        console.warn('Refresh suspendu après 7 essais (tokens conservés, retry au prochain déclencheur)');
+        this._reconnecting = false;
+    }
+
+    /**
      * Met la requête en file d'attente (promesse résolue au rejeu qui suit
      * le succès du refresh) et arme le retry du refresh en backoff si
-     * aucun n'est déjà programmé (pas de tempête).
+     * aucun n'est déjà programmé (pas de tempête). Le retry est routé par
+     * _performRefreshForRetryQueue : un refus définitif (401/403) au retry
+     * déclenche la déconnexion canonique (contrat d'en-tête).
      */
     _enqueuePendingRequest(endpoint, options) {
         this._dispatchReconnecting();
         if (!this._replayQueue.waiting) {
-            this._replayQueue.scheduleRetry(() => this._performRefresh());
+            this._replayQueue.scheduleRetry(() => this._performRefreshForRetryQueue());
         }
         return this._replayQueue.add(() => this.request(endpoint, options));
     }
