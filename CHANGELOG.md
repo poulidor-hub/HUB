@@ -1,3 +1,41 @@
+## [3.160.0] - 24 décembre 2026
+
+### 📣 Pour les utilisateurs
+- **Ajouté** : dans Administration → « Accès & routage », deux nouveaux outils —
+  **Firewall** (état réel du pare-feu de l'hôte : règles iptables lues via le conteneur VPN,
+  ufw, ports publiés par Docker, écoutes, débits instantanés — vue en lecture seule, avec la
+  commande CLI équivalente affichée à chaque bloc) et **Connexions** (schéma live des
+  connexions au Hub par canal — VPN, réseau local, externe — et par application, avec une
+  lecture « Débits » en temps réel).
+- **Ajouté** : détection des sessions sans preuve de présence — une application est
+  considérée quittée 20 minutes après son dernier échange avec le Hub si elle n'ouvre pas de
+  flux temps réel (applications SSO tierces comprises).
+- **Amélioré** : « Accès & routage » — titre affiché une seule fois, bandeau d'état réservé
+  aux onglets de routage, icônes unifiées sur le sprite Lucide.
+
+### ⚡ Vues admin « Connexions » et « Firewall » (chantier accès)
+- Outil « Accès & routage » : cinq sous-onglets (Applications · Services tiers · Ports ·
+  Firewall · Connexions) ; titre unique ; bandeau d'état réservé au routage ; icônes
+  unifiées sur le sprite Lucide ; polling avec arrêt à la sortie de vue et pause onglet
+  caché.
+- Correction de présence : colonne `last_seen_at` sur `app_usage_segments` (migration 081),
+  fermeture raison « idle » des segments sans preuve (`close_idle_app_segments`), preuves
+  OIDC sur token/userinfo (`touch_app_presence_for_user` sans création de session),
+  rafraîchissement de tous les couples (utilisateur, application) vivants par le balayage.
+- Cinq routes admin en lecture seule : `GET /api/admin/connections` (sessions ouvertes,
+  segments, peers VPN, classement par canal avec repli /24 du `hub_host`),
+  `/api/admin/network/counters` (compteurs cumulés Docker one-shot + interfaces du service
+  hôte), `/api/admin/firewall/ports` (DNAT publiés et liaisons), `/api/admin/firewall/rules`
+  (règles iptables lues via le conteneur VPN), `/api/admin/firewall/host` (unités systemd,
+  ufw, faits noyau). Toute source indisponible répond 200 « indisponible », jamais 5xx.
+- Sécurité : lecture seule absolue (liste fixe de dix commandes de lecture dans le conteneur
+  VPN, sans argument libre) ; routes admin uniquement ; sorties brutes échappées ; commandes
+  copiées constantes.
+- Tests : 34 tests Node autonomes + ~110 tests backend ciblés ; suite complète 3026 passed ;
+  cycle Docker isolé (migration 081 sur PostgreSQL, 2881 passed en conteneur).
+
+---
+
 ## [3.159.1] - 24 décembre 2026
 
 
