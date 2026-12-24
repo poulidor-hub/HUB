@@ -9,18 +9,17 @@
  *   wildcard PKI, IP serveur (éditable), dernière erreur de publication.
  * - Onglet Applications : liste compacte + panneau de détail (URL canonique,
  *   nom de routage éditable, statuts, fallback ports lecture seule, actions).
- * - Onglet Services tiers : liste + ajout/édition/suppression.
- * - Onglet Ports : lecture seule + libération d'orphelins (transition).
- * - Onglets Firewall / Connexions : contenu délégué à admin-firewall.js et
- *   admin-connections.js (Tasks 13-14) — le bandeau d'état et l'écran
- *   « non configuré » ne concernent que les trois onglets de routage, les
- *   cinq pilules restent rendues sans zone configurée.
  * - Publication AUTOMATIQUE : aucun bouton « propager » — toute modification
  *   est publiée immédiatement dans la zone. Temps réel (Task 3 plan temps
  *   réel) : le poll 5 s est SUPPRIMÉ — chaque mutation/publication émet
  *   `routing_updated` (broadcast) et ce module refetch via le bus HubEvents.
  *   Fallbacks : refetch à l'ouverture de la vue (loadAdminHubTool) et après
  *   chaque action locale.
+ * - Onglet Services tiers : liste + ajout/édition/suppression.
+ * - Onglet Ports : lecture seule + libération d'orphelins (transition).
+ * - Firewall / Connexions : déplacés dans la catégorie hub « Sécurité »
+ *   (admin-security.js, plan 2026-12-24-admin-securite) — le routage ne
+ *   délègue plus rien : trois onglets, aucun polling.
  *
  * Icônes : sprite Lucide uniquement (hubIcon, admin-hub.js) — ni emojis ni
  * classes Bootstrap Icons.
@@ -32,13 +31,14 @@ let routingState = null;
 let routingSelectedSlug = null;
 let routingActiveSubTab = 'apps';
 
-// Cinq sous-onglets de l'outil : les trois onglets du routage par noms plus
-// les deux outils délégués à leurs modules dédiés (Tasks 13-14).
-const ROUTING_SUB_TABS = ['apps', 'services', 'ports', 'firewall', 'connections'];
+// Trois sous-onglets, tous de routage par noms — Firewall et Connexions
+// vivent désormais dans la catégorie hub « Sécurité » (admin-security.js,
+// plan 2026-12-24-admin-securite, Task 3).
+const ROUTING_SUB_TABS = ['apps', 'services', 'ports'];
 
 // Vrai pour les onglets qui dépendent de la zone : seuls ceux-ci affichent le
-// bandeau d'état et l'écran « non configuré » — firewall/connections restent
-// accessibles même sans zone configurée.
+// bandeau d'état et l'écran « non configuré ». (Tous les sous-onglets du
+// routage y répondent depuis que Firewall/Connexions sont sortis de la vue.)
 function isRoutingTab(key) {
     return key === 'apps' || key === 'services' || key === 'ports';
 }
@@ -119,8 +119,6 @@ function renderRoutingSubTabs() {
         apps: 'Applications',
         services: `Services tiers (${(s.services || []).length})`,
         ports: 'Ports — lecture seule',
-        firewall: 'Firewall',
-        connections: 'Connexions',
     };
     return `
         <div class="d-flex justify-content-between align-items-center mb-3">
@@ -142,28 +140,10 @@ function renderRoutingAdmin() {
 
     const s = routingState;
 
-    // Firewall / Connexions : contenu délégué aux modules dédiés (Tasks
-    // 13-14). Ni le bandeau d'état ni l'écran « non configuré » ne
-    // s'appliquent — les cinq pilules restent rendues sans zone configurée.
-    // Fonctions pas encore définies ici : gardes typeof obligatoires.
-    if (!isRoutingTab(routingActiveSubTab)) {
-        container.innerHTML = `
-            ${renderRoutingSubTabs()}
-            <div id="routingSubContent"></div>
-        `;
-        const dedicated = document.getElementById('routingSubContent');
-        if (routingActiveSubTab === 'firewall') {
-            if (typeof renderFirewallPanel === 'function') renderFirewallPanel(dedicated);
-        } else if (typeof renderConnectionsPanel === 'function') {
-            renderConnectionsPanel(dedicated);
-        }
-        return;
-    }
-
     if (!s.configured) {
-        // Les cinq pilules restent rendues sans zone (firewall/connections
-        // compris, spec §13) : la carte « non configuré » passe sous les
-        // pilules, le bandeau d'état reste réservé au routage configuré.
+        // Les trois pilules restent rendues sans zone : la carte « non
+        // configuré » passe sous les pilules, le bandeau d'état reste
+        // réservé au routage configuré.
         container.innerHTML = `
             ${renderRoutingSubTabs()}
             ${renderRoutingNotConfigured()}
@@ -480,11 +460,9 @@ function routingOpenApp(button) {
 }
 
 function routingSubTab(button) {
-    // Onglet dédié quitté : arrêt de son polling — le démarrage est fait par
-    // le render…Panel du module dédié (Tasks 13-14, fonctions pas encore
-    // définies ici : gardes typeof obligatoires).
-    if (routingActiveSubTab === 'firewall' && typeof stopFirewallPolling === 'function') stopFirewallPolling();
-    if (routingActiveSubTab === 'connections' && typeof stopConnectionsPolling === 'function') stopConnectionsPolling();
+    // Plus aucun polling côté routage (temps réel — sse:routing_updated,
+    // Firewall/Connexions partis dans la catégorie « Sécurité ») : le simple
+    // re-render suffit, sans arrêt de minute.
     routingActiveSubTab = button.dataset.subtab;
     renderRoutingAdmin();
     if (routingActiveSubTab === 'ports') loadRoutingPortsReadOnly();

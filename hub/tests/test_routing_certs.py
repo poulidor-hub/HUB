@@ -187,6 +187,10 @@ def fake_docker(monkeypatch):
                 return 0, b""
 
             container.exec_run = exec_run
+            # Contrat _reload_containers (attente par condition sur l'état,
+            # cf. test_routing_reload) : conteneur « running » + reload() no-op.
+            container.status = "running"
+            container.reload = lambda: None
             return container
 
     class FakeClient:
