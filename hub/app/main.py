@@ -31,6 +31,7 @@ from app.config import get_settings, build_cors_config, get_instance_id
 from app.routes import auth, users, apps, service_accounts, audit, docs, events, app_backups, profiles, apps_health, messages, account_requests, snapshots, vpn, oidc, github_catalog, hub_restore, tags, user_groups, app_groups, workshop, jwt_keys, app_certs, pki_ca, admin_backup, atelier, vault, updates
 from app.routes import settings as settings_routes
 from app.routes import network as network_routes
+from app.routes import connections
 from app.routes import app_recreate
 from app.routes import routing as routing_routes
 from app.routes import app_socle_check
@@ -1114,6 +1115,7 @@ app.include_router(messages.router)
 app.include_router(account_requests.router)
 app.include_router(settings_routes.router)
 app.include_router(network_routes.router)
+app.include_router(connections.router)
 app.include_router(app_recreate.router)
 app.include_router(app_socle_check.router)
 app.include_router(vpn.router)
