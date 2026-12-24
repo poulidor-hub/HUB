@@ -20,6 +20,7 @@ from app.auth import get_current_admin, get_settings
 from app.docker_meta import container_app_slug, list_running_containers
 from app.host_firewall import published_ports, read_rules
 from app.models import User
+from app.routes.updates import proxy_host_tolerant
 from app.routes.vpn import exec_in_wireguard
 
 router = APIRouter(prefix="/api/admin/firewall", tags=["firewall"])
@@ -77,3 +78,19 @@ async def get_firewall_rules(_: User = Depends(get_current_admin)):
             "sections": {},
             "facts": {"ip_forward": None, "kernel": None, "iptables_version": None},
         }
+
+
+@router.get("/host")
+async def get_firewall_host(_: User = Depends(get_current_admin)):
+    """État de l'hôte via le service hôte non privilégié (§8 « Firewall »).
+
+    Proxy GET ``/host-state`` tolérant (``proxy_host_tolerant`` — ne lève
+    jamais) : la valeur est renvoyée telle quelle, succès
+    ``{available: True, reason: None, data: {...}}`` ou échec traduit en
+    200 ``{available: False, reason, data: None}`` (``unreachable`` /
+    ``token-missing`` / ``host-error`` — un 502 d'un service hôte ancien
+    ou d'une réponse invalide est déjà verbalisé côté proxy). Unités
+    systemd, services et binaires : information de cockpit, le front
+    dégrade sur ``available: False``.
+    """
+    return await proxy_host_tolerant("/host-state")
