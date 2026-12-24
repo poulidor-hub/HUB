@@ -1,3 +1,31 @@
+## [3.161.1] - 24 décembre 2026
+
+### ⚡ Reloads routing : skip des conteneurs non running (boot à froid)
+
+- `_reload_containers` n'exécute le reload QUE sur un conteneur **running** :
+  un conteneur absent ou non running (created / restarting / exited / paused /
+  dead) est skip avec un INFO — publication en succès, sans rollback ni
+  bandeau d'erreur, la configuration (hub.hosts dnsmasq, vhosts nginx) étant
+  lue par ces services à leur démarrage.
+- **Motif** : au boot à froid, `hub-frontend` a un depends_on
+  « hub-api : service_healthy » et n'est jamais running pendant le lifespan de
+  hub-api — la 3.161.0 (attente par condition, deadline 60 s) échouait donc
+  structurellement à chaque boot (état « created »), après le 409 du budget
+  fixe 4×5 s des versions précédentes ; l'erreur restait persistée dans le
+  bandeau (`routing_last_error`).
+- Une exception **transitoire** pendant l'exec d'un conteneur qui reste
+  running (409 juste après le check, hiccup du proxy socket) est retentée
+  dans la limite de 10 s (re-check du statut à chaque round : skip s'il a
+  quitté running) ; à échéance, RuntimeError actionnable.
+  `_ReloadCommandError` (code retour ≠ 0) reste **fatale** sans retry
+  (rollback `publish()` inchangé).
+- **Tests** : `test_routing_reload.py` réécrit — 8 cas (running, fatal sans
+  retry, skip created/exited/absent, 409 transitoire puis succès, 409 puis
+  arrêt → skip, épuisement transitoire en marche) ; suite complète
+  3031 passed / 1 skipped.
+
+---
+
 ## [3.161.0] - 24 décembre 2026
 
 ### ⚡ Catégorie admin « Sécurité » + publication routing résiliente
