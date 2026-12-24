@@ -30,7 +30,9 @@
  * routingSubTab / leaveAdminHubView.
  *
  * Sécurité : TOUTES les sorties brutes (iptables, ss, ufw) et les noms de
- * conteneurs/IP passent par escapeHtml avant innerHTML ; les commandes
+ * conteneurs/IP passent par escapeHtml avant innerHTML, et toute valeur
+ * placée ENTRE les guillemets d'un attribut par escapeAttr (convention
+ * utils.js:73-88) ; les commandes
  * copiées viennent de FIREWALL_TAB_COMMANDS (constantes), jamais d'une
  * donnée reçue. Aucune écriture : aucune commande exécutée depuis ici.
  * Aucune animation ni transition ; pas de zone de défilement interne
@@ -333,7 +335,7 @@ function fwSkeletonHtml() {
         <div id="fwFacts" class="fw-facts"></div>
         <div id="fwPortsTools" class="d-none fw-portstools">
             <input id="fwSearchInput" type="search" class="form-control form-control-sm fw-search"
-                   placeholder="Conteneur, slug, port…" value="${escapeHtml(fwQuery)}"
+                   placeholder="Conteneur, slug, port…" value="${escapeAttr(fwQuery)}"
                    data-action="fwSearch" data-args="$el">
             <div id="fwChips" class="fw-chips"></div>
         </div>
@@ -341,7 +343,8 @@ function fwSkeletonHtml() {
     `;
 }
 
-// ===== Rendu (chaînes réécrites, tout dynamique passé par escapeHtml) =====
+// ===== Rendu (chaînes réécrites ; escapeHtml pour le texte, escapeAttr
+// pour tout ce qui est placé entre guillemets d'un attribut) =====
 
 function fwRender() {
     const tabs = document.getElementById('fwTabs');

@@ -24,7 +24,10 @@
  * « canal selon l'adresse au moment de la connexion », départ à idle_minutes
  * — lu du relevé), la fraîcheur « relevé il y a N s », une personne sans
  * application porte la mention « Hub », un peer sans session « VPN seul »,
- * les sites externes sont « routé, usage non enregistré ».
+ * les sites externes sont « routé, usage non enregistré ». État dégradé
+ * (§13) : hub_host non IPv4 (local_network_known: false) → canal Local
+ * « non disponible » et sessions rangées en Externe avec la mention
+ * « réseau local inconnu ».
  *
  * Contrat de délégation (revue T12) : renderConnectionsPanel peut être
  * appelé sans passer par routingSubTab (bouton « Actualiser », SSE) — il
@@ -33,7 +36,9 @@
  * L'arrêt sur sortie de vue est fait par routingSubTab / leaveAdminHubView.
  *
  * Sécurité : toutes les valeurs dynamiques (noms d'utilisateurs, conteneurs,
- * IP, messages) passent par escapeHtml avant innerHTML. Aucune animation ni
+ * IP, messages) passent par escapeHtml avant innerHTML ; toute valeur placée
+ * ENTRE les guillemets d'un attribut (value=, data-arg1=…) passe par
+ * escapeAttr (convention utils.js:73-88). Aucune animation ni
  * transition : le SVG est une chaîne réécrite à chaque relevé (charte perf).
  * Pas de zone de défilement interne : la vue Liste est paginée.
  *
@@ -324,7 +329,7 @@ function connSkeletonHtml() {
             <div id="connMode"></div>
             <div id="connView"></div>
             <input id="connSearchInput" type="search" class="form-control form-control-sm cx-search"
-                   placeholder="Personne ou application…" value="${escapeHtml(connQuery)}"
+                   placeholder="Personne ou application…" value="${escapeAttr(connQuery)}"
                    data-action="connSearch" data-args="$el">
         </div>
         <div id="connKpis"></div>
@@ -335,7 +340,8 @@ function connSkeletonHtml() {
     `;
 }
 
-// ===== Rendu (chaînes réécrites, tout dynamique passé par escapeHtml) =====
+// ===== Rendu (chaînes réécrites ; escapeHtml pour le texte, escapeAttr
+// pour tout ce qui est placé entre guillemets d'un attribut) =====
 
 function connRender() {
     const mode = document.getElementById('connMode');
@@ -505,6 +511,23 @@ function connSchemaApps(agg, rateMode) {
     return rows;   // plafond appliqué au rendu (connVisibleApps) pour compter le « + n autres »
 }
 
+/** Intitulé d'état dégradé d'un canal (spec §13) : le canal Local sans réseau
+ *  connu (hub_host non IPv4, local_network_known: false) est « non
+ *  disponible » ; « indisponible » est réservé au conteneur VPN arrêté. */
+function connLaneStateText(lane) {
+    if (lane.state === 'disabled') return 'désactivé';
+    if (lane.state !== 'unavailable') return '';
+    return lane.key === 'local' ? 'non disponible' : 'indisponible';
+}
+
+/** Mention spec §13 : quand le réseau local est inconnu, les sessions non
+ *  VPN sont rangées en Externe — le canal Externe porte la mention
+ *  « réseau local inconnu » (carte du schéma et lignes de la vue Liste). */
+function connLocalUnknown(lane) {
+    return lane.key === 'external'
+        && connState && connState.local_network_known === false;
+}
+
 function connLaneCardSvg(entry, k, rateMode) {
     const g = CONN_GEO;
     const lane = entry.lane;
@@ -512,14 +535,17 @@ function connLaneCardSvg(entry, k, rateMode) {
     const key = lane.key;
     // §7.3 : en lecture Débits, le canal Local s'intitule « carte réseau (LAN et Internet) ».
     const title = (rateMode && key === 'local') ? 'carte réseau (LAN et Internet)' : (lane.label || key);
-    const stateText = lane.state === 'disabled' ? 'désactivé'
-        : lane.state === 'unavailable' ? 'indisponible' : '';
+    const stateText = connLaneStateText(lane);
+    // §13 : sessions rangées en Externe quand le réseau local est inconnu.
+    const unknownNote = connLocalUnknown(lane)
+        ? `<text x="${g.cardX + g.cardW - 12}" y="${y0 + 22}" text-anchor="end" class="cx-state-warn">réseau local inconnu</text>`
+        : '';
     const visible = connVisibleUsers(entry.users, CONN_LANE_CAP);
     const rows = visible.shown.map((user, i) => {
         const ty = y0 + 42 + i * 13;
         const mention = user.vpn_only ? 'VPN seul' : ((user.apps || []).length === 0 ? 'Hub' : '');
         const dim = connDim('user', String(user.user_id));
-        return `<g class="cx-hit" data-action="connSelect" data-arg1="user:${escapeHtml(String(user.user_id))}" opacity="${dim}">
+        return `<g class="cx-hit" data-action="connSelect" data-arg1="user:${escapeAttr(String(user.user_id))}" opacity="${dim}">
             <text x="${g.cardX + 12}" y="${ty}" class="cx-user">${escapeHtml(user.username || '—')}</text>
             <text x="${g.cardX + 128}" y="${ty}" class="cx-user-meta">${escapeHtml(user.device || user.ip || '—')}</text>
             ${mention ? `<text x="${g.cardX + g.cardW - 12}" y="${ty}" text-anchor="end" class="cx-mention-badge">${mention}</text>` : ''}
@@ -528,10 +554,11 @@ function connLaneCardSvg(entry, k, rateMode) {
     const more = visible.more > 0
         ? `<text x="${g.cardX + 12}" y="${y0 + 42 + visible.shown.length * 13}" class="cx-more">+ ${visible.more} autre${visible.more > 1 ? 's' : ''} — voyez la vue Liste</text>`
         : (entry.users.length === 0 ? `<text x="${g.cardX + 12}" y="${y0 + 46}" class="cx-more">aucune personne</text>` : '');
-    return `<g class="cx-hit" data-action="connSelect" data-arg1="lane:${escapeHtml(key)}">
+    return `<g class="cx-hit" data-action="connSelect" data-arg1="lane:${escapeAttr(key)}">
         <rect x="${g.cardX}" y="${y0}" width="${g.cardW}" height="${g.cardH}" rx="10" class="cx-card"/>
         <text x="${g.cardX + 12}" y="${y0 + 22}" class="cx-card-title cx-title-${escapeHtml(key)}">${escapeHtml(title)}</text>
         ${stateText ? `<text x="${g.cardX + g.cardW - 12}" y="${y0 + 22}" text-anchor="end" class="cx-state-warn">${stateText}</text>` : ''}
+        ${unknownNote}
         ${rows}
         ${more}
     </g>`;
@@ -556,7 +583,7 @@ function connAppsColumnSvg(appVisible) {
         const meta = appsIndex[row.slug] || {};
         const y = g.appsTop + i * g.appsStep;
         const badge = meta.is_workshop ? `<text x="${g.appsX + g.appsW - 10}" y="${y + 17}" text-anchor="end" class="cx-mention-badge">atelier</text>` : '';
-        return `<g class="cx-hit" data-action="connSelect" data-arg1="app:${escapeHtml(row.slug)}" opacity="${connDim('app', row.slug)}">
+        return `<g class="cx-hit" data-action="connSelect" data-arg1="app:${escapeAttr(row.slug)}" opacity="${connDim('app', row.slug)}">
             <rect x="${g.appsX}" y="${y}" width="${g.appsW}" height="26" rx="7" class="cx-app"/>
             <text x="${g.appsX + 10}" y="${y + 17}" class="cx-app-name">${escapeHtml(meta.name || row.slug)}</text>
             ${badge}
@@ -575,7 +602,7 @@ function connServicesBoxSvg() {
     const visible = connVisibleApps(services, 3);
     const names = visible.shown.map((s, i) => {
         const ty = g.svcY + 38 + i * 14;
-        return `<g class="cx-hit" data-action="connSelect" data-arg1="svc:${escapeHtml(s.name || s.dns_name || '')}">
+        return `<g class="cx-hit" data-action="connSelect" data-arg1="svc:${escapeAttr(s.name || s.dns_name || '')}">
             <text x="${g.appsX + 12}" y="${ty}" class="cx-svc-name">${escapeHtml(s.name || s.dns_name || '—')}</text>
         </g>`;
     }).join('');
@@ -682,7 +709,7 @@ function connDetailLane(key) {
     const more = visible.more > 0 ? `<p class="cx-mention">+ ${visible.more} autre${visible.more > 1 ? 's' : ''} — la vue Liste les détaille.</p>` : '';
     return `
         <div class="cx-detail">
-            <h6 class="mb-2">Canal ${escapeHtml(entry.label || key)}${entry.state !== 'ok' ? ` — <span class="text-muted">${entry.state === 'disabled' ? 'désactivé' : 'indisponible'}</span>` : ''}</h6>
+            <h6 class="mb-2">Canal ${escapeHtml(entry.label || key)}${entry.state !== 'ok' ? ` — <span class="text-muted">${connLaneStateText(entry)}</span>` : ''}</h6>
             <table class="table table-sm table-striped mb-2">
                 <thead><tr><th>Personne</th><th>Appareil</th><th>Adresse IP</th><th>Applications</th></tr></thead>
                 <tbody>${rows || '<tr><td colspan="4" class="text-muted">aucune personne</td></tr>'}</tbody>
@@ -782,7 +809,8 @@ function connListeHtml() {
     const slice = rows.slice((connPage - 1) * CONN_LIST_PAGE, connPage * CONN_LIST_PAGE);
     const trs = slice.map(({ lane, user }) => `
         <tr data-cx-row>
-            <td>${escapeHtml(lane.label || lane.key)}</td>
+            <td>${escapeHtml(lane.label || lane.key)}${connLocalUnknown(lane)
+                ? ' <span class="text-warning">réseau local inconnu</span>' : ''}</td>
             <td>${escapeHtml(user.username || '—')}</td>
             <td>${escapeHtml(user.device || '—')}</td>
             <td>${escapeHtml(user.ip || '—')}</td>

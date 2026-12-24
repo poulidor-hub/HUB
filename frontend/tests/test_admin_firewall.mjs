@@ -123,6 +123,7 @@ const modulePath = join(here, '..', 'public', 'js', 'modules', 'admin-firewall.j
     get fwQuery() { return fwQuery; },
     set fwQuery(v) { fwQuery = v; },
     get fwTimer() { return fwTimer; },
+    fwSkeletonHtml: (typeof fwSkeletonHtml !== 'undefined') ? fwSkeletonHtml : undefined,
     renderFirewallPanel: (typeof renderFirewallPanel !== 'undefined') ? renderFirewallPanel : undefined,
     fwRender: (typeof fwRender !== 'undefined') ? fwRender : undefined,
     startFirewallPolling: (typeof startFirewallPolling !== 'undefined') ? startFirewallPolling : undefined,
@@ -235,6 +236,21 @@ t.fwRules = { available: true, reason: null, sections: { docker_user: '<b>x</b>'
 fwRender();
 assert.match(els.fwBody.innerHTML, /&lt;b&gt;x&lt;\/b&gt;/);
 assert.doesNotMatch(els.fwBody.innerHTML, /<b>x<\/b>/);
+
+// ===== I1 (revue T14) : échappement en contexte d'ATTRIBUT =====
+// Convention utils.js:73-88 : la requête libre de l'onglet Ports est placée
+// ENTRE les guillemets de value= — elle passe par escapeAttr (escapeHtml ne
+// neutralise pas " : la valeur sortirait de l'attribut).
+
+{
+    t.fwQuery = 'a"onfocus="x';
+    const skeleton = t.fwSkeletonHtml();
+    assert.doesNotMatch(skeleton, /"onfocus=/,
+        'le guillemet ne doit pas sortir de l\'attribut value (pas de brut "onfocus=)');
+    assert.match(skeleton, /value="a&quot;onfocus=&quot;x"/,
+        'valeur d\'attribut échappée avec escapeAttr (&quot; présent, attribut intègre)');
+    t.fwQuery = '';
+}
 
 // Chaque bloc disponible porte sa commande CLI + un bouton « Copier »
 assert.match(els.fwBody.innerHTML, /data-action="fwCopyCommand"/);

@@ -79,6 +79,10 @@ globalThis.document = {
 };
 // Même sémantique que utils.js : échappe & < >.
 globalThis.escapeHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+// Même sémantique que utils.js (escapeAttr, convention utils.js:73-88) :
+// échappement pour un CONTEXTE D'ATTRIBUT — neutralise aussi " et '.
+globalThis.escapeAttr = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 // Object.assign(window, …) en pied de module : dans le navigateur window EST
 // le global ; dans Node on pointe window vers globalThis.
 globalThis.window = globalThis;
@@ -115,6 +119,7 @@ globalThis.rateDelta = () => ({ rx_bps: null, tx_bps: null });
     get connRates() { return connRates; },
     set connRates(v) { connRates = v; },
     get connTimer() { return connTimer; },
+    connSkeletonHtml: (typeof connSkeletonHtml !== 'undefined') ? connSkeletonHtml : undefined,
     renderConnectionsPanel: (typeof renderConnectionsPanel !== 'undefined') ? renderConnectionsPanel : undefined,
     connRender: (typeof connRender !== 'undefined') ? connRender : undefined,
     startConnectionsPolling: (typeof startConnectionsPolling !== 'undefined') ? startConnectionsPolling : undefined,
@@ -198,6 +203,38 @@ assert.match(page, /20 minutes/);
 assert.match(page, /relevé/, 'fraîcheur du relevé présente (« relevé il y a N s »)');
 assert.match(html, /routé, usage non enregistré/, 'mention des sites externes routés');
 assert.match(html, /Hub/, 'nœud central du schéma');
+
+// ===== I1 (revue T13-T14) : échappement en contexte d'ATTRIBUT =====
+// Convention utils.js:73-88 : toute valeur placée ENTRE les guillemets
+// doubles d'un attribut (value=, data-arg1=…) passe par escapeAttr —
+// escapeHtml ne neutralise pas " : la valeur sortirait de l'attribut.
+
+{
+    // Zone de recherche (value=) : requête libre contenant un guillemet
+    t.connQuery = 'a"onpointerover="x';
+    const skeleton = t.connSkeletonHtml();
+    assert.doesNotMatch(skeleton, /"onpointerover=/,
+        'le guillemet ne doit pas sortir de l\'attribut value (pas de brut "onpointerover=)');
+    assert.match(skeleton, /value="a&quot;onpointerover=&quot;x"/,
+        'valeur d\'attribut échappée avec escapeAttr (&quot; présent, attribut intègre)');
+    t.connQuery = '';
+
+    // data-arg1= du bloc « Sites externes routés » : nom de site libre
+    const svcSnap = {
+        ...SNAP,
+        services: [{ name: 'portail"onload="x', dns_name: 'portail.exemple.tld',
+            target_url: 'https://portail.exemple.tld', is_enabled: true }],
+    };
+    t.connState = svcSnap; connRender();
+    const svcHtml = els.connSchema.innerHTML;
+    assert.match(svcHtml, /data-arg1="svc:portail&quot;onload=&quot;x"/,
+        'data-arg1 échappé avec escapeAttr (le nom du site ne sort pas de l\'attribut)');
+    assert.doesNotMatch(svcHtml, /data-arg1="svc:portail"/,
+        'l\'attribut data-arg1 n\'est jamais refermé prématurément par la valeur');
+    assert.match(svcHtml, /portail&quot;onload=&quot;x|portail"onload="x/,
+        'le site reste affiché (échappé en attribut, texte du schéma présent)');
+    t.connState = SNAP;
+}
 
 // ===== Sélection : bloc de détail échappé, personnes × applications =====
 
@@ -297,6 +334,42 @@ connRender();
     t.connQuery = '';
 
     t.connView = 'schema';
+}
+
+// ===== I2 (revue T13) : état dégradé « hub_host non IPv4 » =====
+// local_network_known: false → le canal Local est « non disponible » (spec
+// §13, PAS « indisponible » — réservé au conteneur VPN arrêté) et les
+// sessions rangées en Externe portent la mention « réseau local inconnu »
+// (carte Externe du schéma ET vue Liste).
+
+{
+    const unknownSnap = {
+        generated_at: '2026-12-24T10:00:00', idle_minutes: 20, local_network_known: false,
+        lanes: [
+            { key: 'vpn', label: 'VPN', state: 'ok', users: [] },
+            { key: 'local', label: 'Local', state: 'unavailable', users: [] },
+            { key: 'external', label: 'Externe', state: 'ok', users: [{ user_id: 5,
+                username: 'm.martin', device: null, ip: '203.0.113.7', apps: [], vpn_only: false }] },
+        ],
+        apps: [], services: [],
+    };
+    t.connState = unknownSnap; t.connSelected = null; t.connFilter = 'all'; t.connQuery = '';
+    t.connMode = 'connexions'; t.connView = 'schema'; connRender();
+    let degraded = els.connSchema.innerHTML;
+    assert.match(degraded, />non disponible</,
+        'canal Local : « non disponible » (intitulé spec §13)');
+    assert.doesNotMatch(degraded, />indisponible</,
+        '« indisponible » est réservé au conteneur VPN arrêté, pas au Local sans réseau connu');
+    assert.match(degraded, /réseau local inconnu/,
+        'mention « réseau local inconnu » sur la carte Externe (schéma)');
+
+    t.connView = 'liste'; connRender();
+    degraded = els.connListe.innerHTML;
+    assert.match(degraded, /m\.martin/, 'la session IP externe est listée');
+    assert.match(degraded, /réseau local inconnu/,
+        'mention « réseau local inconnu » sur la ligne Externe (vue Liste)');
+
+    t.connState = SNAP; t.connSelected = null; t.connView = 'schema';
 }
 
 // ===== Polling : contrat de délégation (revue T12) =====
