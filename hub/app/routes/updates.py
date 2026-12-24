@@ -521,41 +521,7 @@ async def submit_app_update(
     même que GET /jobs/{id}. 409 du moteur (un job est déjà en cours)
     rendu tel quel, sans miroir ni audit.
     """
-    found = await db.execute(
-        select(Application).where(Application.slug == slug))
-    app = found.scalars().first()
-    if app is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Application « {slug} » inconnue du Hub.")
-    # Refus de FICHE d'abord : aucune résolution (disque, git, Docker)
-    # pour une app qui n'en relève pas.
-    if app.is_workshop:
-        return _refuse("workshop_app",
-                       "cette app est un atelier : terminez ou publiez "
-                       "l'atelier avant de lancer une mise à jour")
-    if app.is_remote:
-        return _refuse("remote_app",
-                       "app hébergée sur un serveur distant : mettez-la à "
-                       "jour depuis ce serveur, pas depuis le Hub")
-    if app.is_unmanaged:
-        return _refuse("unmanaged",
-                       "app non gérée (launcher-only) : sa mise à jour "
-                       "passe par son déploiement d'origine, pas par le "
-                       "moteur")
-    try:
-        ident = await resolve_app_identity(slug)
-    except IdentityError as e:
-        return _refuse(e.reason, e.remedy)
-    # L'identité est un fait du parc : enregistrée et commitée AVANT la
-    # soumission — un refus du moteur (409, 503) ne la fera pas résoudre
-    # deux fois.
-    await record_identity(db, app, ident)
-    await db.commit()
-    return await _submit_and_track(
-        request, current_admin, db, slug,
-        {"mode": "update", "identity": identity_request(ident)},
-        details_fmt=f"app {{slug}} dry_run=False job {{job_id}}")
+    return await _submit_app_job(request, current_admin, db, slug)
 
 
 # Détail du 502 quand le démon hôte refuse un rebuild (spec du 23/12/2026) :
@@ -590,6 +556,27 @@ async def rebuild_app(
     202 muet. Le 409 « un job est déjà en cours » reste rendu tel quel —
     un moteur occupé n'est pas un démon ancien.
     """
+    return await _submit_app_job(request, current_admin, db, slug,
+                                 rebuild=True)
+
+
+async def _submit_app_job(request: Request, admin: User,
+                          db: AsyncSession, slug: str, *,
+                          rebuild: bool = False):
+    """Le parcours commun de la mise à jour et du rebuild d'une app
+    (``rebuild`` : la demande porte en plus le drapeau ``rebuild`` et la
+    garde du démon trop ancien est armée).
+
+    (1) 404 app inconnue du Hub ; (2) refus de FICHE avant toute
+    résolution : atelier → 422 ``workshop_app``, distante →
+    ``remote_app``, non gérée → ``unmanaged`` ; identité non résoluble →
+    422 (``reason_key`` = IdentityError.reason, ``message`` = le remède)
+    — aucun effet de bord ; (3) l'identité est enregistrée sur la fiche
+    PUIS commitée avant l'appel (le travail disque/git n'est jamais refait
+    à cause d'un refus du moteur) ; (4) POST /jobs (mode ``update``,
+    SANS auto-approbation — décision « plan puis confirmation » : le job
+    s'arrête en ``awaiting_approval``), suivi par ``_submit_and_track``.
+    """
     found = await db.execute(
         select(Application).where(Application.slug == slug))
     app = found.scalars().first()
@@ -598,7 +585,7 @@ async def rebuild_app(
             status_code=404,
             detail=f"Application « {slug} » inconnue du Hub.")
     # Refus de FICHE d'abord : aucune résolution (disque, git, Docker)
-    # pour une app qui n'en relève pas (miroir exact de la mise à jour).
+    # pour une app qui n'en relève pas.
     if app.is_workshop:
         return _refuse("workshop_app",
                        "cette app est un atelier : terminez ou publiez "
@@ -621,12 +608,18 @@ async def rebuild_app(
     # deux fois.
     await record_identity(db, app, ident)
     await db.commit()
+    job_request = {"mode": "update", "identity": identity_request(ident)}
+    details_fmt = "app {slug} dry_run=False job {job_id}"
+    stale_daemon_detail = None
+    if rebuild:
+        # Même enveloppe qu'une update, plus un booléen au premier niveau
+        # (pas un mode à part) — la garde du démon ancien est armée.
+        job_request["rebuild"] = True
+        details_fmt = "app {slug} dry_run=False rebuild=True job {job_id}"
+        stale_daemon_detail = STALE_DAEMON_REBUILD_DETAIL
     return await _submit_and_track(
-        request, current_admin, db, slug,
-        {"mode": "update", "identity": identity_request(ident),
-         "rebuild": True},
-        details_fmt=f"app {{slug}} dry_run=False rebuild=True job {{job_id}}",
-        stale_daemon_detail=STALE_DAEMON_REBUILD_DETAIL)
+        request, admin, db, slug, job_request, details_fmt,
+        stale_daemon_detail=stale_daemon_detail)
 
 
 async def _submit_and_track(request: Request, admin: User,
