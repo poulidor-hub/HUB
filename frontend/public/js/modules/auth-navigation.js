@@ -400,7 +400,13 @@ function showPage(page) {
             // fois par session, promesse mémoïsée dans audit-charts.js) :
             // déclenché ICI en premier, en parallèle des appels API — les
             // rendus de graphes attendent la promesse (audit-page.js).
-            if (typeof ensureAuditEcharts === 'function') ensureAuditEcharts();
+            // Fire-and-forget PROTÉGÉ (.catch) : un échec réseau du
+            // <script> ne doit jamais devenir une promesse rejetée non
+            // gérée (les trois autres appels passent par
+            // auditChartsReady(), déjà protégée).
+            if (typeof ensureAuditEcharts === 'function') {
+                ensureAuditEcharts().catch(() => {});
+            }
             loadAuditPageData();
             break;
         case 'users':
