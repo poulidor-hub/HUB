@@ -391,53 +391,67 @@ class _ReloadCommandError(RuntimeError):
 
 
 def _reload_containers(reloads: list[tuple[str, str]],
-                       wait_running_s: float = 60.0,
+                       exec_retry_s: float = 10.0,
                        poll_s: float = 2.0, client=None) -> None:
     """docker exec des reloads — via le proxy socket (chantier A, EXEC=1).
 
-    Attente par CONDITION sur l'état du conteneur : remplace le budget fixe
-    4 tentatives × 5 s (~20 s), épuisé 4 s AVANT le démarrage de
-    hub-frontend lors de l'incident du 24/12/2026 (hub-api publie dès son
-    lifespan, hub-frontend n'a démarré que 37 s plus tard → « 409 … is not
-    running », rollback et erreur persistée dans le bandeau). Désormais,
-    tant que la deadline (wait_running_s, défaut 60 s) n'est pas passée, on
-    interroge container.status toutes les poll_s secondes : tout statut
-    autre que « running » (created, restarting, exited, paused, dead…), un
-    conteneur absent (course au boot) ou une exception transitoire pendant
-    l'exec (409 juste après le check) est une CONDITION D'ATTENTE (round
-    suivant), PAS un échec immédiat. Une commande qui RÉPOND en échec (code
-    retour ∉ (0, None)) reste FATALE sans retry (_ReloadCommandError —
-    rollback géré par publish()). À l'échéance : RuntimeError actionnable
-    (noms restants, dernier état connu, consigne à l'administrateur).
+    L'exec n'a de sens que sur un conteneur RUNNING : nginx (hub-frontend)
+    et dnsmasq (hub-dns) lisent leur configuration à leur DÉMARRAGE, et
+    publish() écrit les fichiers AVANT l'exec — un conteneur qui démarre
+    plus tard les charge donc de lui-même. Un conteneur absent ou non
+    running (created, restarting, exited, paused, dead…) est donc SKIP :
+    reload reporté au démarrage, publication en succès (INFO dans les
+    logs, pas de bandeau d'erreur, pas de rollback). C'est le cas
+    structurel du boot à froid — hub-frontend a un depends_on « hub-api :
+    service_healthy » et n'est jamais running pendant le lifespan de
+    hub-api (incident du 24/12/2026 : 409 « is not running » avec le
+    budget fixe 4×5 s, puis attente 60 s sur « created » avec la version
+    par condition — dans les deux cas une erreur persistée dans le
+    bandeau à chaque boot). Une exception TRANSITOIRE pendant l'exec
+    d'un conteneur qui reste running (409 juste après le check, hiccup
+    du proxy socket) est retentée dans la limite d'exec_retry_s ; à
+    échéance RuntimeError actionnable. Une commande qui RÉPOND en échec
+    (code retour ∉ (0, None)) reste FATALE sans retry
+    (_ReloadCommandError — rollback géré par publish()).
     """
+    import logging
     import time
 
+    logger = logging.getLogger(__name__)
     client = client or _get_docker_client()
-    pending = list(reloads)
-    last_status: dict[str, str] = {}
-    deadline = time.monotonic() + wait_running_s
-    while pending and time.monotonic() < deadline:
-        still_pending: list[tuple[str, str]] = []
-        for name, cmd in pending:
+    for name, cmd in reloads:
+        deadline = time.monotonic() + exec_retry_s
+        while True:
+            container = None
+            status = None
             try:
                 container = client.containers.get(name)
                 container.reload()
                 status = getattr(container, "status", None)
-                if status:
-                    last_status[name] = status
-                if status != "running":
-                    # created / restarting / exited / paused / dead… : on
-                    # ATTEND la condition « running » (round suivant).
-                    still_pending.append((name, cmd))
-                    continue
-                result = container.exec_run(cmd)
-            except _ReloadCommandError:
-                raise  # fatal JAMAIS traité comme transitoire
             except Exception:
-                # conteneur absent (course au boot) ou 409 « is not running »
-                # juste après le check : transitoire → round suivant.
-                still_pending.append((name, cmd))
-                continue
+                container, status = None, None
+            if container is None or status != "running":
+                # absent / created / restarting / exited / paused / dead :
+                # pas d'exec — le conteneur lira la config à son démarrage.
+                etat = ("absent" if container is None
+                        else f"non running (état « {status} »)")
+                logger.info(
+                    "Routing : reload « %s » reporté — conteneur %s ; "
+                    "la configuration sera chargée à son démarrage",
+                    name, etat,
+                )
+                break
+            try:
+                result = container.exec_run(cmd)
+            except Exception:
+                if time.monotonic() < deadline:
+                    time.sleep(poll_s)
+                    continue  # re-check du statut : skip s'il a quitté running
+                raise RuntimeError(
+                    f"reload {name} : exec impossible après "
+                    f"{exec_retry_s:.0f}s alors que le conteneur tourne — "
+                    f"vérifiez le proxy Docker puis relancez la publication"
+                )
             code = result[0] if isinstance(result, tuple) else getattr(result, "exit_code", 0)
             output = result[1] if isinstance(result, tuple) else getattr(result, "output", b"")
             if code not in (0, None):
@@ -445,18 +459,7 @@ def _reload_containers(reloads: list[tuple[str, str]],
                 raise _ReloadCommandError(
                     f"reload {name} (« {cmd} ») a échoué (code {code}) : {shown}"
                 )
-        pending = still_pending
-        if pending and time.monotonic() < deadline:
-            time.sleep(poll_s)
-    if pending:
-        noms = ", ".join(name for name, _ in pending)
-        etats = ", ".join(
-            last_status.get(name, "inconnu") for name, _ in pending)
-        raise RuntimeError(
-            f"reload {noms} impossible après {wait_running_s:.0f}s "
-            f"(état « {etats} ») — démarrez le conteneur puis relancez "
-            f"la publication"
-        )
+            break
 
 
 async def _set_last_error(session, message: str) -> None:
