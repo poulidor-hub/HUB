@@ -80,7 +80,7 @@ make up-prod      # démarrer (compose + override si présent)
 make up-dev       # démarrer en mode dev (reload, logs verbeux)
 make logs         # suivre les logs
 make test         # suite de tests (parallèle, SQLite en mémoire)
-make test-docker  # tests sur stack compose isolée (-p pouly-test)
+make test-docker  # tests sur stack compose isolée (projet pouly-test : volumes, identifiants et .env de test)
 make db-pgss-enable # créer l'extension pg_stat_statements (1 fois, idempotent)
 ```
 

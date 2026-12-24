@@ -53,14 +53,20 @@ XDIST_WORKERS ?= auto
 # Conteneur de test limité à 2g (mem_limit hub-api de la prod) : « auto » (16 workers)
 # déclenche l'OOM du cgroup ⇒ workers tués. Défaut borné, surchargeable.
 XDIST_WORKERS_DOCKER ?= 4
-# Stack de test isolée (une seule définition — utilisée par test-docker)
-COMPOSE_TEST ?= docker compose -p pouly-test -f docker-compose.yml -f docker-compose.test.yml
+# Stack de test isolée (une seule définition — utilisée par test-docker) :
+# projet, conteneurs et volumes dédiés (docker-compose.test.yml) ; variables
+# d'interpolation de TEST (--env-file : le .env de production n'est jamais lu).
+# Une seconde pile sur le même hôte : HUB_TEST_NAME=<préfixe> HUB_TEST_SUBNET=<CIDR>
+# et COMPOSE_TEST="docker compose -p <projet> --env-file docker-compose.test.env
+# -f docker-compose.yml -f docker-compose.test.yml" (container_name est global).
+COMPOSE_TEST ?= docker compose -p pouly-test --env-file docker-compose.test.env -f docker-compose.yml -f docker-compose.test.yml
 
 .PHONY: test test-seq test-cov test-docker
 
 # ── TESTS ────────────────────────────────────────────────────────────────────
 # Hôte : SQLite en mémoire (un engine par worker, cf. hub/tests/conftest.py).
-# Docker : stack de test isolée (-p pouly-test, cf. docker-compose.test.yml).
+# Docker : stack de test isolée (-p pouly-test, volumes et .env de test — cf.
+# docker-compose.test.yml et docker-compose.test.env).
 
 test: ## Tests pytest parallèles (hôte, SQLite mémoire) — XDIST_WORKERS=auto
 	cd hub && python3 -m pytest -n $(XDIST_WORKERS)
@@ -71,7 +77,7 @@ test-seq: ## Tests pytest séquentiels (debug flaky / ordre-dépendant)
 test-cov: ## Tests parallèles + couverture HTML (hôte)
 	cd hub && python3 -m pytest -n $(XDIST_WORKERS) --cov=app --cov-report=html
 
-test-docker: ## Tests dans la stack de test isolée (pouly-test, tests copiés via compose cp)
+test-docker: ## Tests dans la stack de test isolée (pouly-test : volumes, identifiants et .env de test ; tests copiés via compose cp)
 	$(COMPOSE_TEST) up -d --build hub-api
 	# Purge avant cp : le conteneur persiste entre les runs, et compose cp niche
 	# le dossier source dans la destination si elle existe déjà (tests/tests/...).
