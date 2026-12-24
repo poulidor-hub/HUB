@@ -69,6 +69,12 @@ ORIGIN_ID = "20261209-070000-app-exemple-app-aa00"
 RESTORE_POINT = f"/journal/{ORIGIN_ID}/restore/manifest.json"
 ROLLBACK_PATH = f"{SUBMIT_PATH}/rollback"
 ROLLBACK_ID = "20261209-091500-rollback-exemple-app-ff31"
+# Rebuild (spec du 23/12/2026) : même soumission que la mise à jour, plus le
+# drapeau ``rebuild`` — chemin frère de /apps/{slug} sur le même sujet.
+REBUILD_PATH = f"{SUBMIT_PATH}/rebuild"
+# Détail verbatim du 502 « démon trop ancien » (contrat front, cf.
+# STALE_DAEMON_REBUILD_DETAIL) — le remède cite hubctl.
+STALE_DAEMON_MARK = "démon hôte trop ancien pour le rebuild"
 HUB_JOB_ID = "20261209-093000-hub-hub-ab99"
 # Retour manuel du Hub (revue finale) : le sujet « hub » n'a pas de fiche
 # Application — POST /apps/hub/rollback suit l'exemption du GET.
@@ -227,6 +233,36 @@ def _submitted_view(**overrides) -> dict:
         "created_at": "2026-12-09T08:00:00+00:00",
         "updated_at": "2026-12-09T08:00:00+00:00",
     }
+    view.update(overrides)
+    return view
+
+
+# La demande du job telle que le moteur la restitue dans sa vue (202 de
+# POST /jobs). hubctl ≥ 0.37.0 range le drapeau ``rebuild`` de la demande ;
+# un démon plus ancien l'ignore en silence — sa vue ne le porte pas
+# (_app_request de hubctl 0.36.1 ne lit que mode, identity et values).
+IDENT_REQUEST = {
+    "folder": "ExempleApp", "compose_project": "exemple-app",
+    "remote_url": "https://github.com/acme/exemple.git",
+    "app_slug": "exemple-app", "path": "/srv/hub/APPS/ExempleApp"}
+
+
+def _old_daemon_view(**overrides) -> dict:
+    """La vue RÉELLE d'un démon hubctl < 0.37.0 sur un rebuild : la clé
+    ``rebuild`` de la demande est ignorée, le job part en mise à jour
+    banale et la vue du 202 ne restitue pas le drapeau."""
+    view = _submitted_view(
+        request={"mode": "update", "identity": IDENT_REQUEST})
+    view.update(overrides)
+    return view
+
+
+def _rebuild_daemon_view(**overrides) -> dict:
+    """La vue d'un démon hubctl ≥ 0.37.0 : la demande du job restitue
+    ``rebuild: True`` — la preuve que le drapeau a été compris."""
+    view = _submitted_view(
+        request={"mode": "update", "identity": IDENT_REQUEST,
+                 "rebuild": True})
     view.update(overrides)
     return view
 
@@ -784,14 +820,19 @@ async def test_rebuild_route_submits_flag(
     OK, identité résolue puis enregistrée, job soumis au moteur en mode
     update AVEC le drapeau ``rebuild: True`` (premier niveau du body,
     champ exactement ``rebuild``), 202 rendu en vue de miroir (origin=ui,
-    triggered_by), audit ``update_job_triggered`` portant rebuild=True."""
+    triggered_by) — la vue du moteur restitue le drapeau (hubctl ≥ 0.37.0),
+    donc rien à annuler — audit ``update_job_triggered`` portant
+    rebuild=True."""
     await _seed_fiche(async_session)
     _ok_identity(monkeypatch)
     _use_engine(monkeypatch, tmp_path)
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(f"{ENGINE_HOST}/jobs").respond(
-            202, json={"job": _submitted_view()})
-        r = await client.post(f"{SUBMIT_PATH}/rebuild",
+            202, json={"job": _rebuild_daemon_view()})
+        cancel = mock.post(
+            f"{ENGINE_HOST}/jobs/{SUBMITTED_ID}/cancel").respond(
+            200, json={"id": SUBMITTED_ID, "state": "cancelled"})
+        r = await client.post(REBUILD_PATH,
                               headers=get_auth_header(admin_token))
     assert r.status_code == 202
     body = r.json()
@@ -805,12 +846,9 @@ async def test_rebuild_route_submits_flag(
         "kind": "app", "subject": "exemple-app",
         "dry_run": False, "auto_approve": False,
         "mode": "update", "rebuild": True,
-        "identity": {"folder": "ExempleApp",
-                     "compose_project": "exemple-app",
-                     "remote_url": "https://github.com/acme/exemple.git",
-                     "app_slug": "exemple-app",
-                     "path": "/srv/hub/APPS/ExempleApp"}}
+        "identity": IDENT_REQUEST}
     assert sent.headers["X-Atelier-Token"] == TOKEN
+    assert not cancel.called  # drapeau restitué : le job est le bon
     # Ligne miroir immédiate, mêmes règles que la mise à jour.
     row = await async_session.get(UpdateJob, SUBMITTED_ID)
     assert row is not None
@@ -826,27 +864,168 @@ async def test_rebuild_route_submits_flag(
     assert SUBMITTED_ID in audits[0].details
 
 
-async def test_rebuild_route_verbalizes_old_daemon(
+async def test_rebuild_route_rejects_silent_202_of_old_daemon(
         client, admin_token, async_session, tmp_path, monkeypatch):
-    """Un démon hôte trop ancien (pré-rebuild) qui REFUSE la soumission
-    (400, 422) → 502 verbalisé « démon hôte trop ancien pour le rebuild
-    — … », JAMAIS un 202 muet (le flag ignoré ferait croire à un rebuild
-    pendant que le verdict dirait « déjà à jour ») ; ni miroir ni audit —
-    la soumission n'a pas eu lieu."""
+    """Démon hôte trop ancien (hubctl < 0.37.0) : il ignore la clé
+    ``rebuild`` de la demande et répond un 202 SANS restituer le drapeau
+    (vue réelle du moteur 0.36.1). Le Hub n'accueille jamais ce 202 muet —
+    le verdict « déjà à jour » du job ferait croire à un rebuild : job
+    moteur ANNULÉ au mieux, 502 verbalisé « démon hôte trop ancien pour le
+    rebuild — … », ni ligne miroir ni audit (la soumission n'a pas eu
+    lieu)."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    with respx.mock(assert_all_called=False) as mock:
+        submit = mock.post(f"{ENGINE_HOST}/jobs").respond(
+            202, json={"job": _old_daemon_view()})
+        cancel = mock.post(
+            f"{ENGINE_HOST}/jobs/{SUBMITTED_ID}/cancel").respond(
+            200, json={"id": SUBMITTED_ID, "state": "cancelled"})
+        r = await client.post(REBUILD_PATH,
+                              headers=get_auth_header(admin_token))
+    assert submit.called  # la demande a bien porté le drapeau…
+    assert json.loads(submit.calls.last.request.content)["rebuild"] is True
+    assert r.status_code == 502  # …et le 202 muet est refusé
+    assert STALE_DAEMON_MARK in r.json()["detail"]
+    # Le job parti sans le drapeau est annulé au mieux côté moteur.
+    assert cancel.called
+    assert cancel.calls.last.request.headers["X-Atelier-Token"] == TOKEN
+    assert await async_session.get(UpdateJob, SUBMITTED_ID) is None
+    assert await _audits(async_session, "update_job_triggered") == []
+
+
+@pytest.mark.parametrize("request_view", [
+    {}, None, {"mode": "update"}, {"mode": "update", "rebuild": False},
+    {"mode": "update", "rebuild": "true"}],
+    ids=["vide", "absent", "sans-drapeau", "drapeau-faux",
+         "drapeau-non-bool"])
+async def test_rebuild_route_requires_echoed_flag(
+        client, admin_token, async_session, tmp_path, monkeypatch,
+        request_view):
+    """Seul ``request.rebuild is True`` (booléen exact) fait foi : une
+    vue sans ``request``, une demande vide, un drapeau absent, faux ou
+    d'un autre type que booléen disent toutes « démon trop ancien » → 502
+    + annulation au mieux, jamais un 202 accrédité."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    view = _old_daemon_view()
+    if request_view is None:
+        view.pop("request")
+    else:
+        view["request"] = request_view
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(f"{ENGINE_HOST}/jobs").respond(202, json={"job": view})
+        cancel = mock.post(
+            f"{ENGINE_HOST}/jobs/{SUBMITTED_ID}/cancel").respond(
+            200, json={"id": SUBMITTED_ID, "state": "cancelled"})
+        r = await client.post(REBUILD_PATH,
+                              headers=get_auth_header(admin_token))
+    assert r.status_code == 502
+    assert STALE_DAEMON_MARK in r.json()["detail"]
+    assert cancel.called
+    assert await async_session.get(UpdateJob, SUBMITTED_ID) is None
+    assert await _audits(async_session, "update_job_triggered") == []
+
+
+@pytest.mark.parametrize("cancel_answer", ["409", "unreachable", "500"])
+async def test_rebuild_route_old_daemon_cancel_failure_still_502(
+        client, admin_token, async_session, tmp_path, monkeypatch,
+        cancel_answer):
+    """L'annulation du job sans drapeau est AU MIEUX : un moteur qui l'a
+    déjà lancé (409), un moteur coupé ou en panne ne masquent jamais le
+    502 — ni miroir, ni audit, et jamais un 503/500 à la place."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(f"{ENGINE_HOST}/jobs").respond(
+            202, json={"job": _old_daemon_view()})
+        cancel = mock.post(f"{ENGINE_HOST}/jobs/{SUBMITTED_ID}/cancel")
+        if cancel_answer == "unreachable":
+            cancel.mock(side_effect=httpx.ConnectError("Connection refused"))
+        else:
+            cancel.respond(int(cancel_answer),
+                           json={"detail": "job en cours"})
+        r = await client.post(REBUILD_PATH,
+                              headers=get_auth_header(admin_token))
+    assert r.status_code == 502, cancel_answer
+    assert STALE_DAEMON_MARK in r.json()["detail"], cancel_answer
+    assert cancel.called
+    assert await async_session.get(UpdateJob, SUBMITTED_ID) is None
+    assert await _audits(async_session, "update_job_triggered") == []
+
+
+async def test_rebuild_route_validation_refusal_verbalizes_old_daemon(
+        client, admin_token, async_session, tmp_path, monkeypatch):
+    """Refus de VALIDATION du moteur sur un rebuild (400 demande invalide,
+    422) → 502 « démon hôte trop ancien pour le rebuild — … » : la demande
+    est une update banale plus un drapeau, un moteur qui la refuse en
+    validation ne connaît pas le drapeau ; ni miroir ni audit — la
+    soumission n'a pas eu lieu."""
     await _seed_fiche(async_session)
     _ok_identity(monkeypatch)
     _use_engine(monkeypatch, tmp_path)
     for code in (400, 422):
         with respx.mock(assert_all_called=False) as mock:
             mock.post(f"{ENGINE_HOST}/jobs").respond(
-                code, json={"erreur": "champ rebuild inconnu"})
-            r = await client.post(f"{SUBMIT_PATH}/rebuild",
+                code, json={"erreur": "body JSON invalide"})
+            r = await client.post(REBUILD_PATH,
                                   headers=get_auth_header(admin_token))
         assert r.status_code == 502, code
-        assert "démon hôte trop ancien pour le rebuild" \
-            in r.json()["detail"], code
+        assert STALE_DAEMON_MARK in r.json()["detail"], code
         assert await async_session.get(UpdateJob, SUBMITTED_ID) is None, code
         assert await _audits(async_session, "update_job_triggered") == [], code
+
+
+# (code du moteur sur POST /jobs, code Hub attendu, verbalise « démon trop
+# ancien ») : un 401/403 (jeton désynchronisé), un 404 ou un 5xx ne sont
+# PAS une panne de version — ils suivent la conduite commune de toute
+# soumission (restitués ou 502 « hors contrat » citant le code), jamais le
+# remède « mettez à jour hubctl » qui ne les résout pas.
+REBUILD_ENGINE_STATUSES = (
+    (400, 502, True), (422, 502, True),    # refus de validation
+    (409, 409, False), (404, 404, False),  # refus nominaux restitués
+    (401, 502, False), (403, 502, False),
+    (500, 502, False), (503, 502, False),
+)
+
+
+@pytest.mark.parametrize("engine_status, hub_status, stale",
+                         REBUILD_ENGINE_STATUSES,
+                         ids=[str(s) for s, _, _ in REBUILD_ENGINE_STATUSES])
+async def test_rebuild_route_status_matrix(
+        client, admin_token, async_session, tmp_path, monkeypatch,
+        engine_status, hub_status, stale):
+    """Matrice des codes du moteur sur un rebuild : seuls les refus de
+    validation disent « démon trop ancien » ; le 409 de la file série et le
+    404 restent restitués tels quels, tout autre code → 502 « hors
+    contrat » citant le code (la panne n'est pas déguisée en version)."""
+    await _seed_fiche(async_session)
+    _ok_identity(monkeypatch)
+    _use_engine(monkeypatch, tmp_path)
+    refused = {"erreur": "demande refusée"}
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(f"{ENGINE_HOST}/jobs").respond(
+            engine_status, json=refused)
+        cancel = mock.post(
+            f"{ENGINE_HOST}/jobs/{SUBMITTED_ID}/cancel").respond(
+            200, json={"id": SUBMITTED_ID, "state": "cancelled"})
+        r = await client.post(REBUILD_PATH,
+                              headers=get_auth_header(admin_token))
+    assert r.status_code == hub_status, engine_status
+    if hub_status == engine_status:
+        assert r.json() == refused, engine_status  # restitué tel quel
+    elif stale:
+        assert STALE_DAEMON_MARK in r.json()["detail"], engine_status
+    else:
+        assert f"hors contrat (HTTP {engine_status})" in r.json()["detail"], \
+            engine_status
+        assert STALE_DAEMON_MARK not in r.json()["detail"], engine_status
+    assert not cancel.called  # rien n'a été créé côté moteur
+    assert await async_session.get(UpdateJob, SUBMITTED_ID) is None
+    assert await _audits(async_session, "update_job_triggered") == []
 
 
 async def test_rebuild_route_passes_through_409(
