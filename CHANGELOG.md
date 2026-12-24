@@ -1,3 +1,22 @@
+## [3.159.1] - 24 décembre 2026
+
+## [3.159.1] - 24 décembre 2026
+
+### ⚡ Corrections avant publication — garde du rebuild, outillage, pile de test
+- **Rebuild** (`POST /api/admin/updates/apps/{slug}/rebuild`) : la garde « démon hôte trop ancien » annoncée en 3.150.0 était inopérante — un hubctl < 0.37.0 ignore le drapeau `rebuild` et répond 202 sans le restituer, et le Hub validait ce job « déjà à jour ». Le Hub exige désormais `request.rebuild is True` dans la vue du 202 : sinon le job moteur est annulé au mieux et la route répond 502 avec le remède (ni miroir ni audit). Le 502 « démon trop ancien » est limité aux refus de validation (400/422) ; un 401/403 (jeton désynchronisé), un 404 ou un 5xx reprennent la conduite commune (restitués, ou 502 « hors contrat » citant le code). Parcours commun mise à jour / rebuild extrait (`_submit_app_job`).
+- **Installation fraîche** : les valeurs par défaut du calque de personnalisation sont générées à la construction de l'image frontend (`css/tokens.client.css` vide, `branding/favicon.svg`) et un chemin `/branding/*` absent répond désormais 404 (avant : `index.html` de 354 Ko servi par le repli SPA) avec cache 7 jours — plus de favicon perdu ni de ~1,4 Mo de HTML par page sur un clone frais.
+- **Session résiliente côté Hub** : le chemin du retry programmé est aligné sur le contrat du socle — backoff 1 s → 30 s borné à 7 essais de refresh, file de rejeu bornée à 2 minutes, 429 traité en transitoire, refus 401/403 au retry = déconnexion canonique (jetons effacés, `hub:sessionExpired`, erreur avec status + endpoint) ; le journal est véridique sur 401/403.
+- Tests du rebuild : 202 muet (vue réelle d'un démon < 0.37.0) → 502 + annulation ; variantes du drapeau ; échec de l'annulation (409, moteur coupé, 500) ; matrice 400/422/409/404/401/403/500/503 ; 503 et 403 non-admin éprouvés sur `/rebuild` ; refus d'app paramétrés sur les deux routes.
+- **`scripts/build_index.py extract`** : avec deux fragments en ligne ou plus, des lignes étaient effacées sur des indices périmés (code de sortie 0). Squelette reconstruit en un passage ; test de non-régression.
+- **`sync_version.py`** : le badge de version du README est un dérivé synchronisé (`sync`, `bump`) et contrôlé (`check`, code de sortie 1) — il restait à 3.149.5.
+- **Pile de test Docker (`make test-docker`)** : l'API de test montait en rw les `secrets/`, `certs/`, `dns-generated/`, `gateway/`, `storage/`, `APPS/` de l'hôte et lisait le `.env` de production. Volumes réellement remplacés : secrets en tmpfs (clés jetables régénérées au démarrage), données de test en volumes nommés du projet ; `docker-compose.test.env` remplace le `.env` ; projet fixé, conteneurs et sous-réseau paramétrables (`HUB_TEST_NAME`, `HUB_TEST_SUBNET`) ; `hub-dns` derrière un profil. Garde-fou sur la déclaration et sur le rendu fusionné de `docker compose config`.
+- **Test instable sous charge** : `test_stream_with_app_opens_segment` échouait par intermittence (« Cannot operate on a closed database »). L'arrêt du flux SSE annule le health checker, qui peut l'être pendant un aller-retour base — SQLAlchemy invalide alors sa connexion, fatale sur la connexion SQLite unique des tests. La boucle périodique est inactive en test ; test de régression à coïncidence forcée.
+- Chargement d'echarts : la promesse du loader est protégée ; les 30 tests front s'exécutent en CI (`make test-front`) ; `docs/BRANDING-HUB.md` à jour (un calque client existant doit être régénéré avec HUBCSS ≥ 0.6.1).
+- `make test-docker` : `test_workflow_version_sync` s'ignore hors de l'hôte (fichier `.github/` absent de l'image), au lieu d'échouer.
+- Documentation : `GUIDE_ADMIN.md` (route `/rebuild`, bouton Rebuild, tableau des réponses, hubctl ≥ 0.37.0) ; `CONTRIBUTING.md` (workflow des fragments d'`index.html`) ; `CONTRIBUTING.md` et `SECURITY.md` liés à l'organisation publique.
+- CHANGELOG : sept puces vides retirées (3.153 à 3.159) ; les deux puces « démon ancien » de 3.150.0 alignées sur le comportement réel.
+- Tests : backend 2971 passed, 1 skipped ; front 30/30.
+
 ## [3.159.0] - 24 décembre 2026
 
 ### ⚡ echarts.min.js chargé à la demande — 333 Ko gzip économisés pour les non-audit
