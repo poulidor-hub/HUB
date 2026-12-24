@@ -48,6 +48,26 @@ jobs:
           AUTO_GENERATE_KEYS: "true"
         run: make test
 
+  # Tests front autonomes (Node >= 18, aucune dépendance) : reproduit
+  # `make test-front` sur un runner nu — chaque fichier de
+  # frontend/tests/*.mjs est exécutable directement (sortie 1 au premier
+  # échec) ; socle-model.mjs est un runner node:test natif (node --test).
+  frontend-tests:
+    name: Tests front (node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Suite front (make test-front)
+        run: make test-front
+
   # Cohérence VERSION / CHANGELOG / badge (conception T3, task-12 §3.2 :
   # « C2, C3, C4 en inline, puis le contrôle natif »). C2, C3 et le contrôle
   # natif sont bloquants ; C4 (ordre du CHANGELOG — inversions historiques à
