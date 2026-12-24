@@ -396,23 +396,38 @@ def cmd_extract(args):
         print("extract : aucun fragment dans ce fichier — rien à faire.", file=sys.stderr)
         return 0
     errors = []
-    changed = False
+    extracted = {}  # nom → (idx ouverture, idx fermeture), sur `lines` lue
     for name, oi, ci, content in fragments:
         target = partial_path(args.partials_dir, name)
         if any(l.strip() for l in content):
             # Contenu inline : extraire verbatim puis collapse.
             target.parent.mkdir(parents=True, exist_ok=True)
             write_lines(target, content)
-            del lines[oi + 1:ci]
-            changed = True
+            extracted[name] = (oi, ci)
             print(f"extract : '{name}' — {len(content)} lignes → {target}", file=sys.stderr)
         elif target.exists():
             print(f"extract : '{name}' — déjà extrait, partial conservé ({target})", file=sys.stderr)
         else:
             errors.append(f"'{name}' : fragment déjà collapsé mais partial manquant ({target})")
-    if changed:
-        write_lines(args.index, lines)
-        print(f"extract : {args.index} recomposé ({len(lines)} lignes).", file=sys.stderr)
+    if extracted:
+        # Les indices ont été relevés sur le fichier TEL QU'IL A ÉTÉ LU : le
+        # squelette est reconstruit en UN passage. Retrancher chaque fragment
+        # de `lines` tour à tour (`del lines[oi + 1:ci]`) décalait les indices
+        # des fragments suivants — avec deux fragments en ligne ou plus, un
+        # marqueur de fermeture et des lignes de chrome disparaissaient
+        # (sortie 0).
+        closing = {oi: ci for oi, ci in extracted.values()}
+        out, i = [], 0
+        while i < len(lines):
+            if i in closing:
+                out.append(lines[i])
+                out.append(lines[closing[i]])
+                i = closing[i] + 1
+                continue
+            out.append(lines[i])
+            i += 1
+        write_lines(args.index, out)
+        print(f"extract : {args.index} recomposé ({len(out)} lignes).", file=sys.stderr)
     if errors:
         for e in errors:
             print(f"ERREUR — {e}", file=sys.stderr)
