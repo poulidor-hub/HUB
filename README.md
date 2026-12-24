@@ -109,7 +109,7 @@ HUB_base/
 ├── hub/            ← Backend FastAPI : app/, routes/ (33 routeurs), migrations/, tests/
 ├── frontend/       ← SPA vanilla JS servie par nginx (public/, js/modules/)
 ├── docs/           ← Guides : installation, admin, architecture, HTTPS, cahier des charges
-├── scripts/        ← gen-secrets.sh, migration secrets legacy
+├── scripts/        ← outillage : gen-secrets.sh, build_index.py (fragments d'index.html), build-branding.sh, maintenance
 ├── secrets/        ← clés JWT + service accounts (gitignoré)
 ├── certs/          ← PKI interne (CA + cert serveur, générés au 1er boot)
 └── storage/        ← backups applicatifs + snapshots du Hub
