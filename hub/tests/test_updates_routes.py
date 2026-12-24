@@ -88,14 +88,14 @@ SOURCE_URL = "https://github.com/acme/parc.git"
 # Hint verbatim des 503 moteur injoignable (contrat front).
 UNREACHABLE_HINT = "systemctl status hubctl-update"
 
-# Les TREIZE routes qui parlent au moteur (pas /adopt — scan local, ni
+# Les QUATORZE routes qui parlent au moteur (pas /adopt — scan local, ni
 # GET /apps/{slug} — lu du miroir) : les deux 503 (jeton absent, moteur
 # injoignable) sont éprouvés sur TOUTES, avec des corps valides pour les
 # POST/PUT qui en exigent un (sinon la validation 422 précède le handler)
 # et le chemin moteur réel de chacune (les soumissions — mise à jour
-# POST /apps/{slug}, installation POST /apps/{slug}/install, retour
-# manuel POST /apps/{slug}/rollback, Hub POST /hub — parlent à
-# POST /jobs ; le statut parle à GET /update/status).
+# POST /apps/{slug}, rebuild POST /apps/{slug}/rebuild, installation POST
+# /apps/{slug}/install, retour manuel POST /apps/{slug}/rollback, Hub
+# POST /hub — parlent à POST /jobs ; le statut parle à GET /update/status).
 ENGINE_CALLS = (
     ("get", f"{PREFIX}/jobs/{JOB_ID}/events?after=0", None,
      f"/jobs/{JOB_ID}/events"),
@@ -109,11 +109,23 @@ ENGINE_CALLS = (
     ("get", f"{PREFIX}/source", None, "/source"),
     ("put", f"{PREFIX}/source", {"url": SOURCE_URL, "pat": PAT}, "/source"),
     ("post", SUBMIT_PATH, None, "/jobs"),
+    ("post", REBUILD_PATH, None, "/jobs"),
     ("post", INSTALL_PATH, None, "/jobs"),
     ("post", ROLLBACK_PATH, {"confirm": True}, "/jobs"),
     ("post", f"{PREFIX}/hub", None, "/jobs"),
     ("get", f"{PREFIX}/status?refresh=1", None, "/update/status"),
 )
+# Les deux soumissions d'une app (miroir exact l'une de l'autre : mêmes
+# refus avant tout appel au moteur).
+APP_SUBMIT_PATHS = pytest.mark.parametrize(
+    "path", [SUBMIT_PATH, REBUILD_PATH], ids=["update", "rebuild"])
+
+
+def _suffix(path: str) -> str:
+    """Le suffixe propre à une soumission d'app ("" pour la mise à jour,
+    "/rebuild" pour le rebuild) — pour rejouer un chemin sur un autre
+    slug."""
+    return path[len(SUBMIT_PATH):]
 
 
 def _use_engine(monkeypatch, tmp_path, token=TOKEN):
@@ -533,15 +545,15 @@ async def test_engine_unreachable_503(client, admin_token, admin_user,
     réglage Source, soumission d'app)."""
     _use_engine(monkeypatch, tmp_path)
     # Les soumissions passent les refus de fiche (dépôt déclaré) et, pour
-    # la mise à jour, résolvent l'identité (disque/Docker absents en test :
-    # identité simulée) avant de parler au moteur ; le retour manuel a
-    # besoin d'un point de restauration conservé (lu du miroir) — c'est le
-    # moteur qui est en panne ici.
+    # la mise à jour comme le rebuild, résolvent l'identité (disque/Docker
+    # absents en test : identité simulée) avant de parler au moteur ; le
+    # retour manuel a besoin d'un point de restauration conservé (lu du
+    # miroir) — c'est le moteur qui est en panne ici.
     await _seed_fiche(async_session)
     await _seed_success_with_point(async_session)
     _ok_identity(monkeypatch)
     admin = get_auth_header(admin_token)
-    assert len(ENGINE_CALLS) == 13  # garde : aucune route moteur oubliée
+    assert len(ENGINE_CALLS) == 14  # garde : aucune route moteur oubliée
     for verb, path, body, engine_path in ENGINE_CALLS:
         with respx.mock(assert_all_called=False) as mock:
             getattr(mock, verb)(f"{ENGINE_HOST}{engine_path}").mock(
@@ -563,7 +575,7 @@ async def test_token_missing_503(client, admin_token, admin_user,
     await _seed_success_with_point(async_session)
     _ok_identity(monkeypatch)
     admin = get_auth_header(admin_token)
-    assert len(ENGINE_CALLS) == 13  # garde : aucune route moteur oubliée
+    assert len(ENGINE_CALLS) == 14  # garde : aucune route moteur oubliée
     for verb, path, body, _engine_path in ENGINE_CALLS:
         kwargs = {"json": body} if body is not None else {}
         r = await getattr(client, verb)(path, headers=admin, **kwargs)
@@ -694,12 +706,14 @@ async def test_submit_app_update_creates_job_and_audits(
     assert SUBMITTED_ID in audit.details
 
 
+@APP_SUBMIT_PATHS
 async def test_submit_refuses_unresolvable_identity_without_side_effect(
         client, admin_token, admin_user, async_session, tmp_path,
-        monkeypatch):
+        monkeypatch, path):
     """Identité non résoluble (IdentityError no_remote) → 422
     {message = remède, reason_key = raison}, AUCUN create_job appelé,
-    fiche inchangée (l'identité ne s'enregistre qu'après résolution)."""
+    fiche inchangée (l'identité ne s'enregistre qu'après résolution) —
+    même refus pour la mise à jour et le rebuild."""
     await _seed_fiche(async_session)
     _failing_identity(monkeypatch, "no_remote")
     _use_engine(monkeypatch, tmp_path)
@@ -707,7 +721,7 @@ async def test_submit_refuses_unresolvable_identity_without_side_effect(
     with respx.mock(assert_all_called=False) as mock:
         engine_route = mock.post(f"{ENGINE_HOST}/jobs").respond(
             202, json={"job": _submitted_view()})
-        r = await client.post(SUBMIT_PATH,
+        r = await client.post(path,
                               headers=get_auth_header(admin_token))
     assert r.status_code == 422
     body = r.json()
@@ -722,10 +736,13 @@ async def test_submit_refuses_unresolvable_identity_without_side_effect(
     assert await _audits(async_session, "update_job_triggered") == []
 
 
+@APP_SUBMIT_PATHS
 async def test_submit_refuses_fiche_kinds(client, admin_token,
-                                          async_session, monkeypatch):
+                                          async_session, monkeypatch,
+                                          path):
     """Fiche atelier / distante / non gérée → 422 reason_key dédié,
-    refusée AVANT toute résolution d'identité (aucun travail disque/git)."""
+    refusée AVANT toute résolution d'identité (aucun travail disque/git) —
+    même refus pour la mise à jour et le rebuild."""
     def _forbidden_resolution(slug):
         raise AssertionError("la fiche doit être refusée sans résolution")
 
@@ -739,7 +756,7 @@ async def test_submit_refuses_fiche_kinds(client, admin_token,
     for overrides, reason_key in cases:
         fiche = await _seed_fiche(async_session, slug="a-exemple",
                                   **overrides)
-        r = await client.post(f"{PREFIX}/apps/a-exemple",
+        r = await client.post(f"{PREFIX}/apps/a-exemple{_suffix(path)}",
                               headers=get_auth_header(admin_token))
         assert r.status_code == 422, reason_key
         assert r.json()["reason_key"] == reason_key, reason_key
@@ -749,12 +766,15 @@ async def test_submit_refuses_fiche_kinds(client, admin_token,
         await async_session.commit()
 
 
-async def test_submit_unknown_app_404(client, admin_token):
-    """Slug inconnu du Hub → 404, sans parler au moteur."""
+@APP_SUBMIT_PATHS
+async def test_submit_unknown_app_404(client, admin_token, path):
+    """Slug inconnu du Hub → 404, sans parler au moteur (mise à jour comme
+    rebuild)."""
     with respx.mock(assert_all_called=False) as mock:
-        r = await client.post(f"{PREFIX}/apps/inconnue",
+        r = await client.post(f"{PREFIX}/apps/inconnue{_suffix(path)}",
                               headers=get_auth_header(admin_token))
     assert r.status_code == 404
+    assert "inconnue" in r.json()["detail"]
     assert not mock.routes
 
 
@@ -1040,7 +1060,7 @@ async def test_rebuild_route_passes_through_409(
                 "job": _submitted_view(state="running")}
     with respx.mock(assert_all_called=False) as mock:
         route = mock.post(f"{ENGINE_HOST}/jobs").respond(409, json=conflict)
-        r = await client.post(f"{SUBMIT_PATH}/rebuild",
+        r = await client.post(REBUILD_PATH,
                               headers=get_auth_header(admin_token))
     assert r.status_code == 409
     assert r.json() == conflict
@@ -2109,6 +2129,7 @@ async def test_routes_require_admin(client, user_token):
         ("put", f"{PREFIX}/source", {"url": SOURCE_URL}),
         ("post", f"{PREFIX}/adopt", None),
         ("post", SUBMIT_PATH, None),
+        ("post", REBUILD_PATH, None),
         ("post", INSTALL_PATH, None),
         ("get", f"{PREFIX}/apps/exemple-app", None),
         ("post", ROLLBACK_PATH, {"confirm": True}),
