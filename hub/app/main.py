@@ -33,6 +33,7 @@ from app.routes import settings as settings_routes
 from app.routes import network as network_routes
 from app.routes import connections
 from app.routes import network_counters
+from app.routes import firewall
 from app.routes import app_recreate
 from app.routes import routing as routing_routes
 from app.routes import app_socle_check
@@ -1118,6 +1119,7 @@ app.include_router(settings_routes.router)
 app.include_router(network_routes.router)
 app.include_router(connections.router)
 app.include_router(network_counters.router)
+app.include_router(firewall.router)
 app.include_router(app_recreate.router)
 app.include_router(app_socle_check.router)
 app.include_router(vpn.router)
