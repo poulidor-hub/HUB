@@ -42,6 +42,7 @@ const ADMIN_HUB_THEMES = [
             { key: 'oidc', icon: 'fingerprint', name: 'Clients OIDC', desc: 'SSO des apps tierces (Vikunja, Nextcloud…)' },
             { key: 'service-accounts', icon: 'key', name: 'Service Accounts', desc: 'Comptes M2M inter-apps' },
             { key: 'routing', icon: 'signpost', name: 'Accès &amp; routage', desc: 'Zone DNS, FQDN, publication de services' },
+            { key: 'security', icon: 'shield', name: 'Sécurité', desc: 'Firewall et connexions actives' },
         ],
     },
     {
@@ -71,6 +72,7 @@ const ADMIN_HUB_PANELS = {
     oidc: '#tabOidcClients',
     'service-accounts': '#tabServiceAccounts',
     routing: '#tabRouting',
+    security: '#tabSecurity',
     backups: '#tabAppBackups',
     updates: '#tabSystemUpdates',
 };
@@ -83,6 +85,9 @@ const ADMIN_HUB_PAGES = {
     'service-accounts': 'service-accounts',
     backups: 'app-backups',
     oidc: 'oidc-clients',
+    // Sécurité : pas d'ancien onglet — valeur posée pour parité (aucun
+    // handler sse.js ne la consomme aujourd'hui).
+    security: 'admin-security',
 };
 
 function hubIcon(name, extraClass) {
@@ -172,15 +177,16 @@ function showAdminPane(panelId) {
 // (handshake) n'est PAS une mutation → pas d'event sse:vpn_changed, le poll
 // 10 s est le seul rafraîchissement live — il est donc stoppé ici à la
 // sortie, comme le cockpit. Le polling routing a disparu (temps réel —
-// Task 3) ; les pollings Firewall / Connexions de l'Accès & routage
-// (Tasks 13-14) sont stoppés dans leaveAdminHubView.
+// Task 3) ; les pollings Firewall / Connexions de la catégorie « Sécurité »
+// sont stoppés dans leaveAdminHubView.
 function leaveAdminHubView() {
     if (typeof stopConnectivityRefresh === 'function') stopConnectivityRefresh();
     if (typeof stopCockpitPolling === 'function') stopCockpitPolling();
     if (typeof stopVpnPolling === 'function') stopVpnPolling();
-    // Onglets Firewall / Connexions de l'Accès & routage (Tasks 13-14) :
-    // pollings démarrés à l'entrée dans l'onglet, stoppés à la sortie de la
-    // vue (modules chargés après : gardes typeof, comme partout ici).
+    // Pilules Firewall / Connexions de la catégorie « Sécurité »
+    // (admin-security.js) : pollings démarrés à l'entrée dans la pilule,
+    // stoppés à la sortie de la vue (modules chargés après : gardes typeof,
+    // comme partout ici).
     if (typeof stopFirewallPolling === 'function') stopFirewallPolling();
     if (typeof stopConnectionsPolling === 'function') stopConnectionsPolling();
     // Fiche application ouverte (vue apps) : fermée à la sortie de l'outil
@@ -250,6 +256,12 @@ function loadAdminHubTool(key) {
             // réel via sse:routing_updated (poll 5 s supprimé — Task 3).
             if (typeof loadRoutingAdmin === 'function') loadRoutingAdmin();
             break;
+        case 'security':
+            // Catégorie « Sécurité » (plan 2026-12-24-admin-securite) : deux
+            // pilules firewall/connections déléguées — le rendu (re)arme le
+            // polling des cockpits (stop-then-start, contrat Tasks 13-14).
+            if (typeof loadSecurityAdmin === 'function') loadSecurityAdmin();
+            break;
         case 'updates':
             // Centre de mises à jour (livraison 4) : statut servi par le
             // cache du moteur (TTL 60 s) — re-check git réservé au bouton
@@ -316,7 +328,7 @@ function showAdminHub() {
 // consommés par les modules des vues correspondantes — aucun fetch nouveau.
 // Toute erreur ⇒ badge « — » (ton neutre), jamais de popup.
 // Les lignes sans sonde en passe 1 (groupes, dépendances, GitHub, ateliers,
-// OIDC, service accounts, routage) gardent leur badge statique « — ».
+// OIDC, service accounts, routage, Sécurité) gardent leur badge statique « — ».
 
 let _hubStatusesInFlight = false;
 

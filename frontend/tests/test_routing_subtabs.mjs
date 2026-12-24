@@ -3,18 +3,16 @@
 // Copyright (C) 2026 POULIDOR Audit & Développement (Valérian Poulidor)
 
 /**
- * Test autonome (Node >= 18, aucune dépendance) de la réorganisation de
- * l'outil « Accès & routage » (plan 2026-12-24-hub-admin-acces-firewall-connexions,
- * Task 12) :
- *  - ROUTING_SUB_TABS : cinq sous-onglets (apps, services, ports, firewall,
- *    connections) ; isRoutingTab ne couvre que les trois onglets de routage
- *    par noms ;
- *  - les cinq pilules restent rendues quand le routage n'est pas configuré
- *    (les deux nouveaux onglets restent accessibles sans zone) ;
- *  - le bandeau d'état (zone · résolveur · wildcard · IP serveur) n'est rendu
- *    que sur les onglets de routage — jamais sur firewall ni connections ;
- *  - routingSubTab arrête le polling de l'onglet quitté (gardes typeof) et
- *    délègue le rendu aux modules dédiés (Tasks 13-14) ;
+ * Test autonome (Node >= 18, aucune dépendance) de l'allègement de l'outil
+ * « Accès & routage » (plan 2026-12-24-admin-securite, Task 2) :
+ *  - ROUTING_SUB_TABS : trois sous-onglets (apps, services, ports) ;
+ *    isRoutingTab ne couvre que ces trois onglets de routage par noms ;
+ *  - les trois pilules restent rendues quand le routage n'est pas configuré
+ *    (aucune pilule firewall/connections : ces outils vivent désormais dans
+ *    la catégorie hub « Sécurité », admin-security.js — Task 3) ;
+ *  - le bandeau d'état (zone · résolveur · wildcard · IP serveur) reste rendu
+ *    sur les onglets de routage configurés — plus aucune délégation ni
+ *    polling firewall/connections depuis le routage ;
  *  - le partiel n'affiche plus le titre deux fois et n'utilise plus d'icône
  *    emoji ni de classe Bootstrap Icons (sprite Lucide uniquement).
  *
@@ -95,61 +93,55 @@ globalThis.window = globalThis;
 );
 const routing = globalThis.__routingTest;
 
-// --- Cinq sous-onglets, isRoutingTab réservé au routage par noms ---
-assert.equal(routing.ROUTING_SUB_TABS.join(','), 'apps,services,ports,firewall,connections');
+// --- Trois sous-onglets, isRoutingTab réservé au routage par noms ---
+assert.equal(routing.ROUTING_SUB_TABS.join(','), 'apps,services,ports');
 assert.equal(routing.isRoutingTab('apps'), true);
 assert.equal(routing.isRoutingTab('services'), true);
 assert.equal(routing.isRoutingTab('ports'), true);
 assert.equal(routing.isRoutingTab('firewall'), false);
 assert.equal(routing.isRoutingTab('connections'), false);
 
-// --- Cinq pilules, même quand le routage n'est pas configuré ---
+// --- Trois pilules, même quand le routage n'est pas configuré ---
+// Firewall et Connexions ne sont plus des pilules du routage (catégorie hub
+// « Sécurité », admin-security.js) : aucune data-subtab les concernant ne
+// doit survivre ici.
 routing.routingState = { configured: false, zone: '', resolver: {}, wildcard: null, apps: [], services: [] };
-routing.routingActiveSubTab = 'firewall';
+routing.routingActiveSubTab = 'apps';
 routing.renderRoutingAdmin();
 const html = els.routingContent.innerHTML;
-assert.equal((html.match(/data-subtab="/g) || []).length, 5);
-assert.match(html, /data-subtab="firewall"/);
-assert.match(html, /data-subtab="connections"/);
+assert.equal((html.match(/data-subtab="/g) || []).length, 3);
+assert.doesNotMatch(html, /data-subtab="firewall"/);
+assert.doesNotMatch(html, /data-subtab="connections"/);
 
-// --- Cinq pilules rendues même sur un hub non configuré (chemin d'entrée par défaut) ---
-// La branche !configured ne rend pas renderRoutingSubTabs() seul : les cinq
-// pilules (firewall/connections compris) précèdent la carte « non configuré »,
-// sans le bandeau d'état — sinon l'admin ne peut jamais atteindre Firewall ni
-// Connexions sur un hub sans zone (spec §13, vue Connexions dans cet état).
+// --- Trois pilules rendues même sur un hub non configuré (chemin d'entrée par défaut) ---
+// La branche !configured rend les trois pilules avant la carte « non
+// configuré », sans le bandeau d'état.
 routing.routingState = { configured: false, zone: '', resolver: {}, wildcard: null, apps: [], services: [] };
 routing.routingActiveSubTab = 'apps';
 routing.renderRoutingAdmin();
 const html0 = els.routingContent.innerHTML;
-assert.equal((html0.match(/data-subtab="/g) || []).length, 5);
-assert.match(html0, /data-subtab="firewall"/);
-assert.match(html0, /data-subtab="connections"/);
+assert.equal((html0.match(/data-subtab="/g) || []).length, 3);
+assert.doesNotMatch(html0, /data-subtab="firewall"/);
+assert.doesNotMatch(html0, /data-subtab="connections"/);
 assert.match(html0, /non configuré|Configurer/);   // la carte de configuration reste visible
 
-// --- Pas de bandeau d'état sur les nouveaux onglets, bandeau présent sur « apps » ---
+// --- Bandeau « publication automatique » sur les onglets de routage configurés,
+// --- et plus AUCUNE délégation firewall/connections depuis le routage ---
 routing.routingState = {
     configured: true, zone: 'hub.example.lan', resolver: { active: true, count: 1 },
     wildcard: { expires_at: '2027-01-01' }, apps: [], services: [], last_error: '',
 };
-routing.routingActiveSubTab = 'firewall';
-routing.renderRoutingAdmin();
-assert.doesNotMatch(els.routingContent.innerHTML, /Résolveur|publication automatique/);
-routing.routingActiveSubTab = 'connections';
-routing.renderRoutingAdmin();
-assert.doesNotMatch(els.routingContent.innerHTML, /Résolveur|publication automatique/);
+globalThis.renderFirewallPanel = () => { throw new Error('délégation firewall interdite depuis le routage'); };
+globalThis.renderConnectionsPanel = () => { throw new Error('délégation connections interdite depuis le routage'); };
 routing.routingActiveSubTab = 'apps';
 routing.renderRoutingAdmin();
 assert.match(els.routingContent.innerHTML, /publication automatique/);
-
-// --- Délégation et arrêt du polling de l'onglet quitté ---
-const stopped = [], rendered = [];
-globalThis.stopFirewallPolling = () => stopped.push('firewall');
-globalThis.stopConnectionsPolling = () => stopped.push('connections');
-globalThis.renderConnectionsPanel = () => rendered.push('connections');
-routing.routingActiveSubTab = 'firewall';
-routing.routingSubTab({ dataset: { subtab: 'connections' } });
-assert.deepEqual(stopped, ['firewall']);       // on arrête celui qu'on quitte
-assert.deepEqual(rendered, ['connections']);   // on rend celui qu'on ouvre
+routing.routingActiveSubTab = 'services';
+routing.renderRoutingAdmin();
+assert.match(els.routingContent.innerHTML, /publication automatique/);
+routing.routingActiveSubTab = 'ports';
+routing.renderRoutingAdmin();
+assert.match(els.routingContent.innerHTML, /publication automatique/);
 
 // --- Le partiel : titre unique, plus d'icône emoji ni de classe bi ---
 const partial = readFileSync(join(root, 'frontend', 'partials', 'admin-tab-routing.html'), 'utf8');
