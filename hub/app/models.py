@@ -825,6 +825,7 @@ class AppUsageSegment(Base):
     user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False, index=True)
     app_slug = Column(String(50), nullable=False, index=True)
     started_at = Column(DateTime, nullable=False, default=utcnow)
+    last_seen_at = Column(DateTime, nullable=True, default=utcnow)   # dernière preuve de présence (NULL = jamais rafraîchi)
     ended_at = Column(DateTime, nullable=True)   # NULL = segment en cours
     end_reason = Column(String(20))              # disconnect, logout, timeout, forced (switch = legacy)
 
