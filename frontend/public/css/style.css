@@ -936,6 +936,149 @@ body {
     stroke-width: 1.5;
 }
 
+/* ─── Admin « Firewall » (fw-*, admin-firewall.js, tâche 14) ───
+ * Vue technique en lecture seule : six sous-onglets (seconde rangée de
+ * pilules, plus petite), chaque bloc porte sa commande CLI constante et la
+ * voie de lecture. Sorties brutes échappées dans <pre class="fw-pre"> —
+ * aucune animation ni transition ; couleurs uniquement via var(--hub-*).
+ * Le document reste l'unique source de défilement (pas de sous-fenêtre). */
+
+.fw-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+}
+
+.fw-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.fw-tab {
+    font-size: 0.78rem;
+    padding: 0.2rem 0.7rem;
+}
+
+.fw-facts {
+    border: 1px solid var(--hub-row-border);
+    border-radius: 8px;
+    background: var(--hub-head-bg);
+    padding: 8px 14px;
+    margin-bottom: 12px;
+}
+
+.fw-fact {
+    font-size: 0.78rem;
+    color: var(--hub-muted-fg);
+}
+
+.fw-portstools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.fw-search {
+    max-width: 240px;
+}
+
+.fw-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.fw-block {
+    border: 1px solid var(--hub-row-border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    margin-bottom: 12px;
+}
+
+.fw-block-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+    margin-bottom: 6px;
+}
+
+.fw-via {
+    font-size: 0.72rem;
+    color: var(--hub-muted-fg);
+    font-style: italic;
+}
+
+.fw-command {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.fw-command code {
+    background: var(--hub-muted-bg);
+    color: var(--hub-muted-fg);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 0.78rem;
+}
+
+.fw-pre {
+    background: var(--hub-head-bg);
+    border: 1px solid var(--hub-row-border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin: 0;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+.fw-pre-hit {
+    background: var(--hub-warn-bg);
+    border-color: var(--hub-warn-fg);
+}
+
+.fw-hit {
+    background: var(--hub-warn-bg);
+}
+
+.fw-line {
+    display: block;
+}
+
+.fw-unavailable {
+    background: var(--hub-head-bg);
+}
+
+.fw-reason {
+    font-size: 0.8rem;
+    color: var(--hub-muted-fg);
+    margin-bottom: 6px;
+}
+
+.fw-table {
+    font-size: 0.82rem;
+}
+
+.fw-num {
+    font-variant-numeric: tabular-nums;
+}
+
+.fw-muted {
+    color: var(--hub-muted-fg);
+    font-size: 0.78rem;
+}
+
 /* ─── Cockpit système (colonne gauche, cockpit.js) ───
  * Métriques hôte via /api/admin/system/stats (proxy hubctl), polling 10 s.
  * Maquette cockpit-v3 validée. Redessin SVG sec à chaque tick — aucune
