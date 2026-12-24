@@ -3,19 +3,44 @@
 
 # ============================================================
 # Override Compose pour tests isolés
-# Usage :
-#   docker compose -p pouly-test \
-#     -f docker-compose.yml -f docker-compose.test.yml up -d
+# Usage (ce qu'exécute `make test-docker`) :
+#   docker compose -p pouly-test --env-file docker-compose.test.env \
+#     -f docker-compose.yml -f docker-compose.test.yml up -d --build hub-api
 #
 # Isole un Hub de test sans toucher au Hub de production :
-#   - conteneurs renommés (hub-test-*)
-#   - aucune publication de ports hôte (ports: !override [])
-#   - sous-réseau Docker distinct
+#   - projet ET conteneurs dédiés (hub-test-* ; préfixe HUB_TEST_NAME) —
+#     container_name est global (non namespacé par -p) : une seconde pile
+#     de test sur le même hôte change HUB_TEST_NAME ET -p ;
+#   - le .env de production n'est JAMAIS lu : les variables
+#     d'interpolation viennent de docker-compose.test.env (identifiants
+#     jetables, publics) via --env-file ;
+#   - volumes dédiés : AUCUN montage de secrets/, certs/, dns-generated/,
+#     gateway/, storage/, APPS/ ni du socle de l'hôte. Les secrets (clés
+#     JWT, jeton d'atelier, identifiants M2M) vivent en tmpfs — rien sur
+#     le disque, vierge à chaque démarrage, clés régénérées au boot
+#     (AUTO_GENERATE_KEYS=true) ; les autres données de test vivent dans
+#     des volumes nommés DU PROJET (jetables : `down -v`). Sur l'API de
+#     test, ne restent en montage hôte que trois fichiers suivis du dépôt,
+#     en lecture seule ;
+#   - aucune publication de ports hôte (ports: !override []) ; hub-dns
+#     (réseau hôte, port 53 — en conflit avec celui de la production) est
+#     derrière un profil : jamais démarré par défaut ;
+#   - sous-réseau Docker distinct (HUB_TEST_SUBNET).
+#
+# Portée : `make test-docker` ne démarre que hub-api et ses dépendances
+# (db, docker-socket-proxy). Le proxy de socket reste celui de la
+# production (même démon Docker, mêmes droits) : c'est l'isolation des
+# DONNÉES qui est assurée ici, pas celle du démon.
 # ============================================================
+
+# Nom de projet par défaut : sans -p, compose prend le nom du dossier
+# (hub_base) et brancherait la pile de test sur les VOLUMES de production
+# (postgres_data, vpn-config). Fixé ici, -p reste prioritaire.
+name: pouly-test
 
 services:
   db:
-    container_name: hub-test-db
+    container_name: ${HUB_TEST_NAME:-hub-test}-db
     logging:
       driver: json-file
       options:
@@ -26,7 +51,7 @@ services:
     # Renommé comme db/api/frontend : container_name est global (non namespacé
     # par -p) — sans override, la pile de test entre en conflit avec le
     # conteneur hub-docker-socket-proxy du Hub en production.
-    container_name: hub-test-docker-socket-proxy
+    container_name: ${HUB_TEST_NAME:-hub-test}-docker-socket-proxy
     logging:
       driver: json-file
       options:
@@ -34,26 +59,83 @@ services:
         max-file: "3"
 
   hub-api:
-    container_name: hub-test-api
+    container_name: ${HUB_TEST_NAME:-hub-test}-api
     ports: !override []
-    # Indépendance du .env hôte (prod) : APPS_HOST_PATH y pointe vers le vrai
-    # chemin APPS/ (ex. /home/<user>/...) et polluait les tests qui valident
-    # la configuration (test_apps_host_path_setting_default et voisins —
-    # non-régression 3.71.x). Valeur forcée au défaut canonique de config.py ;
-    # le défaut AUTHENTIQUE reste couvert par la suite hôte (pas de .env).
-    # NB : le reset par clé (`APPS_HOST_PATH: !reset null`) est ignoré par
-    # compose v5 — on surcharge explicitement.
-    # (Le `build: !override` qui contournait l'entitlement buildx network.host
-    # est retiré : docker-compose.yml ne déclare plus network:host.)
     environment:
+      # Indépendance du .env hôte (prod) : APPS_HOST_PATH y pointe vers le vrai
+      # chemin APPS/ (ex. /home/<user>/...) et polluait les tests qui valident
+      # la configuration (test_apps_host_path_setting_default et voisins —
+      # non-régression 3.71.x). Valeur forcée au défaut canonique de config.py ;
+      # le défaut AUTHENTIQUE reste couvert par la suite hôte (pas de .env).
+      # NB : le reset par clé (`APPS_HOST_PATH: !reset null`) est ignoré par
+      # compose v5 — on surcharge explicitement.
+      # (Le `build: !override` qui contournait l'entitlement buildx network.host
+      # est retiré : docker-compose.yml ne déclare plus network:host.)
       APPS_HOST_PATH: /data/apps
+      # secrets/ est un tmpfs vide : le Hub génère ses clés JWT au démarrage
+      # (jetables, recréées à chaque boot — jamais celles de la production).
+      AUTO_GENERATE_KEYS: "true"
+    # REMPLACEMENT INTÉGRAL des volumes de docker-compose.yml (tag
+    # !override — sans lui, compose FUSIONNE les listes et les montages rw
+    # de production restaient). Ne rien monter de l'hôte hors des trois
+    # fichiers suivis ci-dessous.
+    volumes: !override
+      # Secrets et clés JWT : tmpfs, jamais le secrets/ de l'hôte (ni ses
+      # identifiants M2M de secrets/service_accounts).
+      - type: tmpfs
+        target: /code/secrets
+        tmpfs:
+          # 64 Mio — des clés et un jeton, rien de plus.
+          size: 67108864
+      # Fichiers suivis du dépôt, lecture seule (version, docs servies par
+      # l'API : /api/docs/integration, /api/docs/changelog).
+      - ./VERSION:/code/VERSION:ro
+      - ./INTEGRATION.md:/code/INTEGRATION.md:ro
+      - ./CHANGELOG.md:/code/CHANGELOG.md:ro
+      # Données de test : volumes nommés du projet (jamais storage/,
+      # certs/, dns-generated/, gateway/, APPS/ ni le socle de l'hôte).
+      - test-storage-backups:/code/storage/backups
+      - test-storage-snapshots:/code/storage/snapshots
+      - test-apps-source:/code/apps_source
+      # Même chemin que la valeur forcée d'APPS_HOST_PATH (les compose des
+      # apps montent APPS/ au chemin hôte ; ici, un dossier de test vide).
+      - test-apps:/data/apps
+      - test-certs:/code/certs
+      - test-dns-generated:/code/dns-generated
+      - test-gateway:/code/gateway
 
   hub-frontend:
-    container_name: hub-test-frontend
+    container_name: ${HUB_TEST_NAME:-hub-test}-frontend
     ports: !override []
+    # Ni la PKI ni les vhosts de la production : les volumes de test.
+    volumes: !override
+      - test-certs:/etc/nginx/ssl:ro
+      - test-gateway:/etc/nginx/vhosts.d:ro
+
+  hub-dns:
+    # Réseau hôte (port 53) : ne peut pas cohabiter avec le hub-dns de
+    # production sur le même hôte — jamais démarré par défaut.
+    profiles:
+      - test-dns
+    volumes: !override
+      # Configuration statique suivie du dépôt (lecture seule), zone
+      # générée : le volume de test, jamais dns-generated/ de l'hôte.
+      - ./dns:/etc/dnsmasq.d:ro
+      - test-dns-generated:/etc/dnsmasq.d-generated:ro
 
 networks:
   hub-network:
     ipam:
       config:
-        - subnet: 10.99.0.0/16
+        - subnet: ${HUB_TEST_SUBNET:-10.99.0.0/16}
+
+volumes:
+  # Volumes nommés DU PROJET de test (préfixe <projet>_) — jetables :
+  # `docker compose -p pouly-test down -v`.
+  test-storage-backups:
+  test-storage-snapshots:
+  test-apps-source:
+  test-apps:
+  test-certs:
+  test-dns-generated:
+  test-gateway:

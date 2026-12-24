@@ -23,6 +23,13 @@ n'appelle que ces routes.
   résolue par le Hub (update_identity) et enregistrée sur la fiche, job
   soumis au moteur (mode update, sans auto-approbation — le plan attend
   l'approbation de l'admin), ligne miroir posée dès le 202 ;
+- POST /apps/{slug}/rebuild — rebuild d'une app (réparer « tourne vX —
+  rebuild requis ») : même parcours que la mise à jour, plus le drapeau
+  ``rebuild: True`` de la demande (le moteur saute le court-circuit
+  already_up_to_date). Un démon hôte trop ancien (hubctl < 0.37.0)
+  l'ignore et répond un 202 sans le restituer : job annulé au mieux + 502
+  verbalisé — jamais un 202 muet dont le verdict « déjà à jour » ferait
+  croire à un rebuild ;
 - POST /apps/{slug}/install — installation d'une app du catalogue en UNE
   transaction serveur : fiche approuvée avant l'appel, values du Hub
   (ports alloués, NON secrètes — HOST_UID et secrets sont faits par le
@@ -521,6 +528,83 @@ async def submit_app_update(
     même que GET /jobs/{id}. 409 du moteur (un job est déjà en cours)
     rendu tel quel, sans miroir ni audit.
     """
+    return await _submit_app_job(request, current_admin, db, slug)
+
+
+# Détail du 502 quand le démon hôte est trop ancien pour le rebuild (spec du
+# 23/12/2026) : aucun hubctl antérieur à 0.37.0 ne connaît le drapeau — il
+# l'ignore en silence et répond un 202 SANS le restituer (le job partirait
+# comme une update banale et le verdict « déjà à jour » masquerait la dérive
+# conteneurs/dépôt que l'admin voulait réparer). Le Hub n'accueille jamais ce
+# 202 muet : job moteur annulé au mieux, 502 verbalisant le remède.
+STALE_DAEMON_REBUILD_DETAIL = ("démon hôte trop ancien pour le rebuild — "
+                               "mettez à jour hubctl puis redémarrez "
+                               "hubctl-update")
+
+# Clé du drapeau de rebuild dans la demande du job : envoyée au moteur ET
+# attendue en écho dans la vue du 202 (la preuve que le drapeau a été compris).
+REBUILD_FLAG = "rebuild"
+
+# Refus de VALIDATION du moteur sur une soumission dont la garde du démon
+# trop ancien est armée : 400 demande invalide (le code réel de hubctl sur
+# POST /jobs), 422 par symétrie de validation. La demande est une update
+# banale plus un drapeau : un moteur qui la refuse en validation est
+# PRÉSUMÉ ne pas connaître le drapeau — la garde ne distingue pas ce refus
+# d'un refus nominal du même code, pour lequel le remède (« mettez à jour
+# hubctl ») est sans effet. Tout autre code (401/403 jeton désynchronisé,
+# 404, 5xx) n'est PAS une panne de version — il suit la conduite commune
+# (restitué, ou 502 « hors contrat » citant le code).
+STALE_DAEMON_REFUSAL_STATUSES = frozenset({400, 422})
+
+
+@router.post("/apps/{slug}/rebuild", status_code=202)
+async def rebuild_app(
+    slug: str,
+    request: Request,
+    current_admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Soumet le rebuild d'une app — MIROIR de la soumission de mise à
+    jour (spec du 23/12/2026 : réparer une app dont les conteneurs tournent
+    sur un build antérieur au dépôt, verdict git « à jour ») : mêmes refus
+    de fiche, même résolution/enregistrement d'identité commitée avant
+    l'appel, même POST /jobs en mode ``update`` SANS auto-approbation —
+    plus le drapeau ``rebuild: True`` (le moteur saute le court-circuit
+    already_up_to_date). Sur un 202 dont la vue RESTITUE le drapeau
+    (hubctl ≥ 0.37.0) : miroir + audit identiques — la vue rendue est
+    celle du miroir, le suivi/plan/approbation/rollback réutilisés tels
+    quels.
+
+    Démon hôte trop ancien (hubctl < 0.37.0) : il ignore le drapeau et
+    répond un 202 SANS le restituer — le job est annulé au mieux et le Hub
+    répond 502 (``STALE_DAEMON_REBUILD_DETAIL``) : jamais un 202 muet dont
+    le verdict « déjà à jour » ferait croire à un rebuild. Même 502 sur un
+    refus de validation du moteur (400/422). Le 409 « un job est déjà en
+    cours » reste rendu tel quel (un moteur occupé n'est pas un démon
+    ancien) ; tout autre code suit la conduite commune (404 restitué, hors
+    contrat → 502 citant le code).
+    """
+    return await _submit_app_job(request, current_admin, db, slug,
+                                 rebuild=True)
+
+
+async def _submit_app_job(request: Request, admin: User,
+                          db: AsyncSession, slug: str, *,
+                          rebuild: bool = False):
+    """Le parcours commun de la mise à jour et du rebuild d'une app
+    (``rebuild`` : la demande porte en plus le drapeau ``REBUILD_FLAG`` et
+    la garde du démon trop ancien est armée).
+
+    (1) 404 app inconnue du Hub ; (2) refus de FICHE avant toute
+    résolution : atelier → 422 ``workshop_app``, distante →
+    ``remote_app``, non gérée → ``unmanaged`` ; identité non résoluble →
+    422 (``reason_key`` = IdentityError.reason, ``message`` = le remède)
+    — aucun effet de bord ; (3) l'identité est enregistrée sur la fiche
+    PUIS commitée avant l'appel (le travail disque/git n'est jamais refait
+    à cause d'un refus du moteur) ; (4) POST /jobs (mode ``update``,
+    SANS auto-approbation — décision « plan puis confirmation » : le job
+    s'arrête en ``awaiting_approval``), suivi par ``_submit_and_track``.
+    """
     found = await db.execute(
         select(Application).where(Application.slug == slug))
     app = found.scalars().first()
@@ -552,81 +636,64 @@ async def submit_app_update(
     # deux fois.
     await record_identity(db, app, ident)
     await db.commit()
+    job_request = {"mode": "update", "identity": identity_request(ident)}
+    details_fmt = "app {slug} dry_run=False job {job_id}"
+    stale_daemon_detail = None
+    if rebuild:
+        # Même enveloppe qu'une update, plus un booléen au premier niveau
+        # (pas un mode à part) — la garde du démon ancien est armée.
+        job_request[REBUILD_FLAG] = True
+        details_fmt = ("app {slug} dry_run=False "
+                       f"{REBUILD_FLAG}=True job {{job_id}}")
+        stale_daemon_detail = STALE_DAEMON_REBUILD_DETAIL
     return await _submit_and_track(
-        request, current_admin, db, slug,
-        {"mode": "update", "identity": identity_request(ident)},
-        details_fmt=f"app {{slug}} dry_run=False job {{job_id}}")
+        request, admin, db, slug, job_request, details_fmt,
+        stale_daemon_detail=stale_daemon_detail)
 
 
-# Détail du 502 quand le démon hôte refuse un rebuild (spec du 23/12/2026) :
-# un hubctl pré-rebuild ne connaît pas le drapeau — mettre à jour hubctl PUIS
-# redémarrer hubctl-update, sinon le job partirait SANS le flag et le verdict
-# « déjà à jour » masquerait la dérive conteneurs/dépôt que l'admin voulait
-# réparer. Le 502 verbalise le remède, jamais un 202 muet.
-STALE_DAEMON_REBUILD_DETAIL = ("démon hôte trop ancien pour le rebuild — "
-                               "mettez à jour hubctl puis redémarrez "
-                               "hubctl-update")
+def _stale_daemon_502(detail: str) -> HTTPException:
+    """Le 502 verbalisé d'un démon hôte trop ancien (rebuild) : le remède
+    de l'appelant, jamais le corps du moteur."""
+    return HTTPException(status_code=502, detail=detail)
 
 
-@router.post("/apps/{slug}/rebuild", status_code=202)
-async def rebuild_app(
-    slug: str,
-    request: Request,
-    current_admin: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db),
-):
-    """Soumet le rebuild d'une app — MIROIR de la soumission update
-    (spec du 23/12/2026 : réparer une app dont les conteneurs tournent sur
-    un build antérieur au dépôt, verdict git « à jour ») : mêmes refus de
-    fiche, même résolution/enregistrement d'identité commitée avant
-    l'appel, même POST /jobs en mode ``update`` SANS auto-approbation —
-    plus le drapeau ``rebuild: True`` (le moteur saute le court-circuit
-    already_up_to_date). Sur 202 : miroir + audit identiques — la vue
-    rendue est celle du miroir, le suivi/plan/approbation/rollback
-    réutilisés tels quels.
+def _stale_daemon_refusal(stale_daemon_detail: str | None,
+                          status: int) -> bool:
+    """Vrai quand le moteur REFUSE EN VALIDATION une soumission dont la
+    garde du démon trop ancien est armée
+    (``STALE_DAEMON_REFUSAL_STATUSES``)."""
+    return (stale_daemon_detail is not None
+            and status in STALE_DAEMON_REFUSAL_STATUSES)
 
-    Un démon hôte trop ancien qui refuse la demande (4xx hors file
-    série) → 502 verbalisé (``STALE_DAEMON_REBUILD_DETAIL``) : jamais un
-    202 muet. Le 409 « un job est déjà en cours » reste rendu tel quel —
-    un moteur occupé n'est pas un démon ancien.
-    """
-    found = await db.execute(
-        select(Application).where(Application.slug == slug))
-    app = found.scalars().first()
-    if app is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"Application « {slug} » inconnue du Hub.")
-    # Refus de FICHE d'abord : aucune résolution (disque, git, Docker)
-    # pour une app qui n'en relève pas (miroir exact de la mise à jour).
-    if app.is_workshop:
-        return _refuse("workshop_app",
-                       "cette app est un atelier : terminez ou publiez "
-                       "l'atelier avant de lancer une mise à jour")
-    if app.is_remote:
-        return _refuse("remote_app",
-                       "app hébergée sur un serveur distant : mettez-la à "
-                       "jour depuis ce serveur, pas depuis le Hub")
-    if app.is_unmanaged:
-        return _refuse("unmanaged",
-                       "app non gérée (launcher-only) : sa mise à jour "
-                       "passe par son déploiement d'origine, pas par le "
-                       "moteur")
+
+def _echoes_flag(view: dict, flag: str) -> bool:
+    """Vrai si la vue du job restitue le drapeau de la demande (booléen
+    exact ``is True``) : la preuve que le moteur l'a compris. Un démon qui
+    ignore la clé ne la range pas dans la demande du job."""
+    job_request = view.get("request")
+    return isinstance(job_request, dict) and job_request.get(flag) is True
+
+
+async def _cancel_unconfirmed_job(engine: EngineClient, job_id: str,
+                                  flag: str) -> bool:
+    """Annule AU MIEUX le job qu'un démon trop ancien a créé sans tenir
+    compte du drapeau. Best-effort : un moteur qui a déjà lancé le job
+    répond 409, un moteur coupé lève — le job suit alors son cours comme
+    une mise à jour banale (le miroir le découvrira) et le 502 de la route
+    n'est jamais masqué. Rend True si l'annulation a été acceptée."""
     try:
-        ident = await resolve_app_identity(slug)
-    except IdentityError as e:
-        return _refuse(e.reason, e.remedy)
-    # L'identité est un fait du parc : enregistrée et commitée AVANT la
-    # soumission — un refus du moteur (409, 503) ne la fera pas résoudre
-    # deux fois.
-    await record_identity(db, app, ident)
-    await db.commit()
-    return await _submit_and_track(
-        request, current_admin, db, slug,
-        {"mode": "update", "identity": identity_request(ident),
-         "rebuild": True},
-        details_fmt=f"app {{slug}} dry_run=False rebuild=True job {{job_id}}",
-        stale_daemon_detail=STALE_DAEMON_REBUILD_DETAIL)
+        status, _payload = await engine.cancel(job_id)
+    except (EngineUnreachable, EngineError) as e:
+        logger.warning(f"annulation du job {job_id} (démon hôte sans le "
+                       f"drapeau {flag}) impossible : {e}")
+        return False
+    if status != 200:
+        logger.warning(f"annulation du job {job_id} (démon hôte sans le "
+                       f"drapeau {flag}) refusée : HTTP {status}")
+        return False
+    logger.warning(f"job {job_id} annulé : le démon hôte n'a pas tenu "
+                   f"compte du drapeau {flag} (version trop ancienne)")
+    return True
 
 
 async def _submit_and_track(request: Request, admin: User,
@@ -651,12 +718,18 @@ async def _submit_and_track(request: Request, admin: User,
     qui n'est pas « hub » (pattern du parc : les sujets d'app, y compris
     un rollback d'app).
 
-    ``stale_daemon_detail`` (rebuild seul) : détail d'un 502 à lever
-    quand le démon hôte refuse la demande autrement que par la file
-    série — le 409 reste rendu tel quel (un moteur occupé n'est pas un
-    démon ancien), tout autre 4xx/erreur moteur dit « démon trop
-    ancien » avec le remède de l'appelant : la demande est une update
-    banale plus un drapeau que seul un vieux démon ignore.
+    ``stale_daemon_detail`` (rebuild seul) : la garde du démon hôte trop
+    ancien, qui l'ignore en silence. Elle ne se manifeste JAMAIS par un
+    202 muet :
+    - refus de VALIDATION du moteur (``STALE_DAEMON_REFUSAL_STATUSES``) →
+      502 ``stale_daemon_detail`` ;
+    - un 202 dont la vue ne restitue PAS ``request[REBUILD_FLAG] is True``
+      → le démon a créé le job sans le drapeau : il est ANNULÉ AU MIEUX
+      (``_cancel_unconfirmed_job``) et le 502 ``stale_daemon_detail`` est
+      levé — ni ligne miroir ni audit.
+    Le 409 de la file série reste rendu tel quel (un moteur occupé n'est
+    pas un démon ancien) ; tout autre code suit la conduite commune
+    (404 restitué, hors contrat → 502 citant le code).
     """
     engine = _engine_for_request()
     try:
@@ -665,19 +738,16 @@ async def _submit_and_track(request: Request, admin: User,
     except EngineUnreachable as e:
         raise _unreachable_503(e)
     except EngineError as e:
-        if stale_daemon_detail is not None:
-            raise HTTPException(status_code=502,
-                                detail=stale_daemon_detail)
+        if _stale_daemon_refusal(stale_daemon_detail, e.status):
+            raise _stale_daemon_502(stale_daemon_detail)
         return _engine_fault(e)
     if status != 202:
         # 409 « un job est déjà en cours », 400 demande refusée : la shape
         # est décidée par le moteur, jamais déduite ni masquée ; rien
         # n'est miroiré ni audité (l'audit de déclenchement porte les
-        # 202, le refus reste dans la réponse). Rebuild : tout refus
-        # HORS file série verbalise le démon trop ancien (jamais un 202
-        # muet — et jamais le 409 déguisé en panne de version).
-        if stale_daemon_detail is not None and status != 409:
-            raise HTTPException(status_code=502, detail=stale_daemon_detail)
+        # 202, le refus reste dans la réponse).
+        if _stale_daemon_refusal(stale_daemon_detail, status):
+            raise _stale_daemon_502(stale_daemon_detail)
         return _passthrough(status, payload)
     view = payload.get("job")
     if not isinstance(view, dict) or not view.get("id"):
@@ -687,10 +757,18 @@ async def _submit_and_track(request: Request, admin: User,
             status_code=502,
             detail="Réponse inattendue du moteur de mise à jour "
                    "(202 sans job identifié).")
+    job_id = str(view["id"])
+    if stale_daemon_detail is not None \
+            and not _echoes_flag(view, REBUILD_FLAG):
+        # Démon trop ancien : 202 SANS le drapeau restitué — le job est
+        # parti comme une update banale et son verdict « déjà à jour »
+        # ferait croire à un rebuild. Annulé au mieux ; jamais miroiré ni
+        # audité.
+        await _cancel_unconfirmed_job(engine, job_id, REBUILD_FLAG)
+        raise _stale_daemon_502(stale_daemon_detail)
     # Ligne miroir immédiate : le suivi commence à la première vue du
     # miroir sans attendre son propre cycle de découverte, et l'origine
     # réelle est posée (le miroir, à son tour suivant, ne l'écrase pas).
-    job_id = str(view["id"])
     row = await db.get(UpdateJob, job_id)
     if row is None:
         row = UpdateJob(**job_from_view(view), origin="ui",

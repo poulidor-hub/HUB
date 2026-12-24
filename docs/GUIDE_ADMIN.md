@@ -397,6 +397,8 @@ démarrage, porte de santé, certificat en service). Suivi identique.
   mise à jour reste manuel.
 
 **API admin (scripting)** : `POST /api/admin/updates/apps/{slug}` (mise à jour),
+`POST /api/admin/updates/apps/{slug}/rebuild` (rebuild, cf. [Le centre de mises
+à jour](#le-centre-de-mises-à-jour)),
 `POST /api/admin/updates/apps/{slug}/install`, `GET /api/admin/updates/jobs`,
 `POST /api/admin/updates/jobs/{id}/approve|recheck|resume|cancel`,
 `GET|PUT /api/admin/updates/source`. Miroir et historique :
@@ -415,11 +417,38 @@ L'onglet **« Mises à jour »** du Hub est le point d'entrée unique :
   arrière »** quand un point de restauration existe.
 - **Liste des apps** : version → cible par app, badges d'état (à jour / à
   mettre à jour / en atelier / non gérée / distante / étape hôte requise /
-  en cours), boutons **Mettre à jour** et **Retour arrière**.
+  en cours), boutons **Mettre à jour** (ou **Rebuild** sur une ligne « ⚠
+  tourne vX — rebuild requis », cf. ci-dessous) et **Retour arrière**.
 - **Suivi partagé** : les étapes du moteur avec durées, journal en direct
   (rafraîchi toutes les 2 s, en pause quand l'onglet est caché), verdict et
   remède.
 - **Historique** : les derniers jobs (verdict, durée, journal consultable).
+
+**Rebuild** (réparer « ⚠ tourne vX — rebuild requis ») : quand une app tourne
+(état *ok*) sur une version différente de celle de son dépôt, sa ligne porte
+ce chip et le bouton **Rebuild** remplace **Mettre à jour**. Le rebuild
+reconstruit les conteneurs sur le code déjà installé, sans tirer de nouvelle
+version — même flux qu'une mise à jour (plan → approbation → bascule → porte
+de santé → retour arrière automatique en cas d'échec post-bascule). Il exige
+**hubctl ≥ 0.37.0** sur la station — la version du démon est celle du survol
+du badge « Daemon opérationnel » du cockpit d'administration
+(`GET /api/admin/system/daemon`, champ `engine`). Le Hub vérifie que le démon
+a bien pris en compte la demande : avec un démon plus ancien il répond 502
+« démon hôte trop ancien pour le rebuild — mettez à jour hubctl puis
+redémarrez hubctl-update », le job parti sans le rebuild est annulé au mieux,
+et rien n'est présenté comme un rebuild réussi (« déjà à jour »).
+
+`POST /api/admin/updates/apps/{slug}/rebuild` — admin uniquement, sans corps :
+
+| Code | Sens |
+|------|------|
+| `202` | Job soumis : corps = vue du miroir (`UpdateJobView`), même forme que `GET /api/admin/updates/jobs/{id}` |
+| `401` / `403` | Non authentifié / non administrateur |
+| `404` | App inconnue du Hub |
+| `409` | Un job est déjà en cours pour cette app (corps du moteur, restitué tel quel) |
+| `422` | Refus avant tout appel au moteur : fiche atelier / distante / non gérée (`reason_key` = `workshop_app`, `remote_app`, `unmanaged`) ou identité non résoluble (`reason_key` = la raison, `message` = le remède) |
+| `502` | Démon hôte trop ancien (ci-dessus), ou réponse hors contrat du moteur (le détail cite le code reçu) |
+| `503` | Moteur injoignable (`hubctl-update.service`) ou jeton d'atelier absent côté Hub — le détail porte la conduite à tenir |
 
 **Retour arrière manuel** : le bouton n'apparaît que si un point de
 restauration existe (la dernière mise à jour réussie du composant). La
@@ -440,7 +469,8 @@ vue concernée. Un job passé par « étape hôte requise » ne notifie que cett
 étape ; le verdict final reste visible dans le centre.
 
 **API admin (scripting)** : `POST /api/admin/updates/hub` (mise à jour du
-Hub), `POST /api/admin/updates/apps/{slug}/rollback` (corps
+Hub), `POST /api/admin/updates/apps/{slug}/rebuild` (rebuild, cf. plus
+haut), `POST /api/admin/updates/apps/{slug}/rollback` (corps
 `{"confirm": true}`), `GET /api/admin/updates/apps/{slug}`
 (`can_rollback`/`rollback_target`), `GET /api/admin/updates/status`
 (passthrough du statut du parc).

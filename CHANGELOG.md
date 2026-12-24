@@ -5,7 +5,6 @@
 - Garde `typeof echarts` dans `audit-charts.js` (dégradation propre, zéro ReferenceError) ; référence `usageChartsDispose` devenue tardive (risque B2 éradiqué).
 - Ordre du bloc script et abonnements top-level inchangés (risques B2 écartés) ; invariant « aucun chargement hors Audit » vérifié et testé.
 - Nouveau `test_echarts_conditionnel.mjs` (comportement vm) ; 29 tests front verts ; `check` = 0.
--
 
 ## [3.158.0] - 24 décembre 2026
 
@@ -14,7 +13,6 @@
 - Page assemblée servie **octet-identique** (preuve par reconstruction + cmp/sha256 indépendants) — aucun changement de rendu.
 - Outillage : épinglage du squelette à 30 fragments dans le test de fragments ; la ronde `collapse`/`build` rejouée et prouvée en sandbox par la relecture indépendante.
 - 28 tests front verts ; `check` = 0 (cohérence partials ↔ page prouvée).
--
 
 ## [3.157.0] - 24 décembre 2026
 
@@ -23,7 +21,6 @@
 - Seule déconnexion : 401/403 **explicites** du endpoint de refresh (token révoqué/expiré) — comportement historique préservé.
 - Prédicat pur `isRetryableRefreshFailure` + logique de file/backoff extraite pour tests ; nouveau `test_session_resilience.mjs` (15 assertions : prédicat, backoff, file ordonnée sans doublon, déconnexion unique, événements) ; 28 tests front verts.
 - Contrat identique à celui codifié au socle (HUBsocle 2.52.0, skill `resilient-session`) pour les apps.
--
 
 ## [3.156.0] - 24 décembre 2026
 
@@ -31,7 +28,6 @@
 - Branding : si `branding/logo.svg` est déployé, la navbar l'affiche à la place de l'icône (sonde silencieuse `new Image()`, hauteur 1,2rem) ; sinon état inchangé.
 - Accessibilité (§3.1 de la carte de migration) : `.hub-status-badge` 4,22→**7,35:1**, `.vpn-user-last-seen` 4,22→**7,35:1**, `.vpn-user-avatar` (texte normal 13,1px gras) 3,91→**5,59:1** — via les tokens existants (aucune valeur de token changée), ratios verrouillés ±0,01 dans `test_css_tokens.mjs`.
 - 27 tests front verts ; `check` = 0 ; pin du test de fragments ré-épinglé (markup navbar volontairement changé).
--
 
 ## [3.155.0] - 24 décembre 2026
 
@@ -39,7 +35,6 @@
 - `branding/branding.json` (optionnel, gitigné) : `{ "name": …, "title": … }` — copié par `scripts/build-branding.sh` vers `frontend/public/branding/`, retiré si la source disparaît.
 - Navbar : le nom est porté par `<span id="brandName">Hub</span>` (défaut inchangé) ; au boot, `init.js` (`applyBrandingTexts`) applique `name` et `title` via un fetch silencieux borné à 3 s (échec/404 → textes d'origine, aucune trace en console, boot non bloqué).
 - Tests : `test_branding_texts.mjs` (générateur présent/absent/jamais-existé, hook, fetch déclaré) ; 27 tests front verts ; `check` = 0.
--
 
 ## [3.154.0] - 24 décembre 2026
 
@@ -48,7 +43,6 @@
 - `index.html` : `css/tokens.client.css` lié ENTRE `tokens.css` et `style.css` (la cascade écrase nos valeurs sans les changer) ; favicon servi depuis `branding/favicon.svg`.
 - `scripts/build-branding.sh` idempotent (placeholder si absent, défaut si source disparue) ; `.gitignore` complet ; `docs/BRANDING-HUB.md`.
 - Tests : nouveau `test_branding_layer.mjs` (4 scénarios en bac à sable, git status vide vérifié) ; pin du test de fragments ré-épinglé (markup changé volontairement) ; 26 tests front verts ; `check` = 0.
--
 
 ## [3.153.0] - 24 décembre 2026
 
@@ -56,7 +50,6 @@
 - `css/tokens.css` vendorisé depuis HUBCSS 0.5.0 (nouveaux tokens `purple #9333ea` / `purple-soft #f3e8ff` / `muted-light #9ca3af` — valeurs = littéraux Hub : rendu inchangé).
 - Adoption des 3 dernières variables du niveau B : `--vpn-purple` → `--hub-color-purple`, `--vpn-purple-bg` → `--hub-color-purple-soft`, `--vpn-gray-light` → `--hub-color-muted-light` (motif alias, replis littéraux exacts) — les écrans VPN et Apps GitHub n'ont plus aucune variable hors tokens.
 - `test_css_tokens.mjs` : verrous `ALIAS_TOKENS_050` (alias + valeur résolue) ; verrous AA existants (4,61 / 4,57) intacts ; 25 tests front verts ; aucun fragment touché (`check` = 0).
--
 
 ## [3.152.0] - 23 décembre 2026
 
@@ -83,9 +76,9 @@
 
 ### ⚡ Bouton « Rebuild » dans la vue Mises à jour (réparer « ⚠ tourne vX — rebuild requis »)
 - `POST /api/admin/updates/apps/{slug}/rebuild` (202) : miroir exact de la soumission de mise à jour (refus de fiche, identité résolue et commitée avant l'appel, `POST /jobs` mode `update` + `rebuild: true`, miroir SQL + audit) — le moteur saute le court-circuit `already_up_to_date` et reconstruit les conteneurs sur le code en place (plan → approbation → bascule → porte de santé → rollback auto, flux inchangés).
-- Verbalisation démon ancien : tout refus du démon hôte hors file série (le 409 « un job est déjà en cours » reste rendu tel quel) → 502 « démon hôte trop ancien pour le rebuild — mettez à jour hubctl puis redémarrez hubctl-update » ; jamais un 202 muet.
+- Démon hôte trop ancien : la demande porte un drapeau que hubctl < 0.37.0 ignore en silence (il répond 202 sans le restituer). Le 502 « démon hôte trop ancien pour le rebuild — mettez à jour hubctl puis redémarrez hubctl-update » n'est réellement efficace que depuis 3.159.1 (refus de validation 400/422, et 202 sans le drapeau restitué : job moteur annulé au mieux) ; en 3.150.0 seul un refus du moteur était verbalisé, et un 202 muet passait.
 - Front : la ligne portant le chip « rebuild requis » (état ok, version sondée ≠ VERSION du dépôt, normalisation partagée `normVersion` entre chip et bouton) affiche un bouton **Rebuild** à la place de « Mettre à jour » ; au clic, POST `/rebuild` puis le suivi existant (bandeau, plans en attente, historique, rollback). App arrêtée ou sans écart : bouton « Mettre à jour » inchangé.
-- Requiert hubctl ≥ 0.37.0 (flag `rebuild` du moteur + repli socle courant si les images du pin sont absentes) ; démon plus ancien → 502 avec le remède.
+- Requiert hubctl ≥ 0.37.0 (flag `rebuild` du moteur + repli socle courant si les images du pin sont absentes). Avec un démon plus ancien, le job partait sans le drapeau et concluait « déjà à jour » sans rien reconstruire — la garde qui le refuse est effective depuis 3.159.1 (voir cette entrée).
 - Tests : backend 2926 passed (+3 rebuild : flag transmis, verbalisation 502, 409 passthrough) ; front 25 fichiers verts (+2 : bouton sur la ligne en dérive, « Mettre à jour » conservé sans écart).
 
 ---

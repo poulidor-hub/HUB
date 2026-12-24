@@ -1,6 +1,6 @@
 # HUB — Hub central POULIDOR
 
-![version](https://img.shields.io/badge/version-3.149.5-blue)
+![version](https://img.shields.io/badge/version-3.159.0-blue)
 
 Portail central du parc POULIDOR : **authentification SSO**, registre des applications,
 messagerie, sauvegardes et administration. Toutes les applications du parc s'y
@@ -80,7 +80,7 @@ make up-prod      # démarrer (compose + override si présent)
 make up-dev       # démarrer en mode dev (reload, logs verbeux)
 make logs         # suivre les logs
 make test         # suite de tests (parallèle, SQLite en mémoire)
-make test-docker  # tests sur stack compose isolée (-p pouly-test)
+make test-docker  # tests sur stack compose isolée (projet pouly-test : volumes, identifiants et .env de test)
 make db-pgss-enable # créer l'extension pg_stat_statements (1 fois, idempotent)
 ```
 
@@ -109,7 +109,7 @@ HUB_base/
 ├── hub/            ← Backend FastAPI : app/, routes/ (33 routeurs), migrations/, tests/
 ├── frontend/       ← SPA vanilla JS servie par nginx (public/, js/modules/)
 ├── docs/           ← Guides : installation, admin, architecture, HTTPS, cahier des charges
-├── scripts/        ← gen-secrets.sh, migration secrets legacy
+├── scripts/        ← outillage : gen-secrets.sh, build_index.py (fragments d'index.html), build-branding.sh, maintenance
 ├── secrets/        ← clés JWT + service accounts (gitignoré)
 ├── certs/          ← PKI interne (CA + cert serveur, générés au 1er boot)
 └── storage/        ← backups applicatifs + snapshots du Hub
@@ -150,8 +150,11 @@ git submodule update --init --recursive
 
 ## Versionnage
 
-`VERSION` fait foi (actuellement 3.133.1), synchronisée dans le frontend par
-`sync_version.py`. Historique : [`CHANGELOG.md`](CHANGELOG.md).
+`VERSION` fait foi, synchronisée par `sync_version.py` dans `INTEGRATION.md`,
+`CHANGELOG.md`, le badge d'en-tête de ce README et le frontend (`?v=` des
+assets, badge de la navbar). `python3 sync_version.py check` contrôle la
+cohérence (code de sortie 1 si un dérivé diffère). Historique :
+[`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 

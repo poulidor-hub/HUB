@@ -116,3 +116,79 @@ class TestSSEHeartbeatCadence:
             "Vérifier asyncio.wait_for(queue.get(), timeout=...) dans "
             "app/routes/events.py."
         )
+
+
+# ── Arrêt du flux et connexion SQLite unique du test ─────────────────────────
+#
+# Régression du 24/12/2026 : test_sse_app_param.py::test_stream_with_app_opens_segment
+# échouait par intermittence sous charge (sqlite3.ProgrammingError: Cannot
+# operate on a closed database — 1 passage complet sur 2).
+#
+# Mécanisme : la connexion SSE démarre le health checker (routes/events.py →
+# start_cleanup_task), qui ouvre ses propres sessions ; à la fermeture du
+# flux, stop_health_checker() l'arrête par Task.cancel(). Une tâche
+# SQLAlchemy async annulée PENDANT un aller-retour base invalide SA
+# connexion (CancelledError compte pour une déconnexion, par conception) :
+# sans effet sur un pool réel, fatal sur le StaticPool des tests — connexion
+# SQLite unique, que la session du test utilise ensuite. Sous charge, le
+# cycle de 10 s du checker dérive jusqu'à l'arrêt du flux (15 s) et
+# l'annulation tombe en vol.
+
+
+def _ralentir_requete_health_checker(monkeypatch, duree: float) -> None:
+    """Allonge, DANS LE THREAD SQLite (jamais la boucle d'événements),
+    l'aller-retour base du health checker (sa lecture des apps actives) :
+    sans la boucle périodique inactive (conftest), l'arrêt du flux le trouve
+    forcément en vol."""
+    import time
+
+    import aiosqlite.core as aiosqlite_core
+
+    original = aiosqlite_core.Connection._execute
+
+    async def _execute(self, fn, *args, **kwargs):
+        sql = args[0] if args else ""
+        if (getattr(fn, "__name__", "") == "execute"
+                and isinstance(sql, str)
+                and "applications" in sql and "is_unmanaged" in sql):
+            def lent(*a, **k):
+                time.sleep(duree)
+                return fn(*a, **k)
+
+            return await original(self, lent, *args, **kwargs)
+        return await original(self, fn, *args, **kwargs)
+
+    monkeypatch.setattr(aiosqlite_core.Connection, "_execute", _execute)
+
+
+@pytest.mark.asyncio
+async def test_arret_flux_ne_referme_pas_la_connexion_du_test(
+        async_engine, async_session, test_user, test_app, monkeypatch):
+    """L'arrêt du flux coïncide avec un cycle du health checker (intervalles
+    raccourcis, requête du checker allongée dans le thread SQLite) : la
+    session du test doit toujours pouvoir lire après la fermeture — la
+    boucle périodique est inactive en test (conftest :
+    _health_checker_loop_idle), l'annulation ne touche plus la base."""
+    from sqlalchemy import select
+
+    from app import health_checker
+    from app.models import AppUsageSegment
+    from app.routes import events as sse_events
+    from tests.test_usage_segments import _make_session
+
+    monkeypatch.setattr(sse_events, "HEARTBEAT_INTERVAL_S", 0.30)
+    monkeypatch.setattr(health_checker, "HEALTH_CHECK_INTERVAL", 0.02)
+    _ralentir_requete_health_checker(monkeypatch, 0.12)
+    await _make_session(async_session, test_user)
+    sse_events._last_seen.pop(test_user.id, None)
+    sse_events._last_app_slug.pop(test_user.id, None)
+    beacon = generate_beacon_token(test_user.id)
+    path_qs = (f"/api/events/stream?user_id={test_user.id}"
+               f"&beacon_token={beacon}&app=test-app")
+
+    assert await _collecter_premier_ping(path_qs, timeout_s=6)
+
+    # Le flux est fermé (le health checker a été arrêté) : la connexion du
+    # test doit être intacte.
+    segs = (await async_session.execute(select(AppUsageSegment))).scalars().all()
+    assert any(s.app_slug == "test-app" and s.ended_at is None for s in segs)
