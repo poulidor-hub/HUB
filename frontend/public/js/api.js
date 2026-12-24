@@ -1949,6 +1949,53 @@ class HubAPI {
         return this.request('/admin/system/daemon');
     }
 
+    // ===== Connexions actives & pare-feu (panneaux admin, tâches 13/14) =====
+
+    /**
+     * Instantané des connexions actives de l'hôte, par canal (ss côté agent
+     * hôte via proxy hubctl — hub/app/routes/connections.py).
+     * @returns {Promise<Object>} connexions groupées par canal.
+     */
+    async getConnections() {
+        return this.request('/admin/connections');
+    }
+
+    /**
+     * Compteurs réseau cumulés des interfaces de l'hôte ({ rx, tx } en
+     * octets par interface — hub/app/routes/network_counters.py). Relevé
+     * potentiellement lent (lecture /proc côté agent) : délai 15 s.
+     * @returns {Promise<Object>} compteurs cumulés par interface.
+     */
+    async getNetworkCounters() {
+        return this.request('/admin/network/counters', { timeout: 15000 });
+    }
+
+    /**
+     * Ports publiés par Docker (hub/app/routes/firewall.py).
+     * @returns {Promise<Object>} ports publiés et leurs mappings.
+     */
+    async getFirewallPorts() {
+        return this.request('/admin/firewall/ports');
+    }
+
+    /**
+     * Règles iptables du pare-feu, via le conteneur VPN (chaîne ssh/hôtes —
+     * exécution distante lente : délai 20 s).
+     * @returns {Promise<Object>} règles par chaîne.
+     */
+    async getFirewallRules() {
+        return this.request('/admin/firewall/rules', { timeout: 20000 });
+    }
+
+    /**
+     * État pare-feu de l'hôte via le service hôte hubctl (proxy tolérant —
+     * hub/app/routes/firewall.py).
+     * @returns {Promise<Object>} état de l'hôte (nftables/iptables).
+     */
+    async getFirewallHost() {
+        return this.request('/admin/firewall/host');
+    }
+
     // ===== Certificat CA (endpoint PUBLIC, cf. cert-download.js) =====
 
     /**
