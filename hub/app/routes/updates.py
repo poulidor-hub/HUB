@@ -548,11 +548,12 @@ REBUILD_FLAG = "rebuild"
 # Refus de VALIDATION du moteur sur une soumission dont la garde du démon
 # trop ancien est armée : 400 demande invalide (le code réel de hubctl sur
 # POST /jobs), 422 par symétrie de validation. La demande est une update
-# banale plus un drapeau : un moteur qui la refuse en validation ne connaît
-# pas le drapeau. Tout autre code (401/403 jeton désynchronisé, 404, 5xx)
-# n'est PAS une panne de version — il suit la conduite commune (restitué,
-# ou 502 « hors contrat » citant le code) : le remède « mettez à jour
-# hubctl » ne le résoudrait pas.
+# banale plus un drapeau : un moteur qui la refuse en validation est
+# PRÉSUMÉ ne pas connaître le drapeau — la garde ne distingue pas ce refus
+# d'un refus nominal du même code, pour lequel le remède (« mettez à jour
+# hubctl ») est sans effet. Tout autre code (401/403 jeton désynchronisé,
+# 404, 5xx) n'est PAS une panne de version — il suit la conduite commune
+# (restitué, ou 502 « hors contrat » citant le code).
 STALE_DAEMON_REFUSAL_STATUSES = frozenset({400, 422})
 
 

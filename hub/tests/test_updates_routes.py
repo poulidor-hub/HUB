@@ -982,7 +982,8 @@ async def test_rebuild_route_validation_refusal_verbalizes_old_daemon(
     """Refus de VALIDATION du moteur sur un rebuild (400 demande invalide,
     422) → 502 « démon hôte trop ancien pour le rebuild — … » : la demande
     est une update banale plus un drapeau, un moteur qui la refuse en
-    validation ne connaît pas le drapeau ; ni miroir ni audit — la
+    validation est présumé ne pas le connaître (la garde ne distingue pas
+    ce refus d'un refus nominal du même code) ; ni miroir ni audit — la
     soumission n'a pas eu lieu."""
     await _seed_fiche(async_session)
     _ok_identity(monkeypatch)
