@@ -115,6 +115,36 @@ def _health_checker_docker_neutralized(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _health_checker_loop_idle(monkeypatch):
+    """Par défaut, la boucle PÉRIODIQUE du health checker est inactive en test.
+
+    Elle démarre à la première connexion SSE (routes/events.py →
+    start_cleanup_task) et s'arrête par Task.cancel() quand le dernier
+    client part. Une tâche SQLAlchemy async annulée PENDANT un aller-retour
+    base invalide SA connexion (CancelledError compte pour une déconnexion,
+    par conception) : sans effet sur un pool réel, fatal sur le StaticPool
+    des tests — connexion SQLite unique partagée, que la session du test
+    utilise ensuite (« Cannot operate on a closed database », intermittent
+    sous charge : le cycle de 10 s du checker rejoint l'arrêt du flux à
+    15 s — incident du 24/12/2026, test_api_events_sse.py).
+
+    La tâche existe toujours (start / stop / is_running inchangés) mais ne
+    touche plus la base. Aucun test n'attend un cycle réel ; celui qui en a
+    besoin rétablit `periodic_health_check` explicitement (convention
+    conftest).
+    """
+    import asyncio
+
+    from app import health_checker
+
+    async def _idle() -> None:
+        # Jamais réveillé, annulable proprement : aucun accès base.
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(health_checker, "periodic_health_check", _idle)
+
+
+@pytest.fixture(autouse=True)
 def _ws_containers_neutralized(monkeypatch):
     """Par défaut, _ws_containers_remaining ne voit AUCUN conteneur (False).
 
