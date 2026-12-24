@@ -190,7 +190,7 @@ assert.equal(
 const MAPPINGS_3 = [
     { container: 'app-alpha-api-1', app_slug: 'app-alpha', hub: false, host_ip: '0.0.0.0', host_port: 9001, container_port: 8000, proto: 'tcp' },
     { container: 'hub-frontend', app_slug: null, hub: true, host_ip: '::', host_port: 4200, container_port: 80, proto: 'tcp' },
-    { container: 'hub-api-1', app_slug: null, hub: true, host_ip: '192.168.1.10', host_port: 9443, container_port: 8000, proto: 'tcp' },
+    { container: 'hub-api-1', app_slug: null, hub: true, host_ip: '192.0.2.10', host_port: 9443, container_port: 8000, proto: 'tcp' },
 ];
 assert.deepEqual(fwBindingsSummary(MAPPINGS_3), { ports: 3, mappings: 3, allInterfaces: 2, specificIp: 1 });
 assert.deepEqual(fwBindingsSummary([]), { ports: 0, mappings: 0, allInterfaces: 0, specificIp: 0 });
@@ -207,7 +207,7 @@ assert.deepEqual(
     [9100], 'slug suffixé -ws → atelier'
 );
 assert.equal(fwFilterMappings(MAPPINGS_3, 'all', '9443').length, 1, 'recherche sur le port');
-assert.equal(fwFilterMappings(MAPPINGS_3, 'all', 'ged').length, 1, 'recherche sur le conteneur');
+assert.equal(fwFilterMappings(MAPPINGS_3, 'all', 'app-alpha').length, 1, 'recherche sur le conteneur');
 assert.equal(fwFilterMappings(MAPPINGS_3, 'hub', 'ged').length, 0, 'recherche ET chip se combinent');
 
 // fwFactLines : bandeau de faits avec la voie de lecture, tolérant aux nulls
@@ -334,7 +334,7 @@ fwRender();
 
 t.fwTab = 'listen';
 t.fwRules = { available: true, reason: null, facts: {}, sections: {
-    listen: 'LISTEN 0 128 0.0.0.0:9001 0.0.0.0:*\nLISTEN 0 4096 192.168.1.10:9443 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n',
+    listen: 'LISTEN 0 128 0.0.0.0:9001 0.0.0.0:*\nLISTEN 0 4096 192.0.2.10:9443 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*\n',
     iptables_save: '', ip6tables_save: '', policies: '',
 } };
 fwRender();

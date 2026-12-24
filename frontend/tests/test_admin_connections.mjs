@@ -155,7 +155,7 @@ const SNAP = {
         { key: 'vpn', label: 'VPN', state: 'ok', users: [{ user_id: 1, username: '<script>x</script>',
             device: 'Laptop', ip: '10.8.0.2', apps: ['app-alpha', 'compta-gestion'], vpn_only: false }] },
         { key: 'local', label: 'Local', state: 'ok', users: [{ user_id: 2, username: 'j.bernard',
-            device: null, ip: '192.168.1.32', apps: ['app-alpha'], vpn_only: false }] },
+            device: null, ip: '192.0.2.32', apps: ['app-alpha'], vpn_only: false }] },
         { key: 'external', label: 'Externe', state: 'ok', users: [] },
     ],
     apps: [], services: [],

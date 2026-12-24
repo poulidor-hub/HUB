@@ -24,13 +24,13 @@ from tests.presence_helpers import open_segment
 
 
 def test_lane_vpn_peer_wins_over_local_ip():
-    assert classify_lane("192.168.1.32", True, "10.8.0.0/24", ["192.0.2.0/24"]) == "vpn"
+    assert classify_lane("192.0.2.32", True, "10.8.0.0/24", ["192.0.2.0/24"]) == "vpn"
 
 def test_lane_by_vpn_subnet():
     assert classify_lane("10.8.0.9", False, "10.8.0.0/24", []) == "vpn"
 
 def test_lane_local_with_prefixes():
-    assert classify_lane("192.168.1.45", False, "10.8.0.0/24", ["192.0.2.0/24"]) == "local"
+    assert classify_lane("192.0.2.45", False, "10.8.0.0/24", ["192.0.2.0/24"]) == "local"
 
 def test_lane_external():
     assert classify_lane("203.0.113.7", False, "10.8.0.0/24", ["192.0.2.0/24"]) == "external"
@@ -56,7 +56,10 @@ async def test_snapshot_counts(async_session, test_user):
         local_network_known=True, idle_minutes=20)
     assert snap["totals"] == {"online": 1, "flows": 2, "apps_active": 2}
     assert snap["lanes"][0]["users"][0]["vpn_only"] is True        # peer sans session
-    assert snap["apps"][0] == {"slug": "compta-gestion", "name": "Compta", "is_workshop": False,
+    # applications utilisées d'abord (personnes décroissantes), puis par slug : « app-alpha » < « compta-gestion »
+    assert snap["apps"][0] == {"slug": "app-alpha", "name": "App alpha", "is_workshop": False,
+                               "lanes": {"vpn": 0, "local": 0, "external": 1}}
+    assert snap["apps"][1] == {"slug": "compta-gestion", "name": "Compta", "is_workshop": False,
                                "lanes": {"vpn": 0, "local": 0, "external": 1}}
 
 async def test_route_requires_admin(client, user_token):
