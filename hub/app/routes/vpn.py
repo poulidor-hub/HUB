@@ -85,6 +85,17 @@ def _docker_exec(container: str, cmd: list[str]) -> tuple[int, str]:
     return result.exit_code if result.exit_code is not None else -1, output
 
 
+def exec_in_wireguard(cmd: list[str]) -> tuple[int, str]:
+    """Exécute une commande dans le conteneur WireGuard (enveloppe
+    publique de _docker_exec(_WG_CONTAINER, cmd) — consommateurs hors
+    routes VPN : vues admin Connexions / Firewall).
+
+    Lève si l'API Docker ou le conteneur est indisponible (même contrat
+    que _docker_exec) : l'appelant gère l'exception.
+    """
+    return _docker_exec(_WG_CONTAINER, cmd)
+
+
 def _docker_restart(container: str) -> bool:
     """Redémarre un conteneur via l'API Docker. Retourne True si OK."""
     import docker
@@ -216,6 +227,15 @@ async def _set_setting(db: AsyncSession, key: str, value: str, user_id: int) -> 
         setting.value = value
         setting.updated_at = utcnow()
         setting.updated_by_id = user_id
+
+
+async def get_vpn_subnet(db: AsyncSession) -> str:
+    """Sous-réseau du tunnel VPN (réglage vpn_subnet, défaut 10.8.0.0/24).
+
+    Public : consommé par la config serveur ET les vues admin Connexions
+    / Firewall (habillage des IP des peers).
+    """
+    return await _get_setting(db, VPN_SUBNET) or "10.8.0.0/24"
 
 
 def _generate_keypair() -> tuple[str, str]:
@@ -656,7 +676,7 @@ async def get_server_config(
     server_pubkey = await _get_setting(db, VPN_SERVER_PUBKEY)
     endpoint = await _get_setting(db, VPN_ENDPOINT)
     listen_port_str = await _get_setting(db, VPN_LISTEN_PORT) or "51820"
-    subnet = await _get_setting(db, VPN_SUBNET) or "10.8.0.0/24"
+    subnet = await get_vpn_subnet(db)
 
     return {
         "initialized": bool(server_privkey),
@@ -740,11 +760,11 @@ async def generate_wireguard_key(
 # Endpoints — Peers
 # =============================================================================
 
-@router.get("/peers")
-async def list_peers(
-    current_admin: User = Depends(get_current_admin),
-    db: AsyncSession = Depends(get_db),
-):
+async def load_vpn_peers(db: AsyncSession) -> list[dict]:
+    """La liste des peers construite par GET /peers (mêmes champs), publique
+    pour les vues admin Connexions / Firewall : stats live depuis wg show
+    (absent ⇒ tous peers non connectés), transferts pretty ou raw bytes.
+    """
     result = await db.execute(select(VpnPeer).order_by(VpnPeer.id))
     peers = result.scalars().all()
 
@@ -790,7 +810,15 @@ async def list_peers(
             "connected": connected,
         })
 
-    return {"peers": peer_list}
+    return peer_list
+
+
+@router.get("/peers")
+async def list_peers(
+    current_admin: User = Depends(get_current_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    return {"peers": await load_vpn_peers(db)}
 
 
 @router.post("/peers")
