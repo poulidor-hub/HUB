@@ -1,3 +1,39 @@
+## [3.161.0] - 24 décembre 2026
+
+### ⚡ Catégorie admin « Sécurité » + publication routing résiliente
+
+- **Administration** : nouvelle carte « Sécurité » — panneau `#tabSecurity` à deux
+  pilules (Firewall · Connexions) déléguant aux modules existants
+  (`renderFirewallPanel` / `renderConnectionsPanel` inchangés — cockpit intact) ;
+  en-tête standard (retour Administration + icône `shield` du sprite Lucide),
+  route `#admin/security`, entrées `ADMIN_HUB_THEMES`/`ADMIN_HUB_PANELS`/
+  `ADMIN_HUB_PAGES` + case `loadAdminHubTool`. Polling inchangé : stop à la sortie
+  de vue (`leaveAdminHubView`), stop-then-start au switch de pilule.
+- **« Accès & routage » allégé à trois onglets** (Applications · Services tiers ·
+  Ports — lecture seule) : la délégation firewall/connexions et les stops de
+  polling associés sont retirés d'`admin-routing.js` (`ROUTING_SUB_TABS` à 3 clés).
+- **Front** : nouveau module `admin-security.js` (pattern de `admin-routing.js`),
+  partial `admin-tab-security.html` + marqueur dans `admin.html` (fragments nichés),
+  sha256 normalisé de `test_index_fragments.mjs` recalculé. Styles existants
+  réutilisés (`nav-pills`, `btn` Bootstrap) — aucune nouvelle couche CSS, aucune
+  animation.
+- **fix(routing)** : `_reload_containers` remplace le budget fixe 4 tentatives × 5 s
+  par une attente par condition — polling `container.status` jusqu'à `running`
+  (deadline 60 s, poll 2 s). Incident du 24/12 : au boot, `hub-frontend` n'était
+  running que 37 s après `hub-api` ; le budget (~20 s) était épuisé 4 s avant son
+  démarrage → « reloads impossibles après 4 tentatives : 409 … is not running »,
+  rollback des fichiers et bandeau d'erreur persisté. Désormais : conteneur absent,
+  statut non-running ou 409 transitoire = condition d'attente ; code retour ≠ 0 =
+  `_ReloadCommandError` fatale (aucun retry, rollback `publish()` inchangé) ; à
+  l'échéance, `RuntimeError` actionnable (nom du conteneur + état + consigne).
+- **Tests** : `test_routing_reload.py` réécrit (fakes `status`/`reload` scénarisés,
+  5 cas TDD dont l'erreur actionnable never-running) ; fakes docker des tests
+  routing publish/certs/sse adaptés (test-only) ; `test_routing_subtabs.mjs` à 3
+  pilules ; nouveau `test_admin_security.mjs`. `make test-front` complet vert ;
+  backend 3028 passed / 1 skipped.
+
+---
+
 ## [3.160.0] - 24 décembre 2026
 
 ### 📣 Pour les utilisateurs
