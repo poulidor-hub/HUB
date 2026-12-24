@@ -238,6 +238,26 @@ async def get_vpn_subnet(db: AsyncSession) -> str:
     return await _get_setting(db, VPN_SUBNET) or "10.8.0.0/24"
 
 
+async def vpn_lane_state(db: AsyncSession) -> str:
+    """État du canal VPN pour les vues admin Connexions / Firewall (§13) :
+    trois états distincts dérivés de VRAIS signaux, jamais d'une exception —
+
+    - « disabled » : réglage vpn_enabled ≠ "true" (même motif que
+      GET /vpn/status : le toggle OFF écrit "false", serveur jamais
+      initialisé ⇒ réglage absent) ;
+    - « unavailable » : tunnel illisible via _wg_status() ⇒ None (conteneur
+      arrêté, conf absente — les peers ne sont pas observables) ;
+    - « ok » sinon.
+
+    NE LÈVE PAS (_wg_status avale déjà les erreurs Docker) : les
+    consommateurs dégradent la lane, jamais la réponse.
+    """
+    enabled = await _get_setting(db, VPN_ENABLED_KEY) == "true"
+    if not enabled:
+        return "disabled"
+    return "ok" if _wg_status() is not None else "unavailable"
+
+
 def _generate_keypair() -> tuple[str, str]:
     """Génère une paire de clés WireGuard. Retourne (private_key, public_key)."""
     try:

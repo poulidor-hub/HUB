@@ -36,7 +36,7 @@ from app.models import (
 )
 from app.routes.audit import cleanup_stale_sessions
 from app.routes.updates import proxy_host_tolerant
-from app.routes.vpn import get_vpn_subnet, load_vpn_peers
+from app.routes.vpn import get_vpn_subnet, load_vpn_peers, vpn_lane_state
 from app.usage_tracking import close_idle_app_segments
 
 router = APIRouter(prefix="/api/admin/connections", tags=["connections"])
@@ -130,11 +130,12 @@ def build_connections_snapshot(
     usernames: dict[int, str],
     apps: dict[str, dict],
     services: list[dict],
-    peers: list[dict] | None,
+    peers: list[dict],
     vpn_subnet: str,
     local_prefixes: list[str],
     local_network_known: bool,
     idle_minutes: int,
+    vpn_lane_state: str = "ok",
 ) -> dict:
     """Instantané « Connexions » (§7, forme §10 plus idle_minutes) — PUR :
     aucun accès base ni chargement paresseux, la route fournit les données
@@ -142,16 +143,20 @@ def build_connections_snapshot(
     user_id, ip_address, login_at, last_activity_at / session_id, user_id,
     app_slug).
 
-    peers : dicts de load_vpn_peers ; None signale le canal VPN indisponible
-    (conteneur arrêté, Docker absent) → lane vpn « disabled » ; [] = VPN
-    actif sans peer. Un peer connecté dont l'utilisateur n'a pas de session
-    ouverte apparaît avec vpn_only=True et ne compte pas dans « online ».
+    peers : dicts de load_vpn_peers, toujours listés depuis la base
+    (tunnel illisible ⇒ connected=False ; [] = VPN actif sans peer).
+    L'état de la lane VPN (§13 : trois états distincts ok | disabled |
+    unavailable) est décidé par la route via vpn_lane_state(db) — réglage
+    vpn_enabled puis lisibilité du tunnel — et reçu en vpn_lane_state ;
+    il ne se déduit PAS d'une liste (vide ≠ désactivé). Le classement par
+    IP reste actif quel que soit l'état. Un peer connecté dont
+    l'utilisateur n'a pas de session ouverte apparaît avec vpn_only=True
+    et ne compte pas dans « online ».
     Un « flux » = un segment d'usage ouvert (couple personne × application).
     """
     # Peers VPN vivants, premier peer connecté par utilisateur
-    peers_unavailable = peers is None
     live_peer_by_user: dict[int, dict] = {}
-    for peer in peers or []:
+    for peer in peers:
         if peer.get("connected") and peer["user_id"] not in live_peer_by_user:
             live_peer_by_user[peer["user_id"]] = peer
 
@@ -219,7 +224,9 @@ def build_connections_snapshot(
     for key in LANE_KEYS:
         state = "ok"
         if key == "vpn":
-            state = "unavailable" if peers_unavailable else "ok"
+            # État fourni par la route (vpn_lane_state(db), §13) : le canal
+            # reste visible et le classement par IP inchangé même désactivé.
+            state = vpn_lane_state
         elif key == "local" and not local_network_known:
             state = "unavailable"
         lanes.append({
@@ -329,10 +336,13 @@ async def get_connections(
     ]
 
     vpn_subnet = await get_vpn_subnet(db)
-    try:
-        peers: list[dict] | None = await load_vpn_peers(db)
-    except Exception:  # noqa: BLE001 — conteneur VPN arrêté, Docker absent
-        peers = None  # lane vpn « disabled », jamais une erreur
+    # État du canal VPN (§13) dérivé d'un vrai signal — réglage vpn_enabled
+    # d'abord (« disabled »), puis lisibilité du tunnel (« unavailable » si
+    # wg illisible). vpn_lane_state ne lève pas : les peers restent listés
+    # depuis la base, simplement non connectés si wg est illisible — le
+    # canal et le classement par IP restent visibles dans tous les états.
+    vpn_lane = await vpn_lane_state(db)
+    peers: list[dict] = await load_vpn_peers(db)
 
     local_prefixes, local_network_known = await _host_prefixes()
 
@@ -347,6 +357,7 @@ async def get_connections(
         local_prefixes=local_prefixes,
         local_network_known=local_network_known,
         idle_minutes=get_settings().app_idle_minutes,
+        vpn_lane_state=vpn_lane,
     )
     snapshot["idle_segments_closed"] = idle_closed
     return snapshot

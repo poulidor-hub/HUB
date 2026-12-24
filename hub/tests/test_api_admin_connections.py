@@ -10,13 +10,14 @@ fermeture des segments inactifs avant l'instantané (comme /sessions/active).
 from sqlalchemy import select
 
 from app.auth import get_settings
-from app.models import AppUsageSegment
-from app.routes import connections
+from app.models import AppSetting, AppUsageSegment, VpnPeer
+from app.routes import connections, vpn
 from app.routes.connections import (
     build_connections_snapshot,
     classify_lane,
     local_network,
 )
+from app.routes.vpn import load_vpn_peers
 from app.usage_tracking import touch_app_presence
 from tests.conftest import get_auth_header
 from tests.presence_helpers import open_segment
@@ -75,3 +76,31 @@ async def test_route_closes_idle_segments_first(client, admin_token, async_sessi
     await open_segment(async_session, admin_user, "app-alpha", seen_minutes_ago=25)
     resp = await client.get("/api/admin/connections", headers=get_auth_header(admin_token))
     assert resp.json()["idle_segments_closed"] == 1
+
+async def test_lane_vpn_disabled_when_setting_off(client, admin_token, async_session):
+    """Réglage vpn_enabled=false (écrit par PUT /vpn/toggle OFF) : lane VPN
+    « disabled » — l'état vient du réglage, prioritaire même si wg était
+    lisible (§13 : trois états distincts ok | disabled | unavailable)."""
+    async_session.add(AppSetting(key="vpn_enabled", value="false"))
+    await async_session.commit()
+    body = (await client.get("/api/admin/connections", headers=get_auth_header(admin_token))).json()
+    assert body["lanes"][0]["state"] == "disabled"
+
+async def test_lane_vpn_unavailable_when_wg_unreadable(
+    client, admin_token, async_session, test_user, monkeypatch
+):
+    """VPN activé mais tunnel illisible (_wg_status ⇒ None, conteneur arrêté
+    ou conf absente) : lane VPN « unavailable » — les peers de la base
+    restent listés, simplement non connectés (connected=False)."""
+    async_session.add(AppSetting(key="vpn_enabled", value="true"))
+    # private_key : nullable=False côté modèle — requis au flush.
+    async_session.add(VpnPeer(user_id=test_user.id, name="Laptop",
+                              vpn_ip="10.8.0.2/32", public_key="k" * 44,
+                              private_key="k" * 44, enabled=True))
+    await async_session.commit()
+    monkeypatch.setattr(vpn, "_wg_status", lambda: None)
+    body = (await client.get("/api/admin/connections", headers=get_auth_header(admin_token))).json()
+    assert body["lanes"][0]["state"] == "unavailable"
+    # La liste consommée par la route garde le peer en base, non connecté.
+    [peer] = await load_vpn_peers(async_session)
+    assert peer["connected"] is False and peer["name"] == "Laptop"
