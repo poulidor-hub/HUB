@@ -11,12 +11,16 @@ ports du Hub (réglages) pour repérer d'un coup d'œil ce qui est exposé.
 Conduite tolérante : Docker absent ⇒ liste vide, la route répond 200
 (aucun accès shell, aucune écriture — lecture seule).
 """
+import asyncio
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends
 
 from app.auth import get_current_admin, get_settings
 from app.docker_meta import container_app_slug, list_running_containers
-from app.host_firewall import published_ports
+from app.host_firewall import published_ports, read_rules
 from app.models import User
+from app.routes.vpn import exec_in_wireguard
 
 router = APIRouter(prefix="/api/admin/firewall", tags=["firewall"])
 
@@ -46,3 +50,30 @@ async def get_firewall_ports(
             "https_enabled": settings.hub_https_enabled,
         },
     }
+
+
+@router.get("/rules")
+async def get_firewall_rules(_: User = Depends(get_current_admin)):
+    """Règles iptables réelles, lues via le conteneur VPN (§8 « Firewall »).
+
+    ``read_rules`` exécute dans hub-wireguard un script combiné à liste
+    fixe (lecture seule — cf. FIREWALL_READ_SECTIONS) ; docker-py étant
+    bloquant, l'appel tourne dans un thread sous ``wait_for`` (10 s) :
+    un conteneur lent ne retient jamais la page. Tout échec — conteneur
+    arrêté, exec en erreur, délai dépassé (dégradé en ``exec-failed``) —
+    répond 200 ``{available: False}`` ; les sorties brutes des sections
+    sont renvoyées telles quelles (le front les échappe).
+    """
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(read_rules, exec_in_wireguard), timeout=10.0
+        )
+    except asyncio.TimeoutError:
+        return {
+            "available": False,
+            "reason": "exec-failed",
+            "sampled_at": datetime.now(timezone.utc).isoformat(),
+            "source": "vpn-container",
+            "sections": {},
+            "facts": {"ip_forward": None, "kernel": None, "iptables_version": None},
+        }
