@@ -1,6 +1,5 @@
 ## [3.159.1] - 24 décembre 2026
 
-## [3.159.1] - 24 décembre 2026
 
 ### ⚡ Corrections avant publication — garde du rebuild, outillage, pile de test
 - **Rebuild** (`POST /api/admin/updates/apps/{slug}/rebuild`) : la garde « démon hôte trop ancien » annoncée en 3.150.0 était inopérante — un hubctl < 0.37.0 ignore le drapeau `rebuild` et répond 202 sans le restituer, et le Hub validait ce job « déjà à jour ». Le Hub exige désormais `request.rebuild is True` dans la vue du 202 : sinon le job moteur est annulé au mieux et la route répond 502 avec le remède (ni miroir ni audit). Le 502 « démon trop ancien » est limité aux refus de validation (400/422) ; un 401/403 (jeton désynchronisé), un 404 ou un 5xx reprennent la conduite commune (restitués, ou 502 « hors contrat » citant le code). Parcours commun mise à jour / rebuild extrait (`_submit_app_job`).
@@ -7545,4 +7544,3 @@ curl http://hub:8000/api/docs/integration/version
 # Quels changements depuis ma version ?
 curl "http://hub:8000/api/docs/changelog?since=2.0.0"
 ```
-
