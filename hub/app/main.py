@@ -32,6 +32,7 @@ from app.routes import auth, users, apps, service_accounts, audit, docs, events,
 from app.routes import settings as settings_routes
 from app.routes import network as network_routes
 from app.routes import connections
+from app.routes import network_counters
 from app.routes import app_recreate
 from app.routes import routing as routing_routes
 from app.routes import app_socle_check
@@ -1116,6 +1117,7 @@ app.include_router(account_requests.router)
 app.include_router(settings_routes.router)
 app.include_router(network_routes.router)
 app.include_router(connections.router)
+app.include_router(network_counters.router)
 app.include_router(app_recreate.router)
 app.include_router(app_socle_check.router)
 app.include_router(vpn.router)
