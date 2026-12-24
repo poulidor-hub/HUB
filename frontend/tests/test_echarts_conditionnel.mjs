@@ -131,14 +131,63 @@ assert.ok((auditPageSrc.match(/auditChartsReady\(\)/g) || []).length >= 4,
 assert.ok((auditPageSrc.match(/disposeAuditCharts\(/g) || []).length >= 6,
     'les dispose (anti-fuite onglets + état vide) doivent passer par le garde');
 
-// ===== 5) Routeur : le loader est déclenché à l'entrée sur Audit =====
+// ===== 5) Routeur : le loader déclenché à l'entrée sur Audit, PROMESSE PROTÉGÉE =====
 
-const hookPos = authNavSrc.indexOf("if (typeof ensureAuditEcharts === 'function') ensureAuditEcharts();");
-assert.ok(hookPos !== -1, "showPage doit déclencher ensureAuditEcharts (garde typeof, convention du fichier)");
+// Le hook doit déclencher ensureAuditEcharts() en fire-and-forget AVEC
+// .catch : un échec réseau du <script> ne doit jamais devenir une promesse
+// rejetée non gérée (anomalie d'audit vague 2 — les trois autres appels
+// passent par auditChartsReady(), déjà protégée).
+const hookMatch = authNavSrc.match(
+    /if \(typeof ensureAuditEcharts === 'function'\) \{\s*\n\s*ensureAuditEcharts\(\)\.catch\(\s*\(\) => \{\s*\}\s*\);\s*\n\s*\}/
+);
+assert.ok(hookMatch,
+    "showPage doit déclencher ensureAuditEcharts() AVEC .catch(() => {}) (promesse jamais non gérée)");
+const hookPos = hookMatch.index;
 const caseAudit = authNavSrc.indexOf("case 'audit':");
 const loadCall = authNavSrc.indexOf('loadAuditPageData();');
 assert.ok(caseAudit !== -1 && loadCall !== -1 && caseAudit < hookPos && hookPos < loadCall,
     'le déclenchement doit être dans case \'audit\', AVANT loadAuditPageData() (téléchargement en parallèle des API)');
+
+// 5b) Comportemental (node:vm) : showPage('audit') avec un loader qui
+// rejette (échec réseau simulé) → AUCUNE promesse rejetée non gérée.
+{
+    const navCtx = {
+        document: {
+            querySelectorAll: () => [],
+            getElementById: () => ({
+                classList: { add() {}, remove() {}, contains: () => false },
+                style: {}, textContent: '', innerHTML: '',
+            }),
+        },
+        window: {},
+        bootstrap: {},
+        showToast: () => {},
+        currentUser: { is_admin: true },
+        currentPage: null,
+        allProfiles: [],
+        stopConnectivityRefresh: () => {},
+        loadAuditPageData: () => {},
+        loadUsersPageData: () => {},
+        loadProfilesTab: () => {},
+        loadPendingRequestsCount: () => {},
+        loadAppsHealth: () => {},
+        ensureAuditEcharts: () => Promise.reject(new Error('réseau mort — hook non protégé')),
+    };
+    vm.createContext(navCtx);
+    vm.runInContext(authNavSrc, navCtx, { filename: 'auth-navigation.js' });
+    const unhandled = [];
+    const onUnhandled = (reason) => unhandled.push(reason instanceof Error ? reason.message : String(reason));
+    process.on('unhandledRejection', onUnhandled);
+    try {
+        vm.runInContext("showPage('audit')", navCtx, { filename: 'auth-navigation.js:showPage' });
+        await new Promise(r => setImmediate(r));
+        await new Promise(r => setImmediate(r));
+        assert.equal(unhandled.length, 0,
+            'un échec du loader depuis showPage ne doit produire AUCUNE promesse rejetée non gérée (.catch requis)');
+    } finally {
+        process.off('unhandledRejection', onUnhandled);
+    }
+}
 
 // ===== 6) Comportemental (node:vm) : dégradé propre, mémoïsation, reprise =====
 

@@ -61,7 +61,7 @@ XDIST_WORKERS_DOCKER ?= 4
 # -f docker-compose.yml -f docker-compose.test.yml" (container_name est global).
 COMPOSE_TEST ?= docker compose -p pouly-test --env-file docker-compose.test.env -f docker-compose.yml -f docker-compose.test.yml
 
-.PHONY: test test-seq test-cov test-docker
+.PHONY: test test-seq test-cov test-docker test-front
 
 # ── TESTS ────────────────────────────────────────────────────────────────────
 # Hôte : SQLite en mémoire (un engine par worker, cf. hub/tests/conftest.py).
@@ -97,6 +97,26 @@ test-docker: ## Tests dans la stack de test isolée (pouly-test : volumes, ident
 	$(COMPOSE_TEST) cp frontend/nginx.conf hub-api:/code/frontend/nginx.conf
 	$(COMPOSE_TEST) cp frontend/nginx-ssl.conf hub-api:/code/frontend/nginx-ssl.conf
 	$(COMPOSE_TEST) exec -T hub-api sh -c "cd /code && python -m pytest tests -n $(XDIST_WORKERS_DOCKER)"
+
+# Tests front autonomes (Node >= 18, aucune dépendance) : chaque fichier de
+# frontend/tests/*.mjs est exécutable directement (sortie 1 au premier
+# échec) ; socle-model.mjs est un runner node:test natif (node --test).
+# Sortie masquée en succès, affichée au premier échec (exit 1).
+test-front: ## Tests front autonomes (node, frontend/tests/*.mjs)
+	@set -e; \
+	for f in frontend/tests/*.mjs; do \
+		case "$$f" in \
+			*socle-model.mjs) runner="node --test" ;; \
+			*) runner="node" ;; \
+		esac; \
+		echo "→ $$runner $$f"; \
+		if ! out=$$($$runner "$$f" 2>&1); then \
+			echo "$$out"; \
+			echo "test-front : ÉCHEC — $$f"; \
+			exit 1; \
+		fi; \
+	done; \
+	echo "test-front : tous les tests front passent."
 
 # ── OBSERVABILITÉ DB ─────────────────────────────────────────────────────────
 # pg_stat_statements : la bibliothèque est préchargée par le command: du service

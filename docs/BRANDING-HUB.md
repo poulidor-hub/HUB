@@ -17,13 +17,29 @@ ne sont jamais cassées, et le dépôt ne contient aucune valeur cliente.
   (servi tel quel par nginx). Les fichiers générés sont eux aussi gitignorés.
 - Sans `branding/` (ou fichier manquant), le générateur redéploie l'identité
   visuelle par défaut : le Hub reste utilisable en toute circonstance.
+- **Installation fraîche sans générateur** : l'image frontend crée elle-même
+  les valeurs par défaut (`frontend/Dockerfile`, en root avant
+  `USER nginx`, placeholders identiques à `build-branding.sh` et idempotents)
+  : `css/tokens.client.css` (calque vide) et `branding/favicon.svg` (copie du
+  favicon du Hub). Un clone déployé sans jamais avoir lancé le générateur
+  sert donc l'identité d'origine, avec un favicon fonctionnel.
+- **Serving nginx** : `location ^~ /branding/` répond **404 net** pour tout
+  fichier absent (`try_files $uri =404`, dans `nginx.conf` ET
+  `nginx-ssl.conf`, avant le repli SPA) — le repli SPA qui répondait
+  `200 text/html` (index.html) pour un `/branding/*` absent est impossible.
+  Cache 7 jours (`max-age=604800, stale-while-revalidate=86400`) comme les
+  autres assets statiques à noms fixes versionnés `?v=`, avec les en-têtes de
+  sécurité du reste de la conf (snippet factorisé `security-headers.conf`).
 
 ## Flux client
 
 ```bash
 # 1. Déposer les assets dans branding/ :
 #      branding/tokens.client.css   calque de couleurs (fourni par l'équipe
-#                                   HUBCSS — produit par npm run build:client)
+#                                   HUBCSS — produit par npm run build:client,
+#                                   HUBCSS >= 0.6.1 requis : un calque généré
+#                                   par une version antérieure doit être
+#                                   régénéré avec l'outil corrigé)
 #      branding/favicon.svg         favicon (optionnel — sinon favicon Hub)
 #      branding/logo.svg            logo (optionnel — aucun défaut)
 #      branding/branding.json       textes de marque (optionnel — cf.
@@ -33,6 +49,10 @@ bash scripts/build-branding.sh
 # 3. Reconstruire l'image frontend et redémarrer :
 make build && make up-prod
 ```
+
+Les étapes 2-3 ne servent qu'à déployer un branding **client** : sans
+`branding/`, l'image fournit déjà les valeurs par défaut (cf. « Principe »)
+et le Hub est immédiatement utilisable.
 
 ## Ce que fait le générateur (idempotent)
 
@@ -101,6 +121,19 @@ les textes d'origine (la copie déployée est supprimée — même règle
 
 Les URLs `?v=` sont réécrites à chaque release par `sync_version.py` : le
 calque suit les bumps sans intervention.
+
+## Côté serveur (`frontend/Dockerfile`, `frontend/nginx*.conf`)
+
+- Le `Dockerfile` crée à l'image (idempotent, jamais un écrasement d'un
+  artefact client) : `css/tokens.client.css` (placeholder
+  `/* calque client — vide */`) et `branding/favicon.svg` (copie du favicon
+  du Hub). `branding/logo.svg` et `branding/branding.json` n'ont **pas** de
+  valeur par défaut : ils répondent 404 (cas nominal sondé silencieusement
+  par `init.js`).
+- nginx (`nginx.conf` et `nginx-ssl.conf`) sert `/branding/` en **404 net**
+  (`try_files $uri =404`) avec en-têtes de sécurité et cache 7 jours — le
+  repli SPA ne peut plus répondre avec `index.html` sur ces chemins. Le
+  contrat est couvert par `frontend/tests/test_branding_defaults.mjs`.
 
 ## Garantie « git toujours propre »
 
