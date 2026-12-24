@@ -11,6 +11,10 @@
  *   nom de routage éditable, statuts, fallback ports lecture seule, actions).
  * - Onglet Services tiers : liste + ajout/édition/suppression.
  * - Onglet Ports : lecture seule + libération d'orphelins (transition).
+ * - Onglets Firewall / Connexions : contenu délégué à admin-firewall.js et
+ *   admin-connections.js (Tasks 13-14) — le bandeau d'état et l'écran
+ *   « non configuré » ne concernent que les trois onglets de routage, les
+ *   cinq pilules restent rendues sans zone configurée.
  * - Publication AUTOMATIQUE : aucun bouton « propager » — toute modification
  *   est publiée immédiatement dans la zone. Temps réel (Task 3 plan temps
  *   réel) : le poll 5 s est SUPPRIMÉ — chaque mutation/publication émet
@@ -18,12 +22,33 @@
  *   Fallbacks : refetch à l'ouverture de la vue (loadAdminHubTool) et après
  *   chaque action locale.
  *
+ * Icônes : sprite Lucide uniquement (hubIcon, admin-hub.js) — ni emojis ni
+ * classes Bootstrap Icons.
+ *
  * Charte : pas d'animations (perf/stabilité) ; tokens HUBCSS/Bootstrap existants.
  */
 
 let routingState = null;
 let routingSelectedSlug = null;
 let routingActiveSubTab = 'apps';
+
+// Cinq sous-onglets de l'outil : les trois onglets du routage par noms plus
+// les deux outils délégués à leurs modules dédiés (Tasks 13-14).
+const ROUTING_SUB_TABS = ['apps', 'services', 'ports', 'firewall', 'connections'];
+
+// Vrai pour les onglets qui dépendent de la zone : seuls ceux-ci affichent le
+// bandeau d'état et l'écran « non configuré » — firewall/connections restent
+// accessibles même sans zone configurée.
+function isRoutingTab(key) {
+    return key === 'apps' || key === 'services' || key === 'ports';
+}
+
+function routingIcon(name, extraClass) {
+    // hubIcon (admin-hub.js, chargé après ce module dans index.html) rend
+    // l'icône via le sprite Lucide. Garde typeof : le module reste chargeable
+    // seul (harnais Node, cf. HubEvents ci-dessous).
+    return typeof hubIcon === 'function' ? hubIcon(name, extraClass) : '';
+}
 
 // ===== Temps réel : sse:routing_updated (remplace le poll 5 s supprimé) =====
 // Backend : routes/routing.py émet {action: 'mutated', zone?} après chaque
@@ -88,11 +113,53 @@ function escapeHtmlRouting(text) {
 
 // ===== Rendu principal =====
 
+function renderRoutingSubTabs() {
+    const s = routingState;
+    const labels = {
+        apps: 'Applications',
+        services: `Services tiers (${(s.services || []).length})`,
+        ports: 'Ports — lecture seule',
+        firewall: 'Firewall',
+        connections: 'Connexions',
+    };
+    return `
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <ul class="nav nav-pills mb-0" id="routingSubTabs">
+                ${ROUTING_SUB_TABS.map(tab => `
+                    <li class="nav-item"><button class="nav-link ${routingActiveSubTab === tab ? 'active' : ''}" data-action="routingSubTab" data-args="$el" data-subtab="${tab}">${labels[tab]}</button></li>
+                `).join('')}
+            </ul>
+            <button class="btn btn-outline-secondary btn-sm" data-action="loadRoutingAdmin" title="Recharger l'état du routage">
+                ${routingIcon('refresh-cw', 'me-1')}Actualiser
+            </button>
+        </div>
+    `;
+}
+
 function renderRoutingAdmin() {
     const container = document.getElementById('routingContent');
     if (!container || !routingState) return;
 
     const s = routingState;
+
+    // Firewall / Connexions : contenu délégué aux modules dédiés (Tasks
+    // 13-14). Ni le bandeau d'état ni l'écran « non configuré » ne
+    // s'appliquent — les cinq pilules restent rendues sans zone configurée.
+    // Fonctions pas encore définies ici : gardes typeof obligatoires.
+    if (!isRoutingTab(routingActiveSubTab)) {
+        container.innerHTML = `
+            ${renderRoutingSubTabs()}
+            <div id="routingSubContent"></div>
+        `;
+        const dedicated = document.getElementById('routingSubContent');
+        if (routingActiveSubTab === 'firewall') {
+            if (typeof renderFirewallPanel === 'function') renderFirewallPanel(dedicated);
+        } else if (typeof renderConnectionsPanel === 'function') {
+            renderConnectionsPanel(dedicated);
+        }
+        return;
+    }
+
     if (!s.configured) {
         container.innerHTML = renderRoutingNotConfigured();
         return;
@@ -100,11 +167,7 @@ function renderRoutingAdmin() {
 
     container.innerHTML = `
         ${renderRoutingBanner()}
-        <ul class="nav nav-pills mb-3" id="routingSubTabs">
-            <li class="nav-item"><button class="nav-link ${routingActiveSubTab === 'apps' ? 'active' : ''}" data-action="routingSubTab" data-args="$el" data-subtab="apps">Applications</button></li>
-            <li class="nav-item"><button class="nav-link ${routingActiveSubTab === 'services' ? 'active' : ''}" data-action="routingSubTab" data-args="$el" data-subtab="services">Services tiers (${s.services.length})</button></li>
-            <li class="nav-item"><button class="nav-link ${routingActiveSubTab === 'ports' ? 'active' : ''}" data-action="routingSubTab" data-args="$el" data-subtab="ports">Ports — lecture seule</button></li>
-        </ul>
+        ${renderRoutingSubTabs()}
         <div id="routingSubContent"></div>
     `;
 
@@ -114,12 +177,12 @@ function renderRoutingAdmin() {
     } else if (routingActiveSubTab === 'ports') {
         sub.innerHTML = `
             <div class="alert alert-warning py-2 small">
-                <i class="bi bi-hourglass-split me-1"></i>Fallback pendant la transition —
+                ${routingIcon('clock', 'me-1')}Fallback pendant la transition —
                 les noms <code>&lt;slug&gt;.hub.&lt;zone&gt;</code> remplacent ces ports quand le LAN passe au résolveur du hub.
                 Aucun port n'est éditable : l'allocation est automatique au déploiement.
             </div>
             <button class="btn btn-sm btn-outline-primary mb-2" data-action="routingCopyHostsBlock">
-                <i class="bi bi-clipboard me-1"></i>📋 Copier le bloc hosts (poste LAN, transition)
+                ${routingIcon('copy', 'me-1')}Copier le bloc hosts (poste LAN, transition)
             </button>
             <div id="routingPortsReadOnly"></div>
         `;
@@ -133,7 +196,7 @@ function renderRoutingNotConfigured() {
     return `
         <div class="card">
             <div class="card-body">
-                <h5><i class="bi bi-diagram-3 me-2"></i>Routage par noms — non configuré</h5>
+                <h5>${routingIcon('signpost', 'me-2')}Routage par noms — non configuré</h5>
                 <p class="text-muted mb-3">
                     Choisissez la zone interne du hub : les applications deviennent
                     joignables en <code>https://&lt;slug&gt;.&lt;zone&gt;</code> via le VPN (le résolveur est
@@ -158,11 +221,11 @@ function renderRoutingNotConfigured() {
 function renderRoutingBanner() {
     const s = routingState;
     const err = s.last_error
-        ? `<div class="alert alert-danger py-2 mb-2 small"><i class="bi bi-exclamation-triangle me-1"></i>${escapeHtmlRouting(s.last_error)}</div>`
+        ? `<div class="alert alert-danger py-2 mb-2 small">${routingIcon('triangle-alert', 'me-1')}${escapeHtmlRouting(s.last_error)}</div>`
         : '';
     const wildcard = s.wildcard
-        ? `<span class="badge bg-success">🔒 wildcard valide — ${escapeHtmlRouting(String(s.wildcard.expires_at).slice(0, 10))}</span>`
-        : `<span class="badge bg-secondary">🔒 wildcard absent</span>`;
+        ? `<span class="badge bg-success">${routingIcon('lock')} wildcard valide — ${escapeHtmlRouting(String(s.wildcard.expires_at).slice(0, 10))}</span>`
+        : `<span class="badge bg-secondary">${routingIcon('lock')} wildcard absent</span>`;
     const resolver = s.resolver.active
         ? `<span class="badge bg-success">● Résolveur actif · ${s.resolver.count} noms</span>`
         : `<span class="badge bg-warning text-dark">● Résolveur arrêté</span>`;
@@ -170,13 +233,13 @@ function renderRoutingBanner() {
         ${err}
         <div class="d-flex flex-wrap gap-2 align-items-center mb-3 p-2 rounded border">
             <span class="badge bg-primary fs-6">hub : ${escapeHtmlRouting(s.zone)}
-                <button class="btn btn-link btn-sm text-white p-0 ms-1" data-action="routingEditZone" title="Changer de zone">✏️</button>
+                <button class="btn btn-link btn-sm text-white p-0 ms-1" data-action="routingEditZone" title="Changer de zone">${routingIcon('pencil')}</button>
             </span>
             ${resolver}
             ${wildcard}
             <span class="ms-auto text-muted small">
                 IP serveur : <code>${escapeHtmlRouting(getSettingsRoutingIp())}</code>
-                <button class="btn btn-link btn-sm p-0" data-action="routingEditIp" title="Modifier l'IP du hub">✏️</button>
+                <button class="btn btn-link btn-sm p-0" data-action="routingEditIp" title="Modifier l'IP du hub">${routingIcon('pencil')}</button>
                 · publication automatique
             </span>
         </div>
@@ -236,7 +299,7 @@ function renderRoutingAppDetail(app) {
                     ${fqdn
                         ? `<code class="text-primary fw-bold">https://${escapeHtmlRouting(fqdn)}</code>
                            <span class="ms-auto">
-                             <button class="btn btn-sm btn-outline-secondary" data-action="routingCopyUrl" data-args="$el" data-url="https://${escapeHtmlRouting(fqdn)}">📋 copier</button>
+                             <button class="btn btn-sm btn-outline-secondary" data-action="routingCopyUrl" data-args="$el" data-url="https://${escapeHtmlRouting(fqdn)}">${routingIcon('copy')} copier</button>
                              <button class="btn btn-sm btn-primary" data-action="routingOpenUrl" data-args="$el" data-url="https://${escapeHtmlRouting(fqdn)}">ouvrir ↗</button>
                            </span>`
                         : '<span class="text-muted">aucun nom de routage</span>'}
@@ -244,17 +307,17 @@ function renderRoutingAppDetail(app) {
                 <div class="mb-2">
                     <span class="text-muted small">Nom de routage (publié à l'enregistrement)</span><br>
                     <code class="border rounded px-2 py-1">${escapeHtmlRouting(app.dns_name || app.slug)}</code><span class="text-muted">.${escapeHtmlRouting(zone)}</span>
-                    <button class="btn btn-link btn-sm p-0" data-action="routingRename" data-args="$el" data-slug="${escapeHtmlRouting(app.slug)}" data-current="${escapeHtmlRouting(app.dns_name || app.slug)}">✏️ renommer</button>
+                    <button class="btn btn-link btn-sm p-0" data-action="routingRename" data-args="$el" data-slug="${escapeHtmlRouting(app.slug)}" data-current="${escapeHtmlRouting(app.dns_name || app.slug)}">${routingIcon('pencil')} renommer</button>
                 </div>
                 <div class="small mb-2">
                     Statuts : <span class="${app.published ? 'text-success' : 'text-muted'}">${app.published ? '● DNS publié' : '○ non publié'}</span>
-                    · 🔒 cert wildcard partagé
+                    · ${routingIcon('lock')} cert wildcard partagé
                 </div>
                 <div class="small text-muted mb-2">
                     Fallback ports (transition) : ${fbLabel}
                 </div>
-                <button class="btn btn-sm btn-outline-secondary mb-3" data-action="routingTestResolve" data-args="$el" data-slug="${escapeHtmlRouting(app.slug)}">🧪 tester la résolution</button>
-                <button class="btn btn-sm btn-outline-secondary" data-action="routingOpenApp" data-slug="${escapeHtmlRouting(app.slug)}">⚙ Gérer l'app →</button>
+                <button class="btn btn-sm btn-outline-secondary mb-3" data-action="routingTestResolve" data-args="$el" data-slug="${escapeHtmlRouting(app.slug)}">${routingIcon('search')} tester la résolution</button>
+                <button class="btn btn-sm btn-outline-secondary" data-action="routingOpenApp" data-slug="${escapeHtmlRouting(app.slug)}">${routingIcon('settings')} Gérer l'app →</button>
             </div>
         </div>
     `;
@@ -266,7 +329,7 @@ function renderRoutingServices() {
         <div class="d-flex justify-content-between align-items-center mb-2">
             <span class="text-muted small">Flux externes routés par nom — services tiers, hors parc, exposés via le hub.</span>
             <button class="btn btn-sm btn-outline-primary" data-action="routingAddService">
-                <i class="bi bi-plus-lg me-1"></i>Publier un service tiers
+                ${routingIcon('plus', 'me-1')}Publier un service tiers
             </button>
         </div>
         <div class="list-group">
@@ -279,8 +342,8 @@ function renderRoutingServices() {
                         <span class="text-muted small">→ ${escapeHtmlRouting(sv.target_url)}</span>
                     </div>
                     <div class="btn-group">
-                        <button class="btn btn-sm btn-outline-secondary" data-action="routingEditService" data-args="$el" data-id="${sv.id}">✏️</button>
-                        <button class="btn btn-sm btn-outline-danger" data-action="routingDeleteService" data-args="$el" data-id="${sv.id}" data-name="${escapeHtmlRouting(sv.name)}">🗑</button>
+                        <button class="btn btn-sm btn-outline-secondary" data-action="routingEditService" data-args="$el" data-id="${sv.id}">${routingIcon('pencil')}</button>
+                        <button class="btn btn-sm btn-outline-danger" data-action="routingDeleteService" data-args="$el" data-id="${sv.id}" data-name="${escapeHtmlRouting(sv.name)}">${routingIcon('trash-2')}</button>
                     </div>
                 </div>
             `).join('') || '<div class="text-muted p-3">Aucun service tiers routé.</div>'}
@@ -411,6 +474,11 @@ function routingOpenApp(button) {
 }
 
 function routingSubTab(button) {
+    // Onglet dédié quitté : arrêt de son polling — le démarrage est fait par
+    // le render…Panel du module dédié (Tasks 13-14, fonctions pas encore
+    // définies ici : gardes typeof obligatoires).
+    if (routingActiveSubTab === 'firewall' && typeof stopFirewallPolling === 'function') stopFirewallPolling();
+    if (routingActiveSubTab === 'connections' && typeof stopConnectionsPolling === 'function') stopConnectionsPolling();
     routingActiveSubTab = button.dataset.subtab;
     renderRoutingAdmin();
     if (routingActiveSubTab === 'ports') loadRoutingPortsReadOnly();
